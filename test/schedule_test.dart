@@ -74,4 +74,42 @@ void main() {
       isNot(idsOf(shuffleForDay(items, DateTime(2026, 11, 30, 12)))),
     );
   });
+
+  test('releasedWithin keeps the last window, newest first', () {
+    final DateTime now = DateTime(2026, 11, 29, 12);
+    final List<ScheduleEpisode> all = <ScheduleEpisode>[
+      ep(1, 1, now.subtract(const Duration(hours: 2))),
+      ep(2, 1, now.subtract(const Duration(hours: 30))),
+      ep(3, 1, now.subtract(const Duration(hours: 40))),
+      ep(4, 1, now.add(const Duration(minutes: 30))),
+    ];
+    final List<ScheduleEpisode> recent = releasedWithin(
+      all,
+      now: now,
+      window: const Duration(hours: 36),
+    );
+    expect(
+      recent.map((ScheduleEpisode e) => e.anilistId).toList(),
+      <int>[1, 2],
+    );
+  });
+
+  test('fromNode carries the 16:9 banner when AniList has one', () {
+    final ScheduleEpisode? e = ScheduleEpisode.fromNode(<String, dynamic>{
+      'airingAt': 1795911360,
+      'episode': 9,
+      'media': <String, dynamic>{
+        'id': 216860,
+        'isAdult': false,
+        'title': <String, dynamic>{'romaji': 'Punirunes', 'english': null},
+        'coverImage': <String, dynamic>{'large': 'cover.png'},
+        'bannerImage': 'banner.png',
+        'format': 'TV_SHORT',
+      },
+    });
+    expect(e, isNotNull);
+    expect(e!.bannerUrl, 'banner.png');
+    expect(e.coverUrl, 'cover.png');
+    expect(e.episode, 9);
+  });
 }

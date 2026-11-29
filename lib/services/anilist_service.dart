@@ -880,7 +880,9 @@ class AniListService {
         ' characters(sort:[ROLE,RELEVANCE],perPage:14){edges{role'
         ' node{name{full} image{large}}'
         ' voiceActors(language:JAPANESE){name{full} image{large}'
-        ' languageV2}}}}'
+        ' languageV2}'
+        ' voiceActorsEnglish: voiceActors(language:ENGLISH)'
+        ' {name{full} image{large}}}}'
         ' staff(perPage:14){edges{role node{name{full} image{large}}}}}}';
     final Map<String, dynamic>? data = await _postSafe(
       q,
@@ -1324,6 +1326,7 @@ class AniListService {
     Map<String, Object?> variables, {
     String? token,
   }) async {
+    if (token == null) return _postSafe(query, variables);
     try {
       return await _post(query, variables, token: token);
     } catch (_) {
@@ -1340,17 +1343,57 @@ class AniListService {
   ) async {
     try {
       return await _post(query, variables);
+    } on AniListException catch (e) {
+      // 0.2.40: only a rate limit is worth waiting out — it is per
+      // minute, so 1.2 s usually turns an empty characters / cast
+      // block into the real thing. Other failures return null at once.
+      if (!e.message.contains('Rate limited')) return null;
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      try {
+        return await _post(query, variables);
+      } catch (_) {
+        return null;
+      }
     } catch (_) {
       return null;
     }
   }
+
+  /// 0.2.40: public reads are cached for ten minutes.
+  ///
+  /// The detail page fires five queries at once (media, people, stats,
+  /// recommendations, thumbnails) and AniList allows only 30 requests a
+  /// minute — a second title opened in the same minute used to get a
+  /// 429, which [_postSafe] turns into a null, so characters / staff /
+  /// stats just silently vanished. A cache in front of the socket makes
+  /// re-opening a title instant and leaves rate-limit room for the next
+  /// one. Keyed by query + variables; user-token calls are never cached.
+  final Map<String, _AniListCacheEntry> _cache =
+      <String, _AniListCacheEntry>{};
+  static const Duration _cacheTtl = Duration(minutes: 10);
+  static const int _cacheMaxEntries = 120;
+
+  /// Drop everything this instance cached (tests / a forced refresh).
+  void clearCache() => _cache.clear();
 
   Future<Map<String, dynamic>?> _post(
     String query,
     Map<String, Object?> variables, {
     String? token,
   }) async {
-    final http.Response resp = await _client
+    final String cacheKey = token == null
+        ? '$query|${jsonEncode(variables)}'
+        : '';
+    if (cacheKey.isNotEmpty) {
+      final _AniListCacheEntry? hit = _cache[cacheKey];
+      if (hit != null &&
+          DateTime.now().difference(hit.at) < _cacheTtl) {
+        return hit.data;
+      }
+      if (hit != null) _cache.remove(cacheKey);
+    }
+
+    Future<http.Response> send() => _client
         .post(
           Uri.parse(graphqlUrl),
           headers: <String, String>{
@@ -1365,6 +1408,8 @@ class AniListService {
           }),
         )
         .timeout(const Duration(seconds: 15));
+
+    final http.Response resp = await send();
     if (resp.statusCode == 429) {
       throw const AniListException('Rate limited — try again in a minute');
     }
@@ -1381,7 +1426,15 @@ class AniListService {
           : 'AniList error';
       throw AniListException(message);
     }
-    return decoded['data'] as Map<String, dynamic>?;
+    final Map<String, dynamic>? data =
+        decoded['data'] as Map<String, dynamic>?;
+    if (cacheKey.isNotEmpty && data != null) {
+      if (_cache.length >= _cacheMaxEntries) {
+        _cache.remove(_cache.keys.first);
+      }
+      _cache[cacheKey] = _AniListCacheEntry(data, DateTime.now());
+    }
+    return data;
   }
 
   /// Map one AniList Media object to an [Anime]. Null when the media
@@ -1656,6 +1709,8 @@ class CharacterEntry {
     this.voiceActor = '',
     this.voiceActorImageUrl,
     this.voiceActorLanguage = 'JAPANESE',
+    this.voiceActorEnglish = '',
+    this.voiceActorEnglishImageUrl,
   });
 
   final String name;
@@ -1666,6 +1721,12 @@ class CharacterEntry {
   final String voiceActor;
   final String? voiceActorImageUrl;
   final String voiceActorLanguage;
+
+  /// 0.2.40: the English dub cast, when AniList has one. Shown under
+  /// the Japanese voice actor so a character card reads like the
+  /// reference sites (character · JP VA · EN VA).
+  final String voiceActorEnglish;
+  final String? voiceActorEnglishImageUrl;
 }
 
 /// One crew credit (0.2.37) — the Staff strip of the overview tab.
@@ -1718,6 +1779,13 @@ class MediaPeople {
           : (vas.first is Map<String, dynamic>
               ? vas.first as Map<String, dynamic>
               : null);
+      final List<dynamic> vasEn =
+          (raw['voiceActorsEnglish'] as List<dynamic>?) ?? <dynamic>[];
+      final Map<String, dynamic>? vaEn = vasEn.isEmpty
+          ? null
+          : (vasEn.first is Map<String, dynamic>
+              ? vasEn.first as Map<String, dynamic>
+              : null);
       characters.add(
         CharacterEntry(
           name: name,
@@ -1729,6 +1797,8 @@ class MediaPeople {
               (va?['languageV2'] as String?)?.trim().isNotEmpty == true
                   ? (va!['languageV2'] as String).trim()
                   : 'JAPANESE',
+          voiceActorEnglish: nameOf(vaEn),
+          voiceActorEnglishImageUrl: imageOf(vaEn),
         ),
       );
     }
@@ -1752,6 +1822,14 @@ class MediaPeople {
     }
     return MediaPeople(characters: characters, staff: staff);
   }
+}
+
+/// One cached AniList answer (0.2.40) — see [AniListService].
+class _AniListCacheEntry {
+  const _AniListCacheEntry(this.data, this.at);
+
+  final Map<String, dynamic> data;
+  final DateTime at;
 }
 
 /// The detail page's stats block, from AniList (0.2.36).

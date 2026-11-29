@@ -59,6 +59,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
   List<ScheduleEpisode> _items = <ScheduleEpisode>[];
   final List<GlobalKey> _cardKeys = <GlobalKey>[];
   bool _loading = true;
+  bool _failed = false;
 
   Timer? _ticker;
   int? _candidate;
@@ -86,14 +87,36 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
   }
 
   Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+    }
     final DateTime now = DateTime.now();
-    final List<ScheduleEpisode> all = await _service.fetchAiredToday();
+    List<ScheduleEpisode> pool = releasedToday(
+      await _service.fetchAiredToday(),
+      now: now,
+    );
+    // 0.2.40: "today" is often nearly empty (early morning, a quiet
+    // release day) — which looked like the feed was broken. Widen to
+    // the last day and a half instead of showing nothing.
+    if (pool.length < 4) {
+      final List<ScheduleEpisode> recent = await _service.fetchRecent();
+      if (!mounted) return;
+      final List<ScheduleEpisode> lastDay = releasedWithin(
+        recent,
+        now: now,
+        window: const Duration(hours: 36),
+      );
+      if (lastDay.length > pool.length) pool = lastDay;
+    }
     if (!mounted) return;
-    final List<ScheduleEpisode> today = releasedToday(all, now: now);
     final List<ScheduleEpisode> picked =
-        shuffleForDay(today, now).take(_maxCards).toList();
+        shuffleForDay(pool, now).take(_maxCards).toList();
     setState(() {
       _items = picked;
+      _failed = picked.isEmpty;
       _cardKeys
         ..clear()
         ..addAll(
@@ -292,7 +315,6 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading || _items.isEmpty) return const SizedBox.shrink();
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color primary =
         isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
@@ -335,21 +357,157 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
           ),
         ),
         const SizedBox(height: 12),
-        for (int i = 0; i < _items.length; i++)
-          _ReleaseCard(
-            key: _cardKeys[i],
-            entry: _items[i],
-            active: _active == i,
-            resolving: _active == i && _resolving,
-            error: _active == i ? _error : null,
-            finished: _active == i && _finished,
-            muted: _muted,
-            player: _active == i ? _player : null,
-            onToggleMute: _toggleMute,
-            onOpen: () => widget.onOpenAnime(_items[i].asAnime()),
-            onTapVideo: () => unawaited(_play(i)),
-          ),
+        if (_loading)
+          const _LoadingCards()
+        else if (_items.isEmpty)
+          _EmptyFeed(
+            failed: _failed,
+            onRetry: () => unawaited(_load()),
+          )
+        else
+          for (int i = 0; i < _items.length; i++)
+            _ReleaseCard(
+              key: _cardKeys[i],
+              entry: _items[i],
+              active: _active == i,
+              resolving: _active == i && _resolving,
+              error: _active == i ? _error : null,
+              finished: _active == i && _finished,
+              muted: _muted,
+              player: _active == i ? _player : null,
+              onToggleMute: _toggleMute,
+              onOpen: () => widget.onOpenAnime(_items[i].asAnime()),
+              onTapVideo: () => unawaited(_play(i)),
+              onRetry: () {
+                if (_active == i) {
+                  unawaited(_play(i));
+                } else {
+                  unawaited(_load());
+                }
+              },
+            ),
       ],
+    );
+  }
+}
+
+/// Placeholder cards while the day's schedule loads (0.2.40) — the
+/// section used to render nothing at all until the network answered,
+/// which read as "recent episodes are broken".
+class _LoadingCards extends StatelessWidget {
+  const _LoadingCards();
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color fill = isDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.05);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        children: <Widget>[
+          for (int i = 0; i < 3; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: fill,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      alignment: Alignment.center,
+                      child: i == 0
+                          ? SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    height: 12,
+                    width: 160,
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    height: 10,
+                    width: 100,
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Nothing aired (or the request failed) — say so and offer a retry,
+/// instead of silently dropping the whole section (0.2.40).
+class _EmptyFeed extends StatelessWidget {
+  const _EmptyFeed({required this.failed, required this.onRetry});
+
+  final bool failed;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primary =
+        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              failed
+                  ? Icons.cloud_off_rounded
+                  : Icons.event_available_rounded,
+              color: secondary,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                failed
+                    ? 'Couldn\'t load recent episodes.'
+                    : 'No episodes have aired yet today.',
+                style: TextStyle(color: primary, fontSize: 13),
+              ),
+            ),
+            TextButton(
+              onPressed: onRetry,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -367,6 +525,7 @@ class _ReleaseCard extends StatelessWidget {
     required this.onToggleMute,
     required this.onOpen,
     required this.onTapVideo,
+    required this.onRetry,
   });
 
   final ScheduleEpisode entry;
@@ -379,6 +538,7 @@ class _ReleaseCard extends StatelessWidget {
   final VoidCallback onToggleMute;
   final VoidCallback onOpen;
   final VoidCallback onTapVideo;
+  final VoidCallback onRetry;
 
   String _ago() {
     final Duration diff = DateTime.now().difference(entry.airingAt);
@@ -410,7 +570,10 @@ class _ReleaseCard extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    NetImage(url: entry.coverUrl, radius: 14),
+                    NetImage(
+                      url: entry.bannerUrl ?? entry.coverUrl,
+                      radius: 14,
+                    ),
                     if (active && playing != null)
                       Video(
                         controller: playing.controller,
@@ -452,15 +615,31 @@ class _ReleaseCard extends StatelessWidget {
                         ),
                       ),
                     if (error != null)
-                      Container(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        alignment: Alignment.center,
-                        child: Text(
-                          error!,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                      GestureDetector(
+                        onTap: onRetry,
+                        child: Container(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          alignment: Alignment.center,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                error!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Tap to retry',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

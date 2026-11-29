@@ -4417,343 +4417,494 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
   }
 
-  /// Top row, floating over the video: small back arrow + title +
-  /// episode (left), episode-list + PiP round buttons (right).
-  /// No bar behind anything.
+  /// Top row, floating over the video (0.2.40 redesign): a soft scrim
+  /// instead of bare text, an EP chip beside the episode title, and the
+  /// actions grouped in one quiet pill. Tap the title block to open the
+  /// episode list.
   Widget _buildTopBar(Color accent) {
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          children: <Widget>[
-            IconButton(
-              icon: const Icon(
-                Icons.arrow_back_rounded,
-                color: Colors.white,
-                size: 26,
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0xD9000000), Color(0x00000000)],
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 10, 18),
+          child: Row(
+            children: <Widget>[
+              IconButton(
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: Colors.white,
+                  size: 26,
+                ),
+                onPressed: () => Navigator.of(context).pop(),
               ),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            Expanded(
-              child: GestureDetector(
-                onTap: _showEpisodeSheet,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _showEpisodeSheet,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        widget.anime.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.1,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              'EP ${_currentEpisode.number}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              _currentEpisode.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Text(
-                      widget.anime.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        shadows: <Shadow>[
-                          Shadow(
-                            color: Colors.black54,
-                            blurRadius: 4,
-                            offset: Offset(0, 1),
-                          ),
-                        ],
-                      ),
+                    _RoundButton(
+                      icon: Icons.list_rounded,
+                      size: 38,
+                      iconSize: 21,
+                      accent: accent,
+                      tooltip: 'Episodes',
+                      onTap: _showEpisodeSheet,
                     ),
-                    Text(
-                      'Episode ${_currentEpisode.number} · ${_currentEpisode.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 13,
-                        shadows: <Shadow>[
-                          Shadow(
-                            color: Colors.black54,
-                            blurRadius: 4,
-                            offset: Offset(0, 1),
-                          ),
-                        ],
-                      ),
+                    _RoundButton(
+                      icon: Icons.picture_in_picture_alt_rounded,
+                      size: 38,
+                      iconSize: 21,
+                      accent: accent,
+                      active: _inPip,
+                      tooltip: 'Picture-in-Picture',
+                      onTap: _inPip
+                          ? () async {
+                              final AnibeeMpvPip? bridge = _pipBridge;
+                              if (bridge != null) await bridge.exitPiP();
+                            }
+                          : _enterPip,
+                    ),
+                    _RoundButton(
+                      icon: _casting
+                          ? Icons.cast_connected_rounded
+                          : Icons.cast_rounded,
+                      size: 38,
+                      iconSize: 21,
+                      accent: accent,
+                      active: _casting,
+                      enabled: !_castConnecting,
+                      tooltip: _casting
+                          ? 'Stop casting${_castDeviceName == null ? '' : ' — ${_castDeviceName!}'}'
+                          : 'Cast to TV',
+                      onTap: _onCastButton,
+                    ),
+                    _RoundButton(
+                      icon: Icons.airplay,
+                      size: 38,
+                      iconSize: 21,
+                      accent: accent,
+                      active: _airplayActive,
+                      tooltip:
+                          _airplayActive ? 'Stop AirPlay' : 'AirPlay to a TV',
+                      onTap: _onAirPlayTap,
                     ),
                   ],
                 ),
               ),
-            ),
-            _RoundButton(
-              icon: Icons.list_rounded,
-              size: 40,
-              iconSize: 22,
-              accent: accent,
-              tooltip: 'Episodes',
-              onTap: _showEpisodeSheet,
-            ),
-            const SizedBox(width: 8),
-            _RoundButton(
-              icon: Icons.picture_in_picture_alt_rounded,
-              size: 40,
-              iconSize: 22,
-              accent: accent,
-              active: _inPip,
-              tooltip: 'Picture-in-Picture',
-              onTap: _inPip
-                  ? () async {
-                      final AnibeeMpvPip? bridge = _pipBridge;
-                      if (bridge != null) await bridge.exitPiP();
-                    }
-                  : _enterPip,
-            ),
-            const SizedBox(width: 8),
-            // 0.2.19: Chromecast — same 40pt round button, accent
-            // when connected. While connecting the button is
-            // disabled (the spinner lives in the button itself).
-            _RoundButton(
-              icon: _casting
-                  ? Icons.cast_connected_rounded
-                  : Icons.cast_rounded,
-              size: 40,
-              iconSize: 22,
-              accent: accent,
-              active: _casting,
-              enabled: !_castConnecting,
-              tooltip: _casting
-                  ? 'Stop casting${_castDeviceName == null ? '' : ' — ${_castDeviceName!}'}'
-                  : 'Cast to TV',
-              onTap: _onCastButton,
-            ),
-            const SizedBox(width: 8),
-            // 0.2.35: AirPlay — the system route picker, then the
-            // AVPlayer hand-off (same 40pt round button).
-            _RoundButton(
-              icon: Icons.airplay,
-              size: 40,
-              iconSize: 22,
-              accent: accent,
-              active: _airplayActive,
-              tooltip: _airplayActive
-                  ? 'Stop AirPlay'
-                  : 'AirPlay to a TV',
-              onTap: _onAirPlayTap,
-            ),
-            const SizedBox(width: 8),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  /// Bottom, floating over the video: the ONLY full-width element is
-  /// the thin seek bar (time left / total right). Below it, ONE row of
-  /// small dark round buttons anchored to the BOTTOM-RIGHT corner —
-  /// nothing at the bottom-left or bottom-center. Next is the very
-  /// last button at the far corner.
+  /// Bottom, floating over the video (0.2.40 redesign): one scrim, a
+  /// clean seek row, then a SINGLE row of controls — captions / audio /
+  /// server on the left, speed / playback tools / lock / next on the
+  /// right. Volume, sleep timer, aspect ratio and quality moved into
+  /// the tools sheet, so the bar no longer crams ten glyphs into the
+  /// corner. Nothing here changed what the buttons DO.
   Widget _buildBottomBar(Color accent) {
     final bool subtitlesOn = _player.state.track.subtitle.id != 'no';
     final String rateLabel =
         '${_rate.toStringAsFixed(_rate.truncateToDouble() == _rate ? 0 : 2)}x';
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 8, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            StreamBuilder<Duration>(
-              // 0.2.19: while casting, the bar tracks the TV position
-              // (the local player is frozen at the cast-start pause
-              // point). The media-state stream also feeds the center
-              // play/pause button, so one subscription covers both.
-              stream: _casting
-                  ? _cast.mediaStateStream.map(
-                      (CastMediaState s) => s.position,
-                    )
-                  : _player.stream.position,
-              initialData: _casting
-                  ? _castState.position
-                  : _player.state.position,
-              builder: (BuildContext context, AsyncSnapshot<Duration> snap) {
-                final Duration pos = snap.data ?? Duration.zero;
-                final Duration dur = _casting
-                    ? _castState.duration
-                    : _player.state.duration;
-                final double max = dur.inMilliseconds.toDouble().clamp(
-                  1,
-                  double.infinity,
-                );
-                return Row(
-                  children: <Widget>[
-                    Text(
-                      _formatDuration(pos),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        shadows: <Shadow>[
-                          Shadow(
-                            color: Colors.black54,
-                            blurRadius: 4,
-                            offset: Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          activeTrackColor: accent,
-                          inactiveTrackColor: Colors.white24,
-                          thumbColor: accent,
-                          trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 6,
-                          ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 12,
-                          ),
-                        ),
-                        child: Slider(
-                          value: pos.inMilliseconds.toDouble().clamp(0, max),
-                          max: max,
-                          onChanged: (double v) {
-                            // 0.2.19: while casting, the slider seeks
-                            // the TV.
-                            if (_casting) {
-                              unawaited(
-                                _cast.seek(
-                                  Duration(milliseconds: v.round()),
-                                ),
-                              );
-                            } else {
-                              unawaited(
-                                _player.seek(
-                                  Duration(milliseconds: v.round()),
-                                ),
-                              );
-                            }
-                          },
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: <Color>[Color(0xE6000000), Color(0x00000000)],
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 24, 12, 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              StreamBuilder<Duration>(
+                stream: _casting
+                    ? _cast.mediaStateStream.map(
+                        (CastMediaState s) => s.position,
+                      )
+                    : _player.stream.position,
+                initialData: _casting
+                    ? _castState.position
+                    : _player.state.position,
+                builder:
+                    (BuildContext context, AsyncSnapshot<Duration> snap) {
+                  final Duration pos = snap.data ?? Duration.zero;
+                  final Duration dur = _casting
+                      ? _castState.duration
+                      : _player.state.duration;
+                  final double max = dur.inMilliseconds.toDouble().clamp(
+                    1,
+                    double.infinity,
+                  );
+                  return Row(
+                    children: <Widget>[
+                      Text(
+                        _formatDuration(pos),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
-                    ),
-                    Text(
-                      _formatDuration(dur),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        shadows: <Shadow>[
-                          Shadow(
-                            color: Colors.black54,
-                            blurRadius: 4,
-                            offset: Offset(0, 1),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            activeTrackColor: accent,
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor: accent,
+                            trackHeight: 3,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 6,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 14,
+                            ),
                           ),
-                        ],
+                          child: Slider(
+                            value: pos.inMilliseconds.toDouble().clamp(
+                              0,
+                              max,
+                            ),
+                            max: max,
+                            onChanged: (double v) {
+                              if (_casting) {
+                                unawaited(
+                                  _cast.seek(
+                                    Duration(milliseconds: v.round()),
+                                  ),
+                                );
+                              } else {
+                                unawaited(
+                                  _player.seek(
+                                    Duration(milliseconds: v.round()),
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _formatDuration(dur),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: <Widget>[
+                  _RoundButton(
+                    icon: Icons.closed_caption_rounded,
+                    size: 38,
+                    iconSize: 20,
+                    accent: accent,
+                    active: subtitlesOn,
+                    tooltip: 'Subtitles',
+                    onTap: _showSubtitlesPanel,
+                  ),
+                  const SizedBox(width: 4),
+                  _RoundButton(
+                    icon: Icons.music_note_rounded,
+                    size: 38,
+                    iconSize: 20,
+                    accent: accent,
+                    tooltip: 'Audio',
+                    onTap: _showAudioPanel,
+                  ),
+                  const SizedBox(width: 4),
+                  _RoundButton(
+                    icon: Icons.storage_rounded,
+                    size: 38,
+                    iconSize: 20,
+                    accent: accent,
+                    tooltip: 'Server',
+                    onTap: _showSourcesPanel,
+                  ),
+                  const Spacer(),
+                  _RoundButton(
+                    label: rateLabel,
+                    size: 36,
+                    accent: accent,
+                    tooltip: 'Playback speed',
+                    onTap: _cycleSpeed,
+                  ),
+                  const SizedBox(width: 2),
+                  _RoundButton(
+                    icon: Icons.tune_rounded,
+                    size: 38,
+                    iconSize: 20,
+                    accent: accent,
+                    tooltip: 'Playback options',
+                    onTap: () => unawaited(_showPlayerToolsSheet()),
+                  ),
+                  const SizedBox(width: 2),
+                  _RoundButton(
+                    icon: Icons.lock_rounded,
+                    size: 38,
+                    iconSize: 19,
+                    accent: accent,
+                    tooltip: 'Lock controls',
+                    onTap: () {
+                      setState(() => _controlsLocked = true);
+                    },
+                  ),
+                  const SizedBox(width: 2),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _RoundButton(
+                        icon: Icons.skip_next_rounded,
+                        size: 38,
+                        iconSize: 22,
+                        accent: accent,
+                        tooltip: 'Next episode',
+                        enabled: _nextEpisode != null,
+                        onTap: _nextEpisode == null
+                            ? null
+                            : () => _selectEpisode(_nextEpisode!),
+                      ),
+                      if (_nextEpisode != null)
+                        Text(
+                          'NEXT · EP ${_nextEpisode!.number}',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.7),
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The gear sheet (0.2.40): quality, speed, volume, sleep timer and
+  /// aspect ratio in one labelled list, instead of five more glyphs on
+  /// the control bar.
+  Future<void> _showPlayerToolsSheet() async {
+    final String rateLabel =
+        '${_rate.toStringAsFixed(_rate.truncateToDouble() == _rate ? 0 : 2)}x';
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext sheetContext) {
+        final bool isDark =
+            Theme.of(sheetContext).brightness == Brightness.dark;
+        final Color text =
+            isDark ? Colors.white : const Color(0xFF111118);
+        final Color muted =
+            isDark ? const Color(0xFF8E8EA3) : const Color(0xFF6E6E80);
+        Widget row(
+          IconData icon,
+          String label,
+          String value,
+          VoidCallback onTap,
+        ) {
+          return InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 13,
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(icon, size: 19, color: text),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                );
-              },
+                  ),
+                  Text(
+                    value,
+                    style: TextStyle(color: muted, fontSize: 12.5),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: muted),
+                ],
+              ),
             ),
-            const SizedBox(height: 2),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+          );
+        }
+
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF17171F) : Colors.white,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                _RoundButton(
-                  icon: Icons.closed_caption_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  active: subtitlesOn,
-                  tooltip: 'Subtitles',
-                  onTap: _showSubtitlesPanel,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
+                  child: Row(
+                    children: <Widget>[
+                      Text(
+                        'PLAYBACK',
+                        style: TextStyle(
+                          color: muted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.music_note_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  tooltip: 'Audio',
-                  onTap: _showAudioPanel,
-                ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.storage_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  tooltip: 'Server',
-                  onTap: _showSourcesPanel,
-                ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.tune_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  tooltip: 'Quality',
-                  onTap: _showQualityPanel,
-                ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.volume_up_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  tooltip: 'Volume',
-                  onTap: _showVolumeSheet,
-                ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  label: rateLabel,
-                  size: 32,
-                  accent: accent,
-                  tooltip: 'Playback speed',
-                  onTap: _cycleSpeed,
-                ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.lock_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  tooltip: 'Lock controls',
-                  onTap: () {
-                    setState(() => _controlsLocked = true);
+                row(
+                  Icons.high_quality_rounded,
+                  'Quality',
+                  'Auto',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _showQualityPanel();
                   },
                 ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.bedtime_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  active: _sleepMode != _SleepMode.off,
-                  tooltip: 'Sleep timer',
-                  onTap: _showSleepPanel,
+                row(
+                  Icons.speed_rounded,
+                  'Playback speed',
+                  rateLabel,
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _cycleSpeed();
+                  },
                 ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.aspect_ratio_rounded,
-                  size: 32,
-                  iconSize: 17,
-                  accent: accent,
-                  active: _videoFit != BoxFit.contain,
-                  tooltip: 'Aspect ratio ($_aspectLabel)',
-                  onTap: _cycleAspect,
+                row(
+                  Icons.volume_up_rounded,
+                  'Volume',
+                  '',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_showVolumeSheet());
+                  },
                 ),
-                const SizedBox(width: 4),
-                _RoundButton(
-                  icon: Icons.skip_next_rounded,
-                  size: 32,
-                  iconSize: 19,
-                  accent: accent,
-                  tooltip: 'Next episode',
-                  enabled: _nextEpisode != null,
-                  onTap: _nextEpisode == null
-                      ? null
-                      : () => _selectEpisode(_nextEpisode!),
+                row(
+                  Icons.bedtime_rounded,
+                  'Sleep timer',
+                  '',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _showSleepPanel();
+                  },
+                ),
+                row(
+                  Icons.aspect_ratio_rounded,
+                  'Aspect ratio',
+                  _aspectLabel,
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _cycleAspect();
+                  },
                 ),
               ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 

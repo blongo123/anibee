@@ -13,6 +13,7 @@ class ScheduleEpisode {
     required this.episode,
     required this.airingAt,
     this.coverUrl,
+    this.bannerUrl,
     this.format = '',
   });
 
@@ -39,6 +40,7 @@ class ScheduleEpisode {
       ).toLocal(),
       coverUrl:
           (media['coverImage'] as Map<String, dynamic>?)?['large'] as String?,
+      bannerUrl: media['bannerImage'] as String?,
       format: media['format'] as String? ?? '',
     );
   }
@@ -50,6 +52,11 @@ class ScheduleEpisode {
   /// Local time the episode airs.
   final DateTime airingAt;
   final String? coverUrl;
+
+  /// 16:9 art when AniList has it (0.2.40) — a poster cropped into a
+  /// 16:9 feed card looked stretched; the banner is the right shape
+  /// and falls back to the cover.
+  final String? bannerUrl;
   final String format;
 
   /// "02:30" — the schedule rail label.
@@ -119,6 +126,26 @@ List<ScheduleEpisode> releasedToday(
   return out;
 }
 
+/// Everything that aired in the last [window] (0.2.40) — the Recent
+/// Releases fallback for a day that has barely started. Pure.
+List<ScheduleEpisode> releasedWithin(
+  List<ScheduleEpisode> all, {
+  required DateTime now,
+  required Duration window,
+}) {
+  final List<ScheduleEpisode> out = all
+      .where(
+        (ScheduleEpisode e) =>
+            !e.airingAt.isAfter(now) && now.difference(e.airingAt) <= window,
+      )
+      .toList()
+    ..sort(
+      (ScheduleEpisode a, ScheduleEpisode b) =>
+          b.airingAt.compareTo(a.airingAt),
+    );
+  return out;
+}
+
 /// Deterministic shuffle so the feed stays put while you scroll but
 /// changes from day to day (YouTube-feed behaviour, no jumping cards).
 /// Pure, unit-tested.
@@ -161,7 +188,8 @@ query($page:Int,$from:Int,$to:Int){
     airingSchedules(airingAt_greater:$from,airingAt_lesser:$to,sort:TIME){
       airingAt
       episode
-      media{id isAdult title{romaji english} coverImage{large} format}
+      media{id isAdult title{romaji english} coverImage{large}
+      bannerImage format}
     }
   }
 }''';
@@ -221,6 +249,18 @@ query($page:Int,$from:Int,$to:Int){
   Future<List<ScheduleEpisode>> fetchAiredToday() {
     final DateTime now = DateTime.now();
     final DateTime start = DateTime(now.year, now.month, now.day);
-    return fetch(from: start, to: now, pages: 3);
+    return fetch(from: start, to: now, pages: 4);
+  }
+
+  /// The last [hours] of episodes, whatever the calendar day (0.2.40).
+  /// Recent Releases uses it when "today" is still nearly empty — early
+  /// morning, or a quiet release day — instead of showing nothing.
+  Future<List<ScheduleEpisode>> fetchRecent({int hours = 36}) {
+    final DateTime now = DateTime.now();
+    return fetch(
+      from: now.subtract(Duration(hours: hours)),
+      to: now,
+      pages: 4,
+    );
   }
 }

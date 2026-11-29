@@ -84,6 +84,13 @@ class _DetailScreenState extends State<DetailScreen> {
   ///  * [_similar] — "More like this" (AniList recommendations).
   AnimeStats? _stats;
   bool _statsLoading = false;
+
+  /// 0.2.40: the AniList id this title resolved to, kept for the whole
+  /// visit. Catalogue / Continue-Watching entries arrive with no
+  /// `anilistId`, and every extra block used to resolve its own — the
+  /// characters / staff request was skipped outright because the anime
+  /// still had none, which is why cast was missing on most titles.
+  int? _resolvedAnilistId;
   MediaDetails? _details;
   List<Anime> _similar = const <Anime>[];
   bool _similarLoading = false;
@@ -180,8 +187,7 @@ class _DetailScreenState extends State<DetailScreen> {
   /// resolve by title first, exactly like the Miruro resolver does.
   /// Unresolvable = no selector, episode list as-is.
   Future<void> _loadSeasons() async {
-    int? anilistId = _anime.anilistId;
-    anilistId ??= await _services.anilist.resolveId(_anime.title);
+    final int? anilistId = await _anilistId();
     if (anilistId == null) return;
     // 0.2.33: the whole FAMILY, not just the TV chain — movies, OVAs,
     // specials and ONAs are part of the story and belong in the row.
@@ -213,8 +219,7 @@ class _DetailScreenState extends State<DetailScreen> {
   /// drops a stale response if the user switched seasons mid-fetch.
   Future<void> _loadEpisodeThumbnails() async {
     final Anime animeAtCall = _anime;
-    final int? anilistId =
-        _anime.anilistId ?? await _services.anilist.resolveId(_anime.title);
+    final int? anilistId = await _anilistId();
     if (anilistId == null) return;
     final Map<int, String> thumbs = await _services.anilist
         .fetchEpisodeThumbnails(anilistId, episodeCount: _anime.episodeCount);
@@ -273,6 +278,15 @@ class _DetailScreenState extends State<DetailScreen> {
     });
   }
 
+  /// The AniList id for this title, resolving once per visit (0.2.40).
+  Future<int?> _anilistId() async {
+    final int? known = _anime.anilistId ?? _resolvedAnilistId;
+    if (known != null) return known;
+    final int? resolved = await _services.anilist.resolveId(_anime.title);
+    if (resolved != null) _resolvedAnilistId = resolved;
+    return resolved;
+  }
+
   /// AniList stats + overview facts + "more like this" (0.2.35).
   ///
   /// The detail page shows what the streaming reference sites show:
@@ -283,23 +297,24 @@ class _DetailScreenState extends State<DetailScreen> {
   /// readable, never broken. Runs once per opened entry (and again
   /// when the season selector switches entries).
   Future<void> _loadExtras() async {
-    final int? anilistId =
-        _anime.anilistId ?? await _services.anilist.resolveId(_anime.title);
+    final int? anilistId = await _anilistId();
     if (anilistId == null || !mounted) return;
+    // 0.2.37: characters + staff for the overview tab (own request,
+    // so a schema change there can never break the rest of the page).
+    // 0.2.40: fired FIRST, with the resolved id — it used to wait on
+    // `_anime.anilistId` (null for most titles) and never ran.
+    unawaited(_loadPeople(anilistId));
     final MediaDetails? details = await _services.anilist.mediaDetails(
       anilistId,
     );
-    if (!mounted || _anime.anilistId != anilistId) return;
+    if (!mounted || !_sameEntry(anilistId)) return;
     if (details != null) setState(() => _details = details);
-    // 0.2.37: characters + staff for the overview tab (own request,
-    // so a schema change there can never break the rest of the page).
-    unawaited(_loadPeople());
 
     // 0.2.36: the stats come from AniList itself — one query on the
     // id we already have, no MAL account, no second service.
     if (mounted) setState(() => _statsLoading = true);
     final AnimeStats? stats = await _services.anilist.statsFor(anilistId);
-    if (mounted && _anime.anilistId == anilistId) {
+    if (mounted && _sameEntry(anilistId)) {
       setState(() {
         _stats = stats;
         _statsLoading = false;
@@ -314,7 +329,7 @@ class _DetailScreenState extends State<DetailScreen> {
         excludeId: anilistId,
       );
     }
-    if (!mounted || _anime.anilistId != anilistId) return;
+    if (!mounted || !_sameEntry(anilistId)) return;
     setState(() {
       _similar = recs;
       _similarLoading = false;
@@ -362,7 +377,6 @@ class _DetailScreenState extends State<DetailScreen> {
     // The new season has its own episode thumbnails (0.2.9) and
     // its own real episode metadata from Kitsu (0.2.31).
     unawaited(_loadExtras());
-    unawaited(_loadPeople());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
   }
@@ -837,12 +851,26 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// Loads the overview's extra blocks (0.2.37): the fact sheet came
   /// with [_details]; this adds characters + staff.
-  Future<void> _loadPeople() async {
-    final int? anilistId = _anime.anilistId;
+  Future<void> _loadPeople([int? id]) async {
+    final int? anilistId = id ?? await _anilistId();
     if (anilistId == null) return;
-    final MediaPeople? people = await _services.anilist.peopleFor(anilistId);
-    if (!mounted || _anime.anilistId != anilistId || people == null) return;
+    MediaPeople? people = await _services.anilist.peopleFor(anilistId);
+    if (people == null || people.isEmpty) {
+      // One quiet retry: the request is cheap and this is the block
+      // the user notices when it is missing (0.2.40).
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      people = await _services.anilist.peopleFor(anilistId);
+    }
+    if (!mounted || !_sameEntry(anilistId) || people == null) return;
     setState(() => _people = people);
+  }
+
+  /// True while [anilistId] is still the entry on screen — the guard
+  /// every async block uses so a slow answer cannot land on another
+  /// season (0.2.40: id-based, since most entries carry no id).
+  bool _sameEntry(int anilistId) {
+    final int? current = _anime.anilistId ?? _resolvedAnilistId;
+    return current == null || current == anilistId;
   }
 
   /// Ask which account to use (AniList or MAL), then remember it.
@@ -1445,6 +1473,44 @@ class _DetailScreenState extends State<DetailScreen> {
     }
   }
 
+  /// The fact rows that have a real value (0.2.40).
+  List<MetaCell> _specRows(MediaDetails? d, String synonyms) {
+    final List<MetaCell> rows = <MetaCell>[
+      (
+        label: 'Start',
+        value: d?.startDate.isNotEmpty == true ? d!.startDate : '',
+      ),
+      (
+        label: 'End',
+        value: d?.endDate.isNotEmpty == true ? d!.endDate : '',
+      ),
+      (label: 'Season', value: _seasonText()),
+      (label: 'Status', value: statusLabel(d?.status)),
+      (
+        label: 'Mean Score',
+        value: (d?.meanScore ?? 0) > 0
+            ? (d!.meanScore * 10).round().toString()
+            : '',
+      ),
+      (
+        label: 'Source',
+        value: (d?.source ?? '').isNotEmpty ? _sourceText(d!.source!) : '',
+      ),
+      (
+        label: 'Country',
+        value: (d?.country ?? '').isNotEmpty ? _countryText(d!.country) : '',
+      ),
+      (
+        label: 'Native Title',
+        value: (d?.nativeTitle ?? '').isNotEmpty ? d!.nativeTitle : '',
+      ),
+      (label: 'Synonyms', value: synonyms),
+    ];
+    return rows
+        .where((MetaCell row) => row.value.trim().isNotEmpty)
+        .toList();
+  }
+
   Widget _buildOverviewTab(BuildContext context, Color accent) {
     final UiColors c = UiColors.of(context);
     final MediaDetails? d = _details;
@@ -1464,35 +1530,12 @@ class _DetailScreenState extends State<DetailScreen> {
             (label: 'Duration', value: _durationText()),
           ],
         ),
-        SpecTable(
-          rows: <MetaCell>[
-            (label: 'Start', value: d?.startDate.isNotEmpty == true
-                ? d!.startDate
-                : '?'),
-            (label: 'End', value: d?.endDate.isNotEmpty == true
-                ? d!.endDate
-                : '?'),
-            (label: 'Season', value: _seasonText().isNotEmpty
-                ? _seasonText()
-                : '?'),
-            (label: 'Status', value: statusLabel(d?.status).isNotEmpty
-                ? statusLabel(d?.status)
-                : '?'),
-            (label: 'Mean Score', value: (d?.meanScore ?? 0) > 0
-                ? (d!.meanScore * 10).round().toString()
-                : '?'),
-            (label: 'Source', value: (d?.source ?? '').isNotEmpty
-                ? _sourceText(d!.source!)
-                : '?'),
-            (label: 'Country', value: (d?.country ?? '').isNotEmpty
-                ? _countryText(d!.country)
-                : '?'),
-            (label: 'Native Title', value: (d?.nativeTitle ?? '').isNotEmpty
-                ? d!.nativeTitle
-                : '?'),
-            (label: 'Synonyms', value: synonyms.isNotEmpty ? synonyms : '?'),
-          ],
-        ),
+        // 0.2.40: only facts we actually have. The old sheet printed a
+        // "?" for every missing field, which made a half-loaded page
+        // look broken; a clean, shorter list is what the reference
+        // sites show.
+        if (_specRows(d, synonyms).isNotEmpty)
+          SpecTable(rows: _specRows(d, synonyms)),
         // 0.2.36: likes / dislikes / views from AniList — AniBee's own
         // block, kept because it is the one thing the reference sites
         // show that a plain fact sheet cannot.
@@ -1574,6 +1617,8 @@ class _DetailScreenState extends State<DetailScreen> {
                     voiceActor: ch.voiceActor,
                     voiceActorImageUrl: ch.voiceActorImageUrl,
                     voiceActorLanguage: ch.voiceActorLanguage,
+                    voiceActorEnglish: ch.voiceActorEnglish,
+                    voiceActorEnglishImageUrl: ch.voiceActorEnglishImageUrl,
                   ),
               ],
             ),

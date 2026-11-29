@@ -816,6 +816,8 @@ class CharacterRow extends StatelessWidget {
     this.voiceActor,
     this.voiceActorImageUrl,
     this.voiceActorLanguage,
+    this.voiceActorEnglish,
+    this.voiceActorEnglishImageUrl,
     this.onTap,
   });
 
@@ -825,6 +827,12 @@ class CharacterRow extends StatelessWidget {
   final String? voiceActor;
   final String? voiceActorImageUrl;
   final String? voiceActorLanguage;
+
+  /// 0.2.40: the English dub voice, shown under the Japanese one when
+  /// AniList has it (character · JP VA · EN VA, like the reference
+  /// sites).
+  final String? voiceActorEnglish;
+  final String? voiceActorEnglishImageUrl;
   final VoidCallback? onTap;
 
   @override
@@ -887,6 +895,7 @@ class CharacterRow extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Text(
                               voiceActor!,
@@ -897,7 +906,7 @@ class CharacterRow extends StatelessWidget {
                                 fontSize: 13.5,
                               ),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 4),
                             Text(
                               (voiceActorLanguage ?? 'JAPANESE').toUpperCase(),
                               maxLines: 1,
@@ -909,6 +918,30 @@ class CharacterRow extends StatelessWidget {
                                 letterSpacing: 0.5,
                               ),
                             ),
+                            if (voiceActorEnglish != null &&
+                                voiceActorEnglish!.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 4),
+                              Text(
+                                voiceActorEnglish!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c.primary,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              Text(
+                                'ENGLISH',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c.secondary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
