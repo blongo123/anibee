@@ -193,6 +193,7 @@ class _WatchScreenState extends State<WatchScreen> {
         url: stream.url,
         headers: stream.headers,
         language: widget.store.subtitleLanguage,
+        positionMs: startAt.inMilliseconds,
       ),
     );
     await widget.trailer.loadStream(

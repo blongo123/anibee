@@ -2,28 +2,35 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-/// AirPlay hand-off for the iOS player (0.2.35, reworked 0.2.50).
+import 'cast_relay.dart';
+
+/// AirPlay hand-off for the iOS player (0.2.35, reworked 0.2.50, 0.2.53).
 ///
 /// The app's player is mpv (media_kit), and mpv has no AirPlay route:
 /// it renders into a Flutter texture, so iOS has nothing to send to a
-/// TV. This bridge talks to a small native plugin
+/// TV. This service talks to a small native plugin
 /// (`packages/anibee_airplay`) that:
 ///
 ///  1. keeps the stream that is playing RIGHT NOW registered
 ///     ([prepare]) — no UI, nothing visible;
-///  2. watches the system audio route: the moment a TV/AirPlay
-///     receiver is selected (Control Center's Now Playing card, the
-///     system route picker, or the AirPlay button in the app) it
-///     starts that stream in an `AVPlayer` with
-///     `allowsExternalPlayback` on, bound to a hidden 2x2 layer, so
-///     the picture, the sound and the caption tracks go to the TV
-///     while the app keeps its own screen. That is the 0.2.50 fix:
-///     0.2.45 presented a SECOND full-screen player, which looked
-///     like "a different anime screen" and played nothing when the
-///     stream could not be handed over;
+///  2. hands that stream to an `AVPlayer` with `allowsExternalPlayback`
+///     on, so the picture, the sound and the caption tracks go to the
+///     TV while the app keeps its own screen. The native side gives
+///     that player to the AirPlay route picker, because a picker
+///     without a player only moves the AUDIO route — the TV then
+///     shows its music-note screen while the video keeps playing on
+///     the phone, which is the 0.2.52 bug this fixes;
 ///  3. reports `started` / `failed` / `closed` so the in-app player
-///     pauses while the TV plays and resumes where it left off when
-///     the TV stops.
+///     pauses only once the TV really has the picture, and resumes
+///     where it left off when the TV stops.
+///
+/// 0.2.53 — the AVFoundation player cannot send the CDN's
+/// `Referer` / `User-Agent` on the playlist and segment fetches the way
+/// mpv does (the Miruro/AniKoto CDNs answer 403 without them), so this
+/// service serves the stream through the same loopback relay the Cast
+/// path already proves out: the TV player gets a plain
+/// `http://127.0.0.1:<port>/...` HLS URL, and the relay adds the real
+/// headers on every upstream fetch.
 ///
 /// Everything degrades quietly: on a build without the native plugin
 /// every call returns false / no-ops.
@@ -33,6 +40,12 @@ class AirPlayService {
   }
 
   static const MethodChannel _channel = MethodChannel('anibee/airplay');
+
+  /// One relay for the whole app: the watch page and the full player
+  /// both register streams through it, and a second source simply
+  /// replaces the first. Loopback only — nothing is exposed to the
+  /// network, and AVFoundation needs no Referer of its own.
+  static final CastRelay _relay = CastRelay(loopback: true, prefetch: false);
 
   static bool _handlerInstalled = false;
 
@@ -90,8 +103,9 @@ class AirPlayService {
   bool get isSupported => _supported;
 
   /// Opens the system route picker — the same list every iOS app shows,
-  /// so ANY AirPlay / AirPlay 2 receiver appears. Picking one triggers
-  /// the hand-off automatically (see [prepare]).
+  /// so ANY AirPlay / AirPlay 2 receiver appears. The picker is bound to
+  /// the video player, so picking a TV sends the picture, not just the
+  /// sound; the hand-off then starts automatically.
   Future<bool> showPicker() async {
     try {
       final bool? shown = await _channel.invokeMethod<bool>('showPicker');
@@ -113,12 +127,16 @@ class AirPlayService {
     required String url,
     Map<String, String> headers = const <String, String>{},
     String? language,
+    int positionMs = 0,
   }) async {
+    final ({String url, Map<String, String> headers}) target =
+        await _videoTarget(url, headers);
     try {
       await _channel.invokeMethod<void>('prepare', <String, Object?>{
-        'url': url,
-        'headers': headers,
+        'url': target.url,
+        'headers': target.headers,
         if (language != null && language.isNotEmpty) 'language': language,
+        if (positionMs > 0) 'positionMs': positionMs,
       });
     } on MissingPluginException {
       _supported = false;
@@ -133,12 +151,17 @@ class AirPlayService {
     required String url,
     Map<String, String> headers = const <String, String>{},
     String? language,
+    int positionMs = 0,
   }) async {
+    final ({String url, Map<String, String> headers}) target =
+        await _videoTarget(url, headers);
     try {
-      final bool? ok = await _channel.invokeMethod<bool>('play', <String, Object?>{
-        'url': url,
-        'headers': headers,
+      final bool? ok =
+          await _channel.invokeMethod<bool>('play', <String, Object?>{
+        'url': target.url,
+        'headers': target.headers,
         if (language != null && language.isNotEmpty) 'language': language,
+        if (positionMs > 0) 'positionMs': positionMs,
       });
       return ok ?? false;
     } on MissingPluginException {
@@ -149,7 +172,9 @@ class AirPlayService {
     }
   }
 
-  /// Stop the remote player (the caller resumes its own player).
+  /// Stop the remote player (the caller resumes its own player). The
+  /// relay stays warm: the page underneath may hand its stream over
+  /// next, and a fresh [prepare] re-points it at the new source.
   Future<void> stop() async {
     try {
       await _channel.invokeMethod<void>('stop');
@@ -170,5 +195,41 @@ class AirPlayService {
     } on PlatformException {
       return false;
     }
+  }
+
+  /// The URL the TV player should load.
+  ///
+  /// HLS goes through the loopback relay, because AVFoundation cannot
+  /// send the headers these CDNs require (403 without them) and mpv is
+  /// the only player that has them. Anything else — a plain file, a
+  /// direct link — is handed over untouched with its own headers.
+  Future<({String url, Map<String, String> headers})> _videoTarget(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    if (!_isPlaylist(url)) {
+      return (url: url, headers: headers);
+    }
+    try {
+      final String? relayed = await _relay.start(
+        sourceUrl: url,
+        referer: headers['Referer'] ?? headers['referer'] ?? kCastRelayReferer,
+        extraHeaders: headers,
+      );
+      if (relayed != null) {
+        return (url: relayed, headers: const <String, String>{});
+      }
+    } catch (_) {
+      // The relay could not start: fall back to the CDN URL with its
+      // headers, exactly like 0.2.52 did.
+    }
+    return (url: url, headers: headers);
+  }
+
+  static bool _isPlaylist(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null) return false;
+    final String path = uri.path.toLowerCase();
+    return path.endsWith('.m3u8') || path.endsWith('/playlist');
   }
 }

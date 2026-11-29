@@ -347,16 +347,36 @@ class CastRelay {
   /// player passes nothing and the real LAN IP is detected.
   /// [lanIpLookup] is a test seam only (a null result forces the
   /// no-LAN-IP failure); production uses [findLanIpDetailed].
-  CastRelay({this.lanIpOverride, Future<LanIpCandidate?> Function()? lanIpLookup})
-      : _lanIpLookup = lanIpLookup ?? findLanIpDetailed;
+  ///
+  /// [loopback] (0.2.53) serves the same rewritten HLS to the phone
+  /// itself instead of to a TV: the AirPlay hand-off (see
+  /// `lib/services/airplay_service.dart`) points AVFoundation at
+  /// `http://127.0.0.1:<port>` because that player cannot send the
+  /// CDN's Referer / User-Agent itself, while the relay can. A
+  /// loopback relay never touches the LAN and needs no LAN IP.
+  /// [prefetch] warms the first segments for the TV; the AirPlay
+  /// relay does not need it (AVFoundation pulls what it plays).
+  CastRelay({
+    this.lanIpOverride,
+    Future<LanIpCandidate?> Function()? lanIpLookup,
+    this.loopback = false,
+    this.prefetch = true,
+  }) : _lanIpLookup = lanIpLookup ?? findLanIpDetailed;
 
   final String? lanIpOverride;
   final Future<LanIpCandidate?> Function() _lanIpLookup;
+
+  /// Serve the phone itself on 127.0.0.1 instead of a TV on the LAN.
+  final bool loopback;
+
+  /// Warm the first media segments at [start].
+  final bool prefetch;
 
   HttpServer? _server;
   HttpClient? _client;
   String? _sourceUrl;
   String _referer = kCastRelayReferer;
+  Map<String, String> _extraHeaders = const <String, String>{};
   String _token = '';
 
   /// The LAN IP the (last) session binds its URL to, and the
@@ -448,6 +468,7 @@ class CastRelay {
   Future<String?> start({
     required String sourceUrl,
     String referer = kCastRelayReferer,
+    Map<String, String> extraHeaders = const <String, String>{},
   }) async {
     if (_server != null && _sourceUrl == sourceUrl) return relayUrl;
     await stop();
@@ -457,7 +478,10 @@ class CastRelay {
     _startFailureReason = null;
     final String? lanIp;
     final String? lanInterface;
-    if (lanIpOverride != null) {
+    if (loopback) {
+      lanIp = '127.0.0.1';
+      lanInterface = 'loopback';
+    } else if (lanIpOverride != null) {
       lanIp = lanIpOverride;
       lanInterface = 'test';
     } else {
@@ -474,7 +498,10 @@ class CastRelay {
       ..connectionTimeout = const Duration(seconds: 10);
     HttpServer server;
     try {
-      server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      server = await HttpServer.bind(
+        loopback ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4,
+        0,
+      );
     } catch (e) {
       _startFailureReason = 'could not bind local server';
       debugPrint('Anibee Cast relay: bind failed: $e');
@@ -487,6 +514,7 @@ class CastRelay {
     _server = server;
     _sourceUrl = sourceUrl;
     _referer = referer;
+    _extraHeaders = extraHeaders;
     _token = _newToken();
     _segmentCache.clear();
     unawaited(
@@ -497,7 +525,7 @@ class CastRelay {
     // 0.2.23: warm the first segments in the background — the TV
     // reaches `playing` sooner (see _prefetchSegments). Never
     // awaited here: a slow CDN must not delay the relay URL.
-    _prefetchFuture = _prefetchSegments();
+    _prefetchFuture = prefetch ? _prefetchSegments() : null;
     return relayUrl;
   }
 
@@ -829,6 +857,12 @@ class CastRelay {
     final HttpClient client = _client!;
     final HttpClientRequest req = await client.getUrl(target);
     req.headers.set('Referer', _referer);
+    // 0.2.53: the full header set the source asks for (User-Agent
+    // included) — the AirPlay hand-off passes the stream's own
+    // headers here. Empty for Cast, which only ever needed Referer.
+    _extraHeaders.forEach((String name, String value) {
+      req.headers.set(name, value);
+    });
     if (range != null) req.headers.set('range', range);
     return req.close();
   }

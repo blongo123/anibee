@@ -1498,11 +1498,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     }
     // 0.2.50: the button only asks WHICH TV. Picking one hands the
     // episode over automatically — the app keeps its own screen.
-    unawaited(_airplay.prepare(
+    // 0.2.53: awaited, and with the current position — the picker
+    // needs the loopback stream registered BEFORE it opens, and the
+    // TV should continue where the phone is, not at 00:00.
+    await _airplay.prepare(
       url: stream.url,
       headers: stream.headers,
       language: 'en',
-    ));
+      positionMs: _player.state.position.inMilliseconds,
+    );
+    if (!mounted) return;
     final bool shown = await _airplay.showPicker();
     if (!mounted) return;
     if (!shown) _snack('AirPlay is not available on this device');

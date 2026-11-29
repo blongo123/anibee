@@ -819,4 +819,80 @@ void main() {
       expect(relay.snapshot().lastUpstreamStatus, isNull);
     });
   });
+
+  group('CastRelay loopback for the AirPlay hand-off (0.2.53)', () {
+    late HttpServer upstream;
+    late String upstreamBase;
+    final Map<String, String?> headersSeen = <String, String?>{};
+
+    setUp(() async {
+      headersSeen.clear();
+      upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      upstreamBase = 'http://${upstream.address.address}:${upstream.port}';
+      unawaited(upstream.forEach((HttpRequest req) async {
+        final HttpResponse res = req.response;
+        if (req.uri.path == '/master.m3u8') {
+          headersSeen['referer'] = req.headers.value('referer');
+          headersSeen['user-agent'] = req.headers.value('user-agent');
+          res.headers.contentType =
+              ContentType.parse('application/vnd.apple.mpegurl');
+          res.add(utf8.encode('#EXTM3U\n#EXTINF:6.0,\nseg-1.ts\n'));
+        } else {
+          headersSeen['segment-referer'] = req.headers.value('referer');
+          res.headers.contentType = ContentType.parse('video/mp2t');
+          res.add(<int>[1, 2, 3]);
+        }
+        await res.close();
+      }));
+    });
+
+    tearDown(() async {
+      await upstream.close(force: true);
+    });
+
+    test('serves 127.0.0.1 and forwards the stream headers', () async {
+      final CastRelay relay = CastRelay(loopback: true, prefetch: false);
+      addTearDown(relay.stop);
+      final String? relayUrl = await relay.start(
+        sourceUrl: '$upstreamBase/master.m3u8',
+        extraHeaders: <String, String>{'User-Agent': 'AniBeeAirPlay/1.0'},
+      );
+      expect(relayUrl, isNotNull);
+      expect(relayUrl, startsWith('http://127.0.0.1:'));
+      expect(relay.snapshot().lanIp, '127.0.0.1');
+      expect(relay.prefetchFutureForTest, isNull);
+
+      final HttpClient client = HttpClient();
+      addTearDown(client.close);
+      final HttpClientRequest req = await client.getUrl(Uri.parse(relayUrl!));
+      final HttpClientResponse res = await req.close();
+      expect(res.statusCode, HttpStatus.ok);
+      final String body = await res.transform(utf8.decoder).join();
+      expect(body, contains('/r/'));
+      expect(body, isNot(contains(upstreamBase)));
+      // The CDN's own gates are added by the relay, not the player.
+      expect(headersSeen['referer'], kCastRelayReferer);
+      expect(headersSeen['user-agent'], 'AniBeeAirPlay/1.0');
+    });
+
+    test('a new episode re-points the relay at the new stream', () async {
+      final CastRelay relay = CastRelay(loopback: true, prefetch: false);
+      addTearDown(relay.stop);
+      final String? first = await relay.start(
+        sourceUrl: '$upstreamBase/master.m3u8',
+      );
+      final String? second = await relay.start(
+        sourceUrl: '$upstreamBase/other.m3u8',
+      );
+      expect(first, isNotNull);
+      expect(second, isNotNull);
+      expect(second, isNot(first));
+      final HttpClient client = HttpClient();
+      addTearDown(client.close);
+      final HttpClientRequest req = await client.getUrl(Uri.parse(second!));
+      final HttpClientResponse res = await req.close();
+      expect(res.statusCode, HttpStatus.ok);
+      await res.drain<void>();
+    });
+  });
 }
