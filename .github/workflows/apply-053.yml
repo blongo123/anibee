@@ -35,7 +35,7 @@ jobs:
           PY
           gzip -t p53.gz
           gzip -dc p53.gz > /tmp/p53.patch
-          echo "20c719fe0fc04624232820ecf471d6991f4be0e33b57f3a1a19fdd85c02f3430  /tmp/p53.patch" | sha256sum -c -
+          echo "f083e7110ace8ffdbace82f549d804a4213b7c4729fa15469dddc6f8bfcacddb  /tmp/p53.patch" | sha256sum -c -
           git apply --index /tmp/p53.patch
           git diff --cached --stat
       - name: Commit and push
