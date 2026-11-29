@@ -681,16 +681,18 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     super.dispose();
   }
 
-  /// 0.2.47 — shrink into the floating mini player. Nothing stops:
-  /// the route closes and the SAME player keeps running, so the
-  /// episode continues without a reload or a jump.
+  /// 0.2.47 — shrink back onto the watch page. 0.2.49: this is the
+  /// YouTube behaviour — dragging down INSIDE the watch page only puts
+  /// the video back in its inline slot (still playing, same position);
+  /// the floating mini window belongs to leaving the watch page, which
+  /// is where the mini is now created. Nothing stops here.
   void _minimise() {
     if (_handedOff || !mounted) return;
     // While casting the TV already owns the picture — there is no
     // local video to shrink.
     if (_casting) return;
     _handedOff = true;
-    Navigator.of(context).pop(PlayerExit.mini);
+    Navigator.of(context).pop(PlayerExit.inline);
   }
 
   /// The little grab bar at the top of the player (0.2.47): drag it
@@ -702,7 +704,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         if ((details.primaryVelocity ?? 0) > 200) _minimise();
       },
       child: Tooltip(
-        message: 'Drag down for mini player',
+        message: 'Drag down to keep watching on the page',
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 48),
           child: Container(
@@ -1391,7 +1393,19 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.35: a dub keeps (or drops) its captions per the setting, and
     // an active AirPlay session follows the new episode/stream.
     unawaited(_applyDubSubtitles());
-    if (_airplayActive) unawaited(_pushAirPlay(stream));
+    if (_airplayActive) {
+      unawaited(_pushAirPlay(stream));
+    } else {
+      // 0.2.49: every loaded episode is AirPlay-ready, so choosing the
+      // TV from Now Playing goes straight to the TV.
+      unawaited(
+        _airplay.prepare(
+          url: stream.url,
+          headers: stream.headers,
+          language: 'en',
+        ),
+      );
+    }
   }
 
   /// 0.2.35 — "Subtitles on dub". Honours the Settings switch whenever

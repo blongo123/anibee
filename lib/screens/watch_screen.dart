@@ -5,6 +5,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models.dart';
 import '../player/mini_player.dart';
+import '../services/airplay_service.dart';
 import '../player/trailer_player.dart';
 import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
@@ -83,6 +84,7 @@ class WatchScreen extends StatefulWidget {
 }
 
 class _WatchScreenState extends State<WatchScreen> {
+  final AirPlayService _airplay = AirPlayService();
   late Episode _episode;
   ResolvedStream? _stream;
   late String _subDub;
@@ -150,6 +152,15 @@ class _WatchScreenState extends State<WatchScreen> {
       stream = fresh;
     }
     _stream = stream;
+    // 0.2.49: AirPlay-ready as soon as the episode is up, even before
+    // the user ever opens it full screen.
+    unawaited(
+      _airplay.prepare(
+        url: stream.url,
+        headers: stream.headers,
+        language: widget.store.subtitleLanguage,
+      ),
+    );
     await widget.trailer.loadStream(
       stream,
       muted: false,
@@ -261,6 +272,35 @@ class _WatchScreenState extends State<WatchScreen> {
     setState(() {});
   }
 
+  /// 0.2.49: leaving the WATCH page while the episode is playing puts
+  /// it in the floating mini window (YouTube behaviour). This is the
+  /// point where the mini appears — never while the user is still on
+  /// the episode page, and never by stopping the stream first (which
+  /// is what made the window black and silent before).
+  @override
+  void dispose() {
+    _handOffToMini();
+    super.dispose();
+  }
+
+  void _handOffToMini() {
+    final TrailerPlayer t = widget.trailer;
+    if (t.isDisposed || !t.loaded) return;
+    if (!t.player.state.playing) return;
+    if (t.player.state.position <= Duration.zero) return;
+    final MiniPlayerController mini = MiniPlayerController.instance;
+    if (identical(mini.player, t)) return;
+    mini.attach(
+      t,
+      title: widget.anime.title,
+      subtitle: 'Episode ${_episode.number}',
+      owned: true,
+      store: widget.store,
+      anime: widget.anime,
+      episode: _episode.number,
+    );
+  }
+
   Future<void> _openFullscreen() async {
     final ResolvedStream? stream = _stream;
     if (stream == null) {
@@ -300,6 +340,13 @@ class _WatchScreenState extends State<WatchScreen> {
             ) ??
             PlayerExit.closed;
     if (!mounted) return;
+    if (exit == PlayerExit.inline) {
+      // 0.2.49: dragged down — the stream never stopped, so show the
+      // inline surface again at the same second. No reload, no jump.
+      widget.trailer.showInline();
+      setState(() {});
+      return;
+    }
     if (exit == PlayerExit.mini) {
       // 0.2.47: dragged down — the episode never stopped, it is now
       // the floating mini window. Reloading it inline would restart it.

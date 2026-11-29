@@ -1556,11 +1556,14 @@ class AniListService {
     try {
       return await _post(query, variables);
     } on AniListException catch (e) {
-      // 0.2.40: only a rate limit is worth waiting out — it is per
-      // minute, so 1.2 s usually turns an empty characters / cast
-      // block into the real thing. Other failures return null at once.
+      // 0.2.49: a rate limit is waited out by the QUEUE (shared
+      // cooldown), not by a private sleep per caller. Prefer the stale
+      // copy of this exact query — an old characters block beats an
+      // empty one — and only then retry once through the queue.
       if (!e.message.contains('Rate limited')) return null;
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      final Map<String, dynamic>? old =
+          _stale[_cacheKey(query, variables)];
+      if (old != null) return old;
       try {
         return await _post(query, variables);
       } catch (_) {
@@ -1582,19 +1585,93 @@ class AniListService {
   /// one. Keyed by query + variables; user-token calls are never cached.
   final Map<String, _AniListCacheEntry> _cache =
       <String, _AniListCacheEntry>{};
-  static const Duration _cacheTtl = Duration(minutes: 10);
+  static const Duration _cacheTtl = Duration(minutes: 30);
   static const int _cacheMaxEntries = 120;
 
+  /// 0.2.49: the rate-limit fix. Every screen used to fire its AniList
+  /// queries at the same moment; AniList answered 429, each request then
+  /// slept through its own 2 s + 4 s retries, and the blocks that gave up
+  /// silently vanished — the "takes forever / things don't load" report.
+  /// Two things now hold the whole app to a sane pace:
+  ///  * ONE request is in flight at a time, with a short gap between
+  ///    them ([_minGap]), so a burst can never look like abuse;
+  ///  * a 429 sets a SHARED cooldown ([_cooldownUntil]) that every
+  ///    queued request waits out, instead of each one burning its own
+  ///    retries.
+  /// Identical queries already in flight are shared ([_inFlight]), so
+  /// opening a title twice costs one request, not two.
+  static const Duration _minGap = Duration(milliseconds: 220);
+  Future<void> _queue = Future<void>.value();
+  DateTime? _cooldownUntil;
+  final Map<String, Future<Map<String, dynamic>?>> _inFlight =
+      <String, Future<Map<String, dynamic>?>>{};
+
+  /// Expired-but-usable responses: when AniList rate limits us we would
+  /// rather show yesterday's data than an empty characters block.
+  final Map<String, Map<String, dynamic>> _stale =
+      <String, Map<String, dynamic>>{};
+
+  String _cacheKey(String query, Map<String, Object?> variables) =>
+      '$query|${jsonEncode(variables)}';
+
+  /// Run [task] once the queue is free, obeying the shared cooldown.
+  Future<T> _enqueue<T>(Future<T> Function() task) {
+    final Completer<T> done = Completer<T>();
+    _queue = _queue.then((_) async {
+      final DateTime? until = _cooldownUntil;
+      if (until != null) {
+        final Duration wait = until.difference(DateTime.now());
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+      }
+      try {
+        done.complete(await task());
+      } catch (e, st) {
+        if (!done.isCompleted) done.completeError(e, st);
+      }
+      await Future<void>.delayed(_minGap);
+    });
+    return done.future;
+  }
+
   /// Drop everything this instance cached (tests / a forced refresh).
-  void clearCache() => _cache.clear();
+  void clearCache() {
+    _cache.clear();
+    _stale.clear();
+  }
 
   Future<Map<String, dynamic>?> _post(
     String query,
     Map<String, Object?> variables, {
     String? token,
+  }) {
+    // User-token calls (mutations, the viewer) stay outside the shared
+    // cache and the coalescing, but still respect the queue.
+    if (token != null) {
+      return _enqueue(() => _postNow(query, variables, token: token));
+    }
+    final String key = _cacheKey(query, variables);
+    final _AniListCacheEntry? hit = _cache[key];
+    if (hit != null &&
+        DateTime.now().difference(hit.at) < _cacheTtl) {
+      return Future<Map<String, dynamic>?>.value(hit.data);
+    }
+    final Future<Map<String, dynamic>?>? pending = _inFlight[key];
+    if (pending != null) return pending;
+    final Future<Map<String, dynamic>?> future = _enqueue(
+      () => _postNow(query, variables),
+    );
+    _inFlight[key] = future;
+    future.whenComplete(() => _inFlight.remove(key));
+    return future;
+  }
+
+  Future<Map<String, dynamic>?> _postNow(
+    String query,
+    Map<String, Object?> variables, {
+    String? token,
   }) async {
     final String cacheKey = token == null
-        ? '$query|${jsonEncode(variables)}'
+        ? _cacheKey(query, variables)
         : '';
     if (cacheKey.isNotEmpty) {
       final _AniListCacheEntry? hit = _cache[cacheKey];
@@ -1602,7 +1679,13 @@ class AniListService {
           DateTime.now().difference(hit.at) < _cacheTtl) {
         return hit.data;
       }
-      if (hit != null) _cache.remove(cacheKey);
+      if (hit != null) {
+        // 0.2.49: keep the expired copy as a stale fallback (see
+        // _postSafe) — an out-of-date block beats a missing one.
+        if (_stale.length >= 200) _stale.remove(_stale.keys.first);
+        _stale[cacheKey] = hit.data;
+        _cache.remove(cacheKey);
+      }
     }
 
     Future<http.Response> send() => _client
@@ -1621,22 +1704,18 @@ class AniListService {
         )
         .timeout(const Duration(seconds: 15));
 
-    http.Response resp = await send();
-    // 0.2.44: AniList limits an IP to 30 requests a minute and the
-    // window resets on a whole minute, so the old single 1.2 s retry
-    // never got past it — the request returned null and whole blocks
-    // (the Related family, cast, stats) silently vanished. Two retries
-    // honouring Retry-After (bounded, so the page never hangs a whole
-    // minute) turn most of those into a late success.
-    for (int attempt = 0; resp.statusCode == 429 && attempt < 2; attempt++) {
-      final int? after = int.tryParse(resp.headers['retry-after'] ?? '');
-      final Duration wait = after != null && after > 0 && after <= 6
-          ? Duration(seconds: after)
-          : Duration(seconds: attempt == 0 ? 2 : 4);
-      await Future<void>.delayed(wait);
-      resp = await send();
-    }
+    final http.Response resp = await send();
+    // 0.2.49: a 429 sets the SHARED cooldown and fails fast — every
+    // queued request (this screen's other blocks included) waits it out
+    // together, instead of each sleeping through its own retries and
+    // some giving up empty. Retry-After is honoured when AniList sends
+    // it; the cooldown is capped so the app never freezes for a minute.
     if (resp.statusCode == 429) {
+      final int? after = int.tryParse(resp.headers['retry-after'] ?? '');
+      final Duration wait = after != null && after > 0
+          ? Duration(seconds: after.clamp(1, 10))
+          : const Duration(seconds: 3);
+      _cooldownUntil = DateTime.now().add(wait);
       throw const AniListException('Rate limited — try again in a minute');
     }
     if (resp.statusCode != 200) {

@@ -208,6 +208,19 @@ class MiruroResolver {
       final ({int? id, bool lookupFailed}) detail =
           await _anilist.resolveIdDetailed(anime.title);
       if (detail.lookupFailed) {
+        // 0.2.49: an AniList hiccup (rate limit / network) used to end
+        // playback here with "AniList lookup failed". The title-based
+        // Anikoto chain needs no AniList at all, so try it before
+        // giving up — an episode that plays beats a perfect id.
+        if (fallback) {
+          final ResolvedStream? byTitle = await _tryAnikoto(
+            anime.title,
+            episodeNumber,
+            subDub,
+            seasonNumber: anime.seasonNumber,
+          );
+          if (byTitle != null) return byTitle;
+        }
         lastError = 'AniList lookup failed — check your connection '
             'and try again.';
         return null;
@@ -215,6 +228,18 @@ class MiruroResolver {
       anilistId = detail.id;
     }
     if (anilistId == null) {
+      // 0.2.49: AniList search found nothing (or a fuzzy title) — try
+      // the title-based source once before reporting a dead end. This
+      // is what made "Could not find X on AniList" block playback.
+      if (fallback) {
+        final ResolvedStream? byTitle = await _tryAnikoto(
+          anime.title,
+          episodeNumber,
+          subDub,
+          seasonNumber: anime.seasonNumber,
+        );
+        if (byTitle != null) return byTitle;
+      }
       lastError = 'Could not find "${anime.title}" on AniList.';
       return null;
     }

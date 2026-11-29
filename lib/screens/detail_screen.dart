@@ -23,6 +23,7 @@ import '../widgets/premium_picker.dart';
 import '../widgets/reicon_icon.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
+import '../player/mini_player.dart';
 import '../widgets/ui_kit.dart';
 import 'watch_screen.dart';
 
@@ -38,6 +39,7 @@ class DetailScreen extends StatefulWidget {
     required this.store,
     required this.services,
     this.autoPlay = false,
+    this.resumeDirectly = false,
     this.player,
   });
 
@@ -47,6 +49,12 @@ class DetailScreen extends StatefulWidget {
 
   /// Home "Watch Now" opens straight into the full player.
   final bool autoPlay;
+
+  /// 0.2.49: Continue Watching taps. The page never shows: a short
+  /// "Resuming episode" screen holds the spot, the stream is resolved,
+  /// and the WATCH page REPLACES this route — so Back from the video
+  /// goes straight Home instead of through the anime page first.
+  final bool resumeDirectly;
 
   /// Player engine, injected by tests (constructed in runAsync —
   /// Player()'s initializer handshake stalls in the fake-time zone).
@@ -58,7 +66,17 @@ class DetailScreen extends StatefulWidget {
 }
 
 class _DetailScreenState extends State<DetailScreen> {
-  late final TrailerPlayer _trailer;
+  /// Owned player, unless it was handed to the mini window (0.2.49):
+  /// then the mini window disposes it and a new one is created the
+  /// next time this page needs to play something.
+  late TrailerPlayer _trailer;
+
+  TrailerPlayer _ensureTrailer() {
+    if (_trailer.isDisposed) {
+      _trailer = widget.player ?? TrailerPlayer();
+    }
+    return _trailer;
+  }
   late List<Episode> _episodes;
 
   /// The anime shown on this screen. Starts as the opened anime;
@@ -432,10 +450,67 @@ class _DetailScreenState extends State<DetailScreen> {
     unawaited(_loadEpisodeMetadata());
   }
 
+  /// 0.2.49: a player handed to the mini window is no longer ours to
+  /// dispose — the mini window owns it (and saves the position when it
+  /// closes). Disposing it here is what turned the mini window black
+  /// and silent after leaving the watch page.
+  bool get _trailerHandedOff =>
+      identical(MiniPlayerController.instance.player, _trailer);
+
+  /// The Continue Watching splash: the album art, the episode it is
+  /// about to resume, and a spinner. Nothing else — the anime page is
+  /// never rendered on this path.
+  Widget _buildResumeSplash(BuildContext context) {
+    final int episode =
+        _store.progressEpisodeFor(_anime) ?? _anime.currentEpisode ?? 1;
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: SizedBox(
+                  width: 132,
+                  height: 74,
+                  child: NetImage(url: _anime.posterUrl),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                _anime.title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Resuming episode $episode…',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 18),
+              const SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _connectTimer?.cancel();
-    _trailer.dispose();
+    if (!_trailerHandedOff) _trailer.dispose();
     super.dispose();
   }
 
@@ -585,6 +660,7 @@ class _DetailScreenState extends State<DetailScreen> {
     Episode? episode,
     bool markPlayed = true,
   }) async {
+    _ensureTrailer();
     // 0.2.13: nothing to play yet (unreleased season) — PLAY is
     // hidden in that state, but guard here too: `_episodes.first`
     // would throw on an empty list.
@@ -641,15 +717,14 @@ class _DetailScreenState extends State<DetailScreen> {
     required ResolvedStream stream,
     required Episode initial,
   }) async {
-    await Navigator.of(context).push(
-      SmoothPageRoute<void>(
+    final Route<void> route = SmoothPageRoute<void>(
         builder: (BuildContext context) => WatchScreen(
           store: _store,
           services: _services,
           anime: _anime,
           episodes: _episodes,
           initialEpisode: initial,
-          trailer: _trailer,
+          trailer: _ensureTrailer(),
           stream: stream,
           subDub: _subDub,
           popularity: _stats?.popularity ?? 0,
@@ -660,11 +735,43 @@ class _DetailScreenState extends State<DetailScreen> {
           onServerChanged: _onPlayerServerChanged,
           onOpenAnime: _openAnimePage,
         ),
-      ),
-    );
-    // Back from the watch page: stop the player — the poster behind is
-    // static, nothing keeps playing here.
-    await _trailer.stop();
+      );
+    // 0.2.49: the resume path REPLACES this page — the user lands on
+    // the episode, and Back from it never re-shows the anime page.
+    if (widget.resumeDirectly) {
+      await Navigator.of(context).pushReplacement(route);
+      return;
+    }
+    await Navigator.of(context).push(route);
+    if (!mounted) return;
+    // The watch page already handed a still-playing episode to the
+    // mini window — leave it alone (stopping it here is what made the
+    // window black).
+    if (identical(MiniPlayerController.instance.player, _trailer)) {
+      return;
+    }
+    // Back from the watch page (0.2.49): YouTube behaviour — if the
+    // episode is still playing it shrinks into the floating mini
+    // window instead of dying, so the user can keep browsing and come
+    // back. Only a paused/ended player is stopped.
+    final bool playing =
+        _trailer.loaded && _trailer.player.state.playing &&
+        _trailer.player.state.position > Duration.zero;
+    if (playing) {
+      final int episode =
+          _store.progressEpisodeFor(_anime) ?? initial.number;
+      MiniPlayerController.instance.attach(
+        _trailer,
+        title: _anime.title,
+        subtitle: 'Episode $episode',
+        owned: true,
+        store: _store,
+        anime: _anime,
+        episode: episode,
+      );
+    } else {
+      await _trailer.stop();
+    }
   }
 
   /// The family's other seasons / movies as poster entries (Related tab
@@ -1174,6 +1281,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.resumeDirectly) return _buildResumeSplash(context);
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color accent = Theme.of(context).colorScheme.primary;
 

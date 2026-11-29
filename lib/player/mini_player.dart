@@ -4,16 +4,23 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../models.dart';
+import '../settings_store.dart';
 import 'trailer_player.dart';
 
-/// How a full-screen player session ended (0.2.47).
+/// How a full-screen player session ended (0.2.47, extended 0.2.49).
 enum PlayerExit {
   /// Normal close (back button, end-of-episode card, X).
   closed,
 
-  /// The user dragged down: the episode keeps playing in the mini
-  /// player instead of stopping.
+  /// The user dragged down all the way out of the WATCH page: the
+  /// episode keeps playing in the mini player instead of stopping.
   mini,
+
+  /// The user dragged down INSIDE the watch page (0.2.49): the video
+  /// simply returns to its inline slot and keeps playing — no mini
+  /// window until the watch page itself is left, like YouTube.
+  inline,
 }
 
 /// The ONE YouTube-style floating player, shared app-wide (0.2.47).
@@ -31,6 +38,9 @@ class MiniPlayerController extends ChangeNotifier {
 
   TrailerPlayer? _player;
   bool _ownsPlayer = false;
+  SettingsStore? _store;
+  Anime? _anime;
+  int? _episode;
   String _title = '';
   String _subtitle = '';
   bool _visible = false;
@@ -58,9 +68,15 @@ class MiniPlayerController extends ChangeNotifier {
     required String title,
     required String subtitle,
     bool owned = false,
+    SettingsStore? store,
+    Anime? anime,
+    int? episode,
   }) {
     _player = player;
     _ownsPlayer = owned;
+    _store = store;
+    _anime = anime;
+    _episode = episode;
     _title = title;
     _subtitle = subtitle;
     _visible = true;
@@ -106,15 +122,39 @@ class MiniPlayerController extends ChangeNotifier {
     await p.player.playOrPause();
   }
 
-  /// Stop playback and take the window away.
+  /// Stop playback and take the window away. 0.2.49: the exact spot is
+  /// recorded first, so closing the mini window still saves where the
+  /// user left off — reopening the episode resumes there.
   Future<void> close() async {
     final TrailerPlayer? p = _player;
     final bool owned = _ownsPlayer;
+    final SettingsStore? store = _store;
+    final Anime? anime = _anime;
+    final int? episode = _episode;
+    final Duration pos = p?.player.state.position ?? Duration.zero;
+    final Duration dur = p?.player.state.duration ?? Duration.zero;
     _player = null;
     _ownsPlayer = false;
+    _store = null;
+    _anime = null;
+    _episode = null;
     _visible = false;
     notifyListeners();
     if (p == null) return;
+    if (store != null && anime != null && episode != null) {
+      if (pos > Duration.zero) {
+        await store.setResumeSeconds(
+          store.resumeKeyFor(anime, episode),
+          pos.inSeconds.toDouble(),
+        );
+        await store.recordWatch(
+          anime: anime,
+          episode: episode,
+          positionSeconds: pos.inSeconds.toDouble(),
+          durationSeconds: dur.inSeconds.toDouble(),
+        );
+      }
+    }
     await p.stop();
     if (owned) p.dispose();
   }

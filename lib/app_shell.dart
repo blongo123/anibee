@@ -133,6 +133,10 @@ class _AppShellState extends State<AppShell> {
           store: widget.store,
           services: widget.services,
           autoPlay: autoPlay,
+          // 0.2.49: Continue Watching opens the EPISODE, not the anime
+          // page first — the fetch happens behind a small splash and
+          // the watch page replaces it.
+          resumeDirectly: autoPlay,
         ),
       ),
     );

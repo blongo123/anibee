@@ -476,6 +476,16 @@ class TrailerPlayer extends ChangeNotifier {
     await _player.play();
   }
 
+  /// 0.2.49: the full player was closed by dragging DOWN onto the
+  /// watch page — the stream never stopped, so the inline surface only
+  /// has to be shown again. No reload, no seek, no restart: the same
+  /// texture keeps painting where the user left it.
+  void showInline() {
+    if (_inlineActive) return;
+    _inlineActive = true;
+    notifyListeners();
+  }
+
   /// Hand the surface back: 0.2.5 the banner is a poster, not a
   /// video — nothing plays here. Stops the stream so no audio keeps
   /// running after the player closes.
@@ -549,8 +559,17 @@ class TrailerPlayer extends ChangeNotifier {
     );
   }
 
+  bool _disposed = false;
+
+  /// True once [dispose] ran (0.2.49) — a player handed to the mini
+  /// window may outlive the page that created it, and a page must be
+  /// able to tell that its player is gone.
+  bool get isDisposed => _disposed;
+
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _pendingErrorTimer?.cancel();
     _errorSub.cancel();
     _playingSub.cancel();

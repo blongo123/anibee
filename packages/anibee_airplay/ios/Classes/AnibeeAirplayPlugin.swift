@@ -24,6 +24,15 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private var container: AirPlayPlayerContainer?
   private var channel: FlutterMethodChannel?
 
+  /// 0.2.49 — the stream the app is playing right now. Registered by
+  /// Flutter on every load; when the user picks a TV/AirPlay receiver
+  /// (Control Center's Now Playing card, or any route picker) this is
+  /// what gets handed to it, with no in-app button in between.
+  private var preparedURL: URL?
+  private var preparedHeaders: [String: String] = [:]
+  private var preparedLanguage: String?
+  private var routeObserver: NSObjectProtocol?
+
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
       name: "anibee/airplay",
@@ -32,12 +41,54 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     let instance = AnibeeAirplayPlugin()
     instance.channel = channel
     registrar.addMethodCallDelegate(instance, channel: channel)
+    instance.observeRoutes()
+  }
+
+  // MARK: - Auto hand-off (0.2.49)
+
+  /// Watch the audio route: picking a TV is the ONLY signal iOS gives
+  /// an app, so that is what starts the hand-off.
+  private func observeRoutes() {
+    if routeObserver != nil { return }
+    routeObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.routeChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.routeChanged()
+    }
+  }
+
+  private func routeChanged() {
+    if isAirPlayRouteActive() {
+      // A receiver is selected and nothing is playing on it yet: send
+      // the registered stream to the TV automatically.
+      if player == nil, let url = preparedURL {
+        _ = startPlayback(
+          url: url,
+          headers: preparedHeaders,
+          language: preparedLanguage
+        )
+      }
+    } else if player != nil {
+      // The TV route went away (or the user switched back to the
+      // phone): drop the remote player and let the app resume.
+      dismissPlayer(notify: true)
+    }
+  }
+
+  deinit {
+    if let observer = routeObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "play":
       play(call: call, result: result)
+    case "prepare":
+      prepare(call: call, result: result)
     case "stop":
       dismissPlayer(notify: true)
       result(nil)
@@ -53,6 +104,29 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   }
 
   // MARK: - Playback
+
+  /// Remember what is playing, without showing anything. See
+  /// [routeChanged] for how it is used.
+  private func prepare(
+    call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    guard
+      let args = call.arguments as? [String: Any],
+      let urlString = args["url"] as? String,
+      let url = URL(string: urlString)
+    else {
+      result(nil)
+      return
+    }
+    preparedURL = url
+    preparedHeaders = args["headers"] as? [String: String] ?? [:]
+    preparedLanguage = args["language"] as? String
+    // A playback session that allows AirPlay, so the system route
+    // picker actually offers TVs while the episode is playing.
+    configureAudioSession()
+    result(nil)
+  }
 
   private func play(call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard
@@ -71,6 +145,21 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     }
     let headers = args["headers"] as? [String: String] ?? [:]
     let language = args["language"] as? String
+    result(startPlayback(url: url, headers: headers, language: language))
+  }
+
+  /// The one place a stream is handed to the system player. Returns
+  /// false when there is no view controller to present on.
+  @discardableResult
+  private func startPlayback(
+    url: URL,
+    headers: [String: String],
+    language: String?
+  ) -> Bool {
+    // Keep the registration current: a re-selection reuses it.
+    preparedURL = url
+    preparedHeaders = headers
+    preparedLanguage = language
 
     configureAudioSession()
 
@@ -91,8 +180,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     newPlayer.preventsDisplaySleepDuringVideoPlayback = true
 
     guard let host = topViewController() else {
-      result(false)
-      return
+      return false
     }
 
     let box = AirPlayPlayerContainer()
@@ -116,8 +204,8 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     box.modalPresentationStyle = .fullScreen
     host.present(box, animated: true) {
       newPlayer.play()
-      result(true)
     }
+    return true
   }
 
   private func dismissPlayer(notify: Bool) {

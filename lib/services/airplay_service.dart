@@ -70,6 +70,29 @@ class AirPlayService {
     }
   }
 
+  /// 0.2.49 — register the stream that is playing RIGHT NOW as the one
+  /// to hand to a TV. Nothing visible happens; the native side keeps it
+  /// and, the moment the user picks a TV/ AirPlay receiver from Control
+  /// Center's Now Playing card (or the route picker), it starts that
+  /// stream on the receiver automatically — no in-app button needed.
+  Future<void> prepare({
+    required String url,
+    Map<String, String> headers = const <String, String>{},
+    String? language,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('prepare', <String, Object?>{
+        'url': url,
+        'headers': headers,
+        if (language != null && language.isNotEmpty) 'language': language,
+      });
+    } on MissingPluginException {
+      _supported = false;
+    } on PlatformException {
+      // AirPlay stays unavailable; playback is unaffected.
+    }
+  }
+
   /// Hand [url] to the active AirPlay route. [headers] are the
   /// Referer / Origin / UA the stream needs; [language] is the caption
   /// language to select when the stream embeds one.
