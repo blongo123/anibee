@@ -1,0 +1,31 @@
+name: apply-049
+on: workflow_dispatch
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch, verify, apply
+        run: |
+          set -euo pipefail
+          for i in 00 01 02 03 04 05 06 07 08 09 10; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p49c_$i" >> /tmp/p.gz
+          done
+          # One byte of the first upload came through as 0x20 instead of
+          # 0x40; repaired here and then PROVEN by the sha256 check below.
+          python3 - <<'EOF'
+          data = bytearray(open('/tmp/p.gz','rb').read())
+          if data[90] == 0x20:
+              data[90] = 0x40
+          open('/tmp/p.gz','wb').write(data)
+          EOF
+          gzip -t /tmp/p.gz
+          gzip -dc /tmp/p.gz > /tmp/p.patch
+          echo "8b1ae0d30c2e4f67bea607b8acb6d7756b4c6c5e49153e0a47b6e3b1f0aac8c3  /tmp/p.patch" | sha256sum -c -
+          git apply --index /tmp/p.patch
+          git -c user.name=anibee -c user.email=anibee@users.noreply.github.com commit -m "0.2.49: faster AniList loading, playable episodes when AniList fails, YouTube-style mini player, AirPlay auto hand-off, Continue Watching straight to the episode"
+          git push origin HEAD:main
