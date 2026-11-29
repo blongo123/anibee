@@ -528,6 +528,52 @@ class AppServices {
     return sent;
   }
 
+  /// Collection thumbnails (0.2.33): fetch the per-episode stills of the
+  /// titles in the user's lists (AniList `streamingEpisodes`), batched,
+  /// and cache them in the store so a list card shows a frame from the
+  /// episode instead of the cover art.
+  ///
+  /// Silent and best-effort: titles whose still for the current episode
+  /// is already cached cost nothing, titles without an AniList id are
+  /// skipped (resolving each one by title would be a request per card),
+  /// and the batch helper makes one request per 10 shows. Returns how
+  /// many titles got new stills.
+  Future<int> refreshCollectionStills({
+    required SettingsStore store,
+    int maxTitles = 120,
+  }) async {
+    final List<Anime> all = <Anime>[
+      ...mockCatalogue(),
+      ...store.syncedAnimeList,
+    ];
+    final Map<int, String> keyById = <int, String>{};
+    final List<int> ids = <int>[];
+    for (final Anime a in all) {
+      if (store.statusOf(a) == null) continue;
+      final int? id = a.anilistId;
+      if (id == null) continue;
+      final String key = SettingsStore.keyFor(a);
+      keyById[id] = key;
+      final int? ep = store.progressEpisodeFor(a) ?? a.currentEpisode;
+      final int wanted = (ep == null || ep <= 0) ? 1 : ep;
+      if (store.episodeStills.containsKey('$key|$wanted')) continue;
+      ids.add(id);
+      if (ids.length >= maxTitles) break;
+    }
+    if (ids.isEmpty) return 0;
+    final Map<int, Map<int, String>> stills = await anilist.fetchStillsBatch(
+      ids,
+    );
+    int stored = 0;
+    for (final MapEntry<int, Map<int, String>> entry in stills.entries) {
+      final String? key = keyById[entry.key];
+      if (key == null) continue;
+      await store.setStills(key, entry.value);
+      stored++;
+    }
+    return stored;
+  }
+
   /// Run a MAL call with a fresh token (refresh when expired).
   /// Returns false when no usable token exists.
   Future<bool> _malWithRefresh(

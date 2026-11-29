@@ -609,6 +609,176 @@ class AniListService {
     );
   }
 
+  /// Episode stills for several shows in one go (0.2.33): the
+  /// Collection list cards show a frame from the episode the user is
+  /// on. AniList has no "many media by id" filter, so this aliases up
+  /// to [perRequest] Media lookups into ONE request per chunk (10 is
+  /// comfortably inside AniList's query-size limit). Returns
+  /// anilist id → (episode number → thumbnail). Best-effort: a failed
+  /// chunk is skipped and the caller keeps the cover art.
+  Future<Map<int, Map<int, String>>> fetchStillsBatch(
+    List<int> anilistIds, {
+    int perRequest = 10,
+  }) async {
+    final Map<int, Map<int, String>> out = <int, Map<int, String>>{};
+    final List<int> ids = anilistIds.toSet().toList();
+    for (int i = 0; i < ids.length; i += perRequest) {
+      final List<int> chunk = ids.sublist(
+        i,
+        (i + perRequest).clamp(0, ids.length),
+      );
+      final StringBuffer query = StringBuffer('query{');
+      for (int j = 0; j < chunk.length; j++) {
+        query.write(
+          ' m$j:Media(id:${chunk[j]},type:ANIME)'
+          '{id streamingEpisodes{title thumbnail}}',
+        );
+      }
+      query.write('}');
+      final Map<String, dynamic>? data = await _postSafe(
+        query.toString(),
+        <String, Object?>{},
+      );
+      if (data == null) continue;
+      for (int j = 0; j < chunk.length; j++) {
+        final Map<String, dynamic>? media =
+            data['m$j'] as Map<String, dynamic>?;
+        if (media == null) continue;
+        final List<dynamic> eps =
+            media['streamingEpisodes'] as List<dynamic>? ?? <dynamic>[];
+        final Map<int, String> matched = matchEpisodeThumbnails(
+          eps.map((dynamic e) => e as Map<String, dynamic>).toList(),
+        );
+        if (matched.isNotEmpty) out[chunk[j]] = matched;
+      }
+    }
+    return out;
+  }
+
+  /// Every entry of a title's family — TV seasons, MOVIE, OVA,
+  /// SPECIAL, ONA — in RELEASE order (0.2.33).
+  ///
+  /// The old selector only walked TV PREQUEL/SEQUEL relations, so a
+  /// show whose story continues in a movie, or that has OVAs / specials
+  /// between its seasons, never showed them. This walks the relation
+  /// graph breadth-first (bounded to [maxRequests] queries), keeps every
+  /// anime node of a wanted format, and sorts the whole family by start
+  /// date. The entry you opened is always included. Empty when there is
+  /// nothing else to show (single-entry family) or on failure — Detail
+  /// then shows no row at all.
+  Future<List<SeasonInfo>> fetchFamily(
+    int anilistId, {
+    int maxRequests = 8,
+  }) async {
+    const Set<String> wanted = <String>{
+      'TV',
+      'TV_SHORT',
+      'MOVIE',
+      'OVA',
+      'SPECIAL',
+      'ONA',
+    };
+    final Map<int, SeasonInfo> byId = <int, SeasonInfo>{};
+    final List<int> queue = <int>[anilistId];
+    final Set<int> seen = <int>{};
+    int requests = 0;
+    while (queue.isNotEmpty && requests < maxRequests) {
+      final int id = queue.removeAt(0);
+      if (!seen.add(id)) continue;
+      requests++;
+      final ({SeasonInfo self, List<Map<String, dynamic>> nodes})? hop =
+          await _familyHop(id);
+      if (hop == null) continue;
+      byId[id] = hop.self;
+      for (final Map<String, dynamic> node in hop.nodes) {
+        final int? nodeId = (node['id'] as num?)?.toInt();
+        if (nodeId == null) continue;
+        final String format = node['format'] as String? ?? '';
+        if (!wanted.contains(format)) continue;
+        byId[nodeId] ??= _seasonInfoFromNode(node);
+        if (!seen.contains(nodeId)) queue.add(nodeId);
+      }
+    }
+    if (byId.length < 2) return <SeasonInfo>[];
+    final List<SeasonInfo> all = byId.values.toList()
+      ..sort((SeasonInfo a, SeasonInfo b) {
+        final int ka = a.sortKey == 0 ? 99999999 : a.sortKey;
+        final int kb = b.sortKey == 0 ? 99999999 : b.sortKey;
+        if (ka != kb) return ka.compareTo(kb);
+        return a.id.compareTo(b.id);
+      });
+    int tv = 0;
+    return all.map((SeasonInfo s) {
+      final bool isTv = s.format == 'TV' || s.format == 'TV_SHORT';
+      if (isTv) tv++;
+      return SeasonInfo(
+        id: s.id,
+        title: s.title,
+        format: s.format,
+        episodes: s.episodes,
+        year: s.year,
+        coverUrl: s.coverUrl,
+        sortKey: s.sortKey,
+        tvIndex: isTv ? tv : 0,
+      );
+    }).toList();
+  }
+
+  /// One hop of the family walk: this entry plus every anime node its
+  /// `relations` point at (any relation type — a movie can sit between
+  /// two TV seasons). Null on failure.
+  Future<({SeasonInfo self, List<Map<String, dynamic>> nodes})?> _familyHop(
+    int anilistId,
+  ) async {
+    final String q =
+        '{Media(id:$anilistId,type:ANIME){id title{romaji english} format'
+        ' episodes seasonYear coverImage{large} startDate{year month day}'
+        ' relations{edges{node{id type title{romaji english} format'
+        ' episodes seasonYear coverImage{large}'
+        ' startDate{year month day}}}}}}';
+    final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{});
+    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    if (media == null) return null;
+    final List<dynamic> edges =
+        (media['relations'] as Map<String, dynamic>?)?['edges']
+            as List<dynamic>? ??
+        <dynamic>[];
+    final List<Map<String, dynamic>> nodes = <Map<String, dynamic>>[];
+    for (final dynamic edge in edges) {
+      final Map<String, dynamic>? node =
+          (edge as Map<String, dynamic>)['node'] as Map<String, dynamic>?;
+      if (node == null) continue;
+      final String? type = node['type'] as String?;
+      if (type != null && type != 'ANIME') continue;
+      nodes.add(node);
+    }
+    return (self: _seasonInfoFromNode(media), nodes: nodes);
+  }
+
+  /// One family entry from a GraphQL media node. [sortKey] is yyyymmdd
+  /// (release order); 0 = no start date known (sorted last).
+  static SeasonInfo _seasonInfoFromNode(Map<String, dynamic> node) {
+    final Map<String, dynamic>? start =
+        node['startDate'] as Map<String, dynamic>?;
+    final int year = (start?['year'] as num?)?.toInt() ?? 0;
+    final int month = (start?['month'] as num?)?.toInt() ?? 0;
+    final int day = (start?['day'] as num?)?.toInt() ?? 0;
+    return SeasonInfo(
+      id: (node['id'] as num).toInt(),
+      title: preferredTitle(node['title'] as Map<String, dynamic>?),
+      format: node['format'] as String? ?? '',
+      episodes: (node['episodes'] as num?)?.toInt() ?? 0,
+      year: year > 0 ? year : (node['seasonYear'] as num?)?.toInt(),
+      coverUrl:
+          (node['coverImage'] as Map<String, dynamic>?)?['large'] as String?,
+      sortKey: year > 0
+          ? year * 10000 +
+                (month > 0 ? month : 12) * 100 +
+                (day > 0 ? day : 28)
+          : 0,
+    );
+  }
+
   /// Match AniList `streamingEpisodes` entries to episode numbers.
   /// Pure — unit-tested. Numbered titles ("Episode 1", "Ep. 12",
   /// "12") map to that number; unnumbered entries fill the lowest
@@ -1149,13 +1319,41 @@ class AniListService {
     return 'Unknown';
   }
 
-  /// Strip HTML tags + collapse whitespace. Pure — unit-tested.
+  /// Make an AniList description read like the streaming sites show
+  /// it (0.2.33). AniList sends HTML: `<br>` line breaks, `<i>`/`<b>`
+  /// tags, `&quot;` / `&#039;` entities, and a trailing credit line
+  /// like "(Source: MAL Rewrite)" or "[Written by MAL Rewrite]".
+  /// Left alone, those come out as literal tags, double-escaped
+  /// quotes and a dangling "Source:" line at the end of the
+  /// synopsis. This strips the tags, decodes the entities, drops the
+  /// credit line and collapses the whitespace. Pure — unit-tested.
   static String cleanDescription(String? raw) {
     if (raw == null) return '';
-    return raw
+    String text = raw
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'</p\s*>|<p\s*/?>', caseSensitive: false), ' ')
         .replaceAll(RegExp('<[^>]+>'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll(RegExp('&#0?39;|&#x27;'), "'")
+        .replaceAll(RegExp('&#0?8217;|&#x2019;'), '\u2019')
+        .replaceAll('&mdash;', '\u2014')
+        .replaceAll('&ndash;', '\u2013')
+        .replaceAll('&hellip;', '\u2026');
+    // The credit lines AniList appends — Miruro / MAL do not show
+    // them, and they read like a broken sentence at the end.
+    text = text.replaceAll(
+      RegExp(
+        r'\s*[\[(\(]\s*(source|written by|note)\s*:?[^\]\)]*[\]\)]\s*$',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    return text.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 }
 
@@ -1169,6 +1367,9 @@ class SeasonInfo {
     required this.format,
     required this.episodes,
     this.year,
+    this.coverUrl,
+    this.sortKey = 0,
+    this.tvIndex = 0,
   });
 
   final int id;
@@ -1176,6 +1377,39 @@ class SeasonInfo {
   final String format;
   final int episodes;
   final int? year;
+
+  /// Cover image (0.2.33) — the seasons / movies / OVA row shows a
+  /// thumbnail per entry, like the streaming sites do.
+  final String? coverUrl;
+
+  /// yyyymmdd release key used to put the row in RELEASE order
+  /// (0.2.33). 0 = unknown date (sorted last).
+  final int sortKey;
+
+  /// 1-based position among the TV entries of the family (0 = this
+  /// entry is a movie / OVA / special). The resolvers need it to tell
+  /// season 2+ from season 1 — same title, different entry.
+  final int tvIndex;
+
+  /// What the row shows on the tile: "Season 2", "Movie", "OVA",
+  /// "Special", "ONA"…
+  String get label {
+    if (tvIndex > 0) return 'Season $tvIndex';
+    switch (format) {
+      case 'MOVIE':
+        return 'Movie';
+      case 'OVA':
+        return 'OVA';
+      case 'ONA':
+        return 'ONA';
+      case 'SPECIAL':
+        return 'Special';
+      case 'TV_SHORT':
+        return 'Short';
+      default:
+        return format.isEmpty ? 'Anime' : format;
+    }
+  }
 }
 
 /// One hop of the season walk: the entry's own info plus its TV
@@ -1247,7 +1481,12 @@ bool seasonTitleMatches(String siteTitle, String baseTitle, int season) {
 /// when it is not in the chain. Pure — unit-tested.
 int? seasonNumberFor(int anilistId, List<SeasonInfo> chain) {
   final int index = chain.indexWhere((SeasonInfo s) => s.id == anilistId);
-  return index < 0 ? null : index + 1;
+  if (index < 0) return null;
+  // 0.2.33: the row mixes seasons with movies / OVAs / specials, so a
+  // plain position is no longer the season number — use the TV index
+  // when the fetch provided one, else fall back to the position.
+  final SeasonInfo info = chain[index];
+  return info.tvIndex > 0 ? info.tvIndex : index + 1;
 }
 
 class AniListException implements Exception {

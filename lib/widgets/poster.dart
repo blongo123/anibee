@@ -12,11 +12,17 @@ class PosterArt extends StatelessWidget {
     required this.anime,
     this.borderRadius = 12,
     this.showTitle = true,
+    this.stillUrl,
   });
 
   final Anime anime;
   final double borderRadius;
   final bool showTitle;
+
+  /// A frame from the episode the user is on (0.2.33). Painted OVER
+  /// the cover art, which stays underneath — while the still loads (or
+  /// if it has no URL) the cover is what you see, never a blank tile.
+  final String? stillUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +54,29 @@ class PosterArt extends StatelessWidget {
                 fit: BoxFit.cover,
                 // While the poster loads (or if it fails), the gradient
                 // underneath shows — never a blank tile.
+                loadingBuilder:
+                    (
+                      BuildContext context,
+                      Widget child,
+                      ImageChunkEvent? progress,
+                    ) {
+                      if (progress == null) return child;
+                      return const SizedBox.shrink();
+                    },
+                errorBuilder:
+                    (
+                      BuildContext context,
+                      Object error,
+                      StackTrace? stackTrace,
+                    ) {
+                      return const SizedBox.shrink();
+                    },
+              ),
+            // 0.2.33: the episode still on top of the cover.
+            if (stillUrl != null && stillUrl!.isNotEmpty)
+              Image.network(
+                stillUrl!,
+                fit: BoxFit.cover,
                 loadingBuilder:
                     (
                       BuildContext context,
@@ -122,11 +151,21 @@ class PosterCard extends StatelessWidget {
     required this.anime,
     required this.width,
     this.onTap,
+    this.showProgress = true,
+    this.stillUrl,
   });
 
   final Anime anime;
   final double width;
   final VoidCallback? onTap;
+
+  /// Continue Watching keeps its progress bar + "Ep N • Mmin left".
+  /// A Collection LIST passes false (0.2.33): thumbnail and name only —
+  /// the episode / time-left line belongs to Continue Watching alone.
+  final bool showProgress;
+
+  /// Episode still for the artwork (Collection lists).
+  final String? stillUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -163,7 +202,7 @@ class PosterCard extends StatelessWidget {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(12),
-                      child: PosterArt(anime: anime),
+                      child: PosterArt(anime: anime, stillUrl: stillUrl),
                     ),
                   ),
                 ),
@@ -180,7 +219,7 @@ class PosterCard extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (anime.currentEpisode != null) ...<Widget>[
+                if (showProgress && anime.currentEpisode != null) ...<Widget>[
                   const SizedBox(height: 6),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),

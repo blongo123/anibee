@@ -208,6 +208,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// True while a new episode's stream is resolving.
   bool _resolving = false;
 
+  /// Which audio the episode is playing in (0.2.33): 'Sub' | 'Dub'.
+  /// Initialised from Detail's pick; changed by the SUB / DUB pills in
+  /// the Sources panel, which reload in place.
+  late String _audioLang = widget.subDub == 'Dub' ? 'Dub' : 'Sub';
+
   /// 0.2.27: true while a reconnect (re-resolve after pause +
   /// background, or a manual Retry) is in flight — the resolving
   /// overlay reads "Reconnecting…" instead of "Finding sources…".
@@ -2563,9 +2568,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     return ServerSheetBody(
       store: _store,
       currentServer: _store.preferredServer,
-      subDub: widget.subDub,
+      subDub: _audioLang,
       currentDebrid: currentDebrid,
       compact: true,
+      // 0.2.33: SUB / DUB reloads this episode right away, on the
+      // server that is already selected.
+      onAudioChanged: (String lang) {
+        _closePanel();
+        unawaited(_switchAudio(lang));
+      },
       onPick: (({String server, String subDub, String? debrid}) result) {
         _closePanel();
         unawaited(_applyServerPick(result));
@@ -2587,24 +2598,34 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         : _currentStream?.source == 'Real-Debrid'
         ? 'realdebrid'
         : widget.currentDebrid;
-    if (picked.server == currentServer && picked.debrid == currentDebrid) {
-      return;
-    }
+    final String nextAudio = picked.subDub == 'Dub' ? 'Dub' : 'Sub';
+    final bool sameServer =
+        picked.server == currentServer && picked.debrid == currentDebrid;
+    // 0.2.33: an AUDIO-only change (same server, Sub → Dub) used to be
+    // dropped here — that is why switching language seemed to need a
+    // different server too. It now reloads this episode in the new
+    // audio on the server that is already playing.
+    if (sameServer && nextAudio == _audioLang) return;
+    final String previousAudio = _audioLang;
     final Duration pos = _player.state.position;
-    await widget.onServerChanged?.call(
-      picked.server,
-      picked.subDub,
-      picked.debrid,
-    );
+    await widget.onServerChanged?.call(picked.server, nextAudio, picked.debrid);
     if (!mounted || widget.onResolveEpisode == null) return;
-    setState(() => _resolving = true);
+    setState(() {
+      _audioLang = nextAudio;
+      _resolving = true;
+    });
     final ResolvedStream? stream = await widget.onResolveEpisode!(
       _currentEpisode,
     );
     if (!mounted) return;
     setState(() => _resolving = false);
     if (stream == null) {
-      _snack('Could not find sources on ${picked.server}');
+      setState(() => _audioLang = previousAudio);
+      _snack(
+        sameServer
+            ? 'No $nextAudio audio on ${picked.server} — try another source'
+            : 'Could not find sources on ${picked.server}',
+      );
       return;
     }
     _currentStream = stream;
@@ -2613,6 +2634,23 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     unawaited(_player.seek(pos));
     unawaited(_player.play());
     _pokeControls();
+  }
+
+  /// Switch SUB ↔ DUB in place (0.2.33): re-resolve the current episode
+  /// in the chosen audio on the server already selected, then carry on
+  /// from the same position.
+  Future<void> _switchAudio(String lang) async {
+    final String next = lang == 'Dub' ? 'Dub' : 'Sub';
+    if (next == _audioLang) return;
+    await _applyServerPick((
+      server: _store.preferredServer,
+      subDub: next,
+      debrid: _currentStream?.source == 'TorBox'
+          ? 'torbox'
+          : _currentStream?.source == 'Real-Debrid'
+          ? 'realdebrid'
+          : widget.currentDebrid,
+    ));
   }
 
   /// Audio panel: Auto + the stream's audio tracks + Off, with an

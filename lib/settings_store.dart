@@ -456,6 +456,19 @@ class SettingsStore extends ChangeNotifier {
   /// pull can never move titles around on the user's real lists.
   Set<String> pendingPushes = <String>{};
 
+  /// Episode stills for the Collection list cards (0.2.33):
+  /// `animeKey|episode` → image URL, filled from AniList
+  /// `streamingEpisodes`. A list card shows a real frame from the
+  /// episode the user is on instead of the cover art; no entry (or a
+  /// failed fetch) = the cover stays. Never invented.
+  Map<String, String> episodeStills = <String, String>{};
+
+  /// Audio choice (0.2.33): 'auto' | 'sub' | 'dub'. 'auto' = whatever
+  /// the server offers first (normally sub) — the row of servers still
+  /// lists both. Picking SUB or DUB in Detail / the player is what gets
+  /// remembered here.
+  String audioPreference = 'auto';
+
   /// AniList-synced library (0.2.11): titles pulled from the user's
   /// AniList list that are not in the bundled catalogue, keyed by
   /// anime id. Collection merges these with the catalogue.
@@ -619,6 +632,17 @@ class SettingsStore extends ChangeNotifier {
     lastMalSyncAt = _prefs.getInt('mal_last_sync') ?? 0;
     final String? remoteJson = _prefs.getString('remote_status');
     pendingPushes = (_prefs.getStringList('pending_pushes') ?? <String>[]).toSet();
+    audioPreference = _prefs.getString('audio_preference') ?? 'auto';
+    final String? stillsJson = _prefs.getString('episode_stills');
+    if (stillsJson != null && stillsJson.isNotEmpty) {
+      try {
+        episodeStills = (jsonDecode(stillsJson) as Map<String, dynamic>).map(
+          (String k, dynamic v) => MapEntry<String, String>(k, v.toString()),
+        );
+      } catch (_) {
+        episodeStills = <String, String>{};
+      }
+    }
     if (remoteJson != null && remoteJson.isNotEmpty) {
       try {
         remoteStatus = (jsonDecode(remoteJson) as Map<String, dynamic>).map(
@@ -1061,6 +1085,43 @@ class SettingsStore extends ChangeNotifier {
   /// Persist the outbound queue after a push round.
   Future<void> savePendingPushes() async {
     await _prefs.setStringList('pending_pushes', pendingPushes.toList());
+  }
+
+  /// Persist the episode-still cache (0.2.33).
+  Future<void> saveEpisodeStills() async {
+    await _prefs.setString('episode_stills', jsonEncode(episodeStills));
+  }
+
+  /// Remember a SUB / DUB choice.
+  Future<void> setAudioPreference(String value) async {
+    audioPreference = value == 'sub' || value == 'dub' ? value : 'auto';
+    notifyListeners();
+    await _prefs.setString('audio_preference', audioPreference);
+  }
+
+  /// Store the stills of one show (episode number → URL) and repaint
+  /// the list cards.
+  Future<void> setStills(String animeKey, Map<int, String> byEpisode) async {
+    bool changed = false;
+    for (final MapEntry<int, String> e in byEpisode.entries) {
+      final String k = '$animeKey|${e.key}';
+      if (episodeStills[k] != e.value) {
+        episodeStills[k] = e.value;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    notifyListeners();
+    await saveEpisodeStills();
+  }
+
+  /// The still for the episode the user is currently on (0.2.33), or
+  /// null → the card falls back to the cover art.
+  String? stillForProgress(Anime anime) {
+    final int? ep = progressEpisodeFor(anime) ?? anime.currentEpisode;
+    if (ep == null || ep <= 0) return null;
+    final String key = keyFor(anime);
+    return episodeStills['$key|$ep'] ?? episodeStills['id:${anime.id}|$ep'];
   }
 
   /// Keep the metadata of a title the user just listed.

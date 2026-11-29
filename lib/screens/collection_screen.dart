@@ -109,6 +109,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
       // never held up by it; a round is capped in the service and the
       // rest continue on the next sync.
       unawaited(services.pushLocalLists(store: store));
+      // List thumbnails (0.2.33): a real frame from the episode the
+      // user is on, so the card shows the episode itself. Batched,
+      // cached, best-effort — the cover art stays until it lands.
+      unawaited(services.refreshCollectionStills(store: store));
     } catch (_) {
       // Best-effort: never surface a sync error on the Collection tab.
     } finally {
@@ -251,9 +255,16 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         itemCount: current.length,
                         itemBuilder: (BuildContext context, int index) {
                           final Anime anime = current[index];
+                          // 0.2.33: a LIST card is thumbnail + name
+                          // only — no "Ep N • Mmin left" line and no
+                          // progress bar (that belongs to Continue
+                          // Watching). The artwork is a still from the
+                          // episode the user is on when one is cached.
                           return PosterCard(
                             anime: anime,
                             width: double.infinity,
+                            showProgress: false,
+                            stillUrl: widget.store.stillForProgress(anime),
                             onTap: () => widget.onOpenAnime(anime),
                           );
                         },

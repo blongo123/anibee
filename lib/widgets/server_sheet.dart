@@ -36,6 +36,7 @@ Future<({String server, String subDub, String? debrid})?> showServerSheet({
   required String currentServer,
   required String subDub,
   String? currentDebrid,
+  void Function(String subDub)? onAudioChanged,
 }) {
   return showModalBottomSheet<({String server, String subDub, String? debrid})>(
     context: context,
@@ -50,6 +51,7 @@ Future<({String server, String subDub, String? debrid})?> showServerSheet({
         currentServer: currentServer,
         subDub: subDub,
         currentDebrid: currentDebrid,
+        onAudioChanged: onAudioChanged,
         onPick: (({String server, String subDub, String? debrid}) result) =>
             Navigator.of(context).pop(result),
         onClose: () => Navigator.of(context).pop(),
@@ -100,6 +102,7 @@ class ServerSheetBody extends StatefulWidget {
     required this.onClose,
     this.currentDebrid,
     this.compact = false,
+    this.onAudioChanged,
   });
 
   final SettingsStore store;
@@ -110,6 +113,11 @@ class ServerSheetBody extends StatefulWidget {
   onPick;
   final VoidCallback onClose;
   final bool compact;
+
+  /// Tapping SUB or DUB (0.2.33) reports the language immediately, so
+  /// the episode reloads in it on the server that is already selected —
+  /// picking a second server is no longer needed.
+  final void Function(String subDub)? onAudioChanged;
 
   @override
   State<ServerSheetBody> createState() => _ServerSheetBodyState();
@@ -125,7 +133,11 @@ class _ServerSheetBodyState extends State<ServerSheetBody> {
   @override
   void initState() {
     super.initState();
-    _filter = widget.subDub == 'Dub' ? 'Dub' : 'Sub';
+    // 0.2.33: start on ALL — sub and dub servers stay listed together
+    // until the user actually picks a language.
+    _filter = widget.store.audioPreference == 'auto'
+        ? 'All'
+        : (widget.subDub == 'Dub' ? 'Dub' : 'Sub');
     _selectedServer = widget.currentServer;
     _runCheck();
   }
@@ -306,7 +318,14 @@ class _ServerSheetBodyState extends State<ServerSheetBody> {
                         label: f,
                         selected: _filter == f,
                         accent: accent,
-                        onTap: () => setState(() => _filter = f),
+                        onTap: () {
+                          setState(() => _filter = f);
+                          // SUB / DUB takes effect at once on the current
+                          // server (0.2.33) — no second server needed.
+                          if (f != 'All' && f != widget.subDub) {
+                            widget.onAudioChanged?.call(f);
+                          }
+                        },
                       ),
                     ),
                 ],

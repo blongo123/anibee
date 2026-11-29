@@ -84,6 +84,9 @@ class _DetailScreenState extends State<DetailScreen> {
   void initState() {
     super.initState();
     _anime = widget.anime;
+    // 0.2.33: remember the last SUB / DUB choice; 'auto' (the default)
+    // starts on sub, which is what every source offers.
+    _subDub = widget.store.audioPreference == 'dub' ? 'Dub' : 'Sub';
     _trailer = widget.player ?? TrailerPlayer();
     _episodes = mockEpisodes(_anime);
     unawaited(_loadDetails());
@@ -159,7 +162,9 @@ class _DetailScreenState extends State<DetailScreen> {
     int? anilistId = _anime.anilistId;
     anilistId ??= await _services.anilist.resolveId(_anime.title);
     if (anilistId == null) return;
-    final List<SeasonInfo> seasons = await _services.anilist.fetchSeasons(
+    // 0.2.33: the whole FAMILY, not just the TV chain — movies, OVAs,
+    // specials and ONAs are part of the story and belong in the row.
+    final List<SeasonInfo> seasons = await _services.anilist.fetchFamily(
       anilistId,
     );
     if (!mounted) return;
@@ -263,10 +268,16 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     // 0.2.30: carry the chain position into the new entry — the
     // resolvers need it to tell S2+ from S1 (same title).
-    final int at = _seasons.indexWhere((SeasonInfo s) => s.id == season.id);
+    // 0.2.33: a movie / OVA between two seasons must not shift the
+    // season numbers — the family carries its own TV index.
     setState(() {
+      // A movie / OVA / special has no season position: keep the
+      // entry's own (null) season number so the resolver treats it as
+      // a standalone title instead of "season 3".
       _anime = next.copyWith(
-        seasonNumber: at >= 0 ? at + 1 : next.seasonNumber,
+        seasonNumber: season.tvIndex > 0
+            ? season.tvIndex
+            : next.seasonNumber,
       );
       _episodes = mockEpisodes(next);
       _selectingSeason = false;
@@ -296,6 +307,13 @@ class _DetailScreenState extends State<DetailScreen> {
           currentServer: _store.preferredServer,
           subDub: _subDub,
           currentDebrid: _selectedDebrid,
+          // 0.2.33: SUB / DUB applies immediately — the sheet closes
+          // and the next play resolves in that audio, no server switch.
+          onAudioChanged: (String lang) {
+            setState(() => _subDub = lang);
+            unawaited(_store.setAudioPreference(lang.toLowerCase()));
+            Navigator.of(context).pop();
+          },
         );
     if (result == null) return;
     if (result.debrid != null) {
@@ -814,13 +832,11 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  _anime.synopsis,
-                  style: TextStyle(
-                    color: primaryText,
-                    fontSize: 14,
-                    height: 1.5,
-                  ),
+                // 0.2.33: five lines, "•••" to read the rest, and a tap
+                // below the text to fold it back up.
+                child: _SynopsisBlock(
+                  text: _anime.synopsis,
+                  color: primaryText,
                 ),
               ),
               // Server row (Anilili style, above the episodes list):
@@ -881,7 +897,12 @@ class _DetailScreenState extends State<DetailScreen> {
                         children: <Widget>[
                           for (final String v in <String>['Sub', 'Dub'])
                             InkWell(
-                              onTap: () => setState(() => _subDub = v),
+                              onTap: () {
+                                setState(() => _subDub = v);
+                                unawaited(
+                                  _store.setAudioPreference(v.toLowerCase()),
+                                );
+                              },
                               borderRadius: BorderRadius.circular(10),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -980,7 +1001,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       Row(
                         children: <Widget>[
                           Text(
-                            'SEASON',
+                            'SEASONS',
                             style: TextStyle(
                               color: secondaryText,
                               fontSize: 12,
@@ -1002,44 +1023,25 @@ class _DetailScreenState extends State<DetailScreen> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: <Widget>[
-                            for (int i = 0; i < _seasons.length; i++)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: InkWell(
-                                  onTap: () => _selectSeason(_seasons[i]),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 9,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _seasons[i].id == _anime.anilistId
-                                          ? accent
-                                          : (isDark
-                                                ? AppTheme.cardDark
-                                                : AppTheme.cardLight),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      'Season ${i + 1}',
-                                      style: TextStyle(
-                                        color:
-                                            _seasons[i].id == _anime.anilistId
-                                            ? Colors.white
-                                            : primaryText,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+                      // 0.2.33: the whole family in RELEASE order —
+                      // seasons, movies, OVAs, specials, ONAs — as
+                      // thumbnail cards, the way the streaming sites
+                      // list them (Bakemonogatari: Movie, Movie, …).
+                      SizedBox(
+                        height: 92,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _seasons.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (BuildContext context, int i) {
+                            final SeasonInfo s = _seasons[i];
+                            return _SeasonTile(
+                              info: s,
+                              current: s.id == _anime.anilistId,
+                              accent: accent,
+                              onTap: () => _selectSeason(s),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -1133,6 +1135,201 @@ class _PosterHero extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// One card of the SEASONS row (0.2.33): the entry's own cover art with
+/// its label — "Season 2", "Movie", "OVA", "Special" — and year, so a
+/// movie or an OVA between two seasons is visible at a glance instead
+/// of hiding behind a pill that only ever said "Season N".
+class _SeasonTile extends StatelessWidget {
+  const _SeasonTile({
+    required this.info,
+    required this.current,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final SeasonInfo info;
+  final bool current;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        width: 140,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              Container(color: AppTheme.cardDark),
+              if (info.coverUrl != null)
+                Image.network(
+                  info.coverUrl!,
+                  fit: BoxFit.cover,
+                  errorBuilder:
+                      (
+                        BuildContext context,
+                        Object error,
+                        StackTrace? stackTrace,
+                      ) {
+                        return const SizedBox.shrink();
+                      },
+                ),
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Colors.black.withValues(alpha: 0.05),
+                      Colors.black.withValues(alpha: 0.78),
+                    ],
+                  ),
+                  border: current
+                      ? Border.all(color: accent, width: 2)
+                      : null,
+                ),
+              ),
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 6,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      info.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if ((info.year ?? 0) > 0)
+                      Text(
+                        '${info.year}',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (current)
+                Positioned(
+                  top: 6,
+                  left: 6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'CURRENT',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 8,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The synopsis block (0.2.33): five lines at rest with a "•••" button
+/// to read the rest, and a tap on the empty space right under the text
+/// folds it back up. Nothing is truncated silently — the dots only
+/// appear when there actually is more to read.
+class _SynopsisBlock extends StatefulWidget {
+  const _SynopsisBlock({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  State<_SynopsisBlock> createState() => _SynopsisBlockState();
+}
+
+class _SynopsisBlockState extends State<_SynopsisBlock> {
+  static const int _collapsedLines = 5;
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color secondary = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    final TextStyle style = TextStyle(
+      color: widget.color,
+      fontSize: 14,
+      height: 1.5,
+    );
+    if (widget.text.trim().isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final TextPainter painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: _collapsedLines,
+          textDirection: Directionality.of(context),
+        )..layout(maxWidth: constraints.maxWidth);
+        final bool overflows = painter.didExceedMaxLines;
+        if (!overflows) {
+          return Text(widget.text, style: style);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              widget.text,
+              style: style,
+              maxLines: _open ? null : _collapsedLines,
+              overflow: _open ? TextOverflow.clip : TextOverflow.ellipsis,
+            ),
+            InkWell(
+              onTap: () => setState(() => _open = !_open),
+              child: SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: _open ? 10 : 6),
+                  child: _open
+                      ? const SizedBox(height: 10)
+                      : Text(
+                          '\u2022 \u2022 \u2022',
+                          style: TextStyle(
+                            color: secondary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 2,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
