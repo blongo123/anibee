@@ -1,20 +1,21 @@
 name: Apply list import (one-shot)
 
-# 0.2.32 — two-way list sync, SAFE push half.
-#   IN : the whole AniList list + the whole MAL list are pulled, every
-#        status, so AniBee shows the UNION of both accounts.
-#   OUT: only titles the user changed INSIDE AniBee are written back to
-#        AniList and MAL. An entry that came from either account and was
-#        never touched in the app is never rewritten, and nothing is ever
-#        deleted on either service.
-# Plus the Collection tabs: Watching / Completed / Plan to Watch /
-# Dropped / All Anime.
+# 0.2.33 — five user-requested fixes, applied to main as ONE verified
+# patch and then built by the iOS workflow:
+#   * Collection list cards: thumbnail + name only (no "Ep N · Mmin
+#     left" — that stays on Continue Watching), and the artwork is a
+#     real still from the episode the user is on.
+#   * SEASONS row: every entry of the family — seasons, MOVIE, OVA,
+#     SPECIAL, ONA — in RELEASE order, as thumbnail cards.
+#   * Synopsis: HTML/entities/source-credit lines stripped, five lines
+#     with "•••" to read the rest and a tap below to fold it back.
+#   * SUB / DUB switches immediately, on the same server.
 #
-# One-shot helper. Runs on the helper branch (triggers no build), checks
-# out main, pulls the two staged patch parts, verifies each SHA-256,
-# applies them in order and commits the result to main — which is what
-# the Build workflow then packages. A wrong or corrupted part fails the
-# run without touching main.
+# The patch travels as four gzip chunks (c00..c03, binary) on this
+# helper branch: this hub only accepts small text payloads. The run
+# reassembles them, checks the SHA-256 of the result, applies it to
+# main and commits. A corrupt or partial chunk fails before main is
+# touched.
 
 on:
   push:
@@ -36,28 +37,25 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Fetch and verify the patch parts
+      - name: Reassemble and verify the patch
         run: |
-          for f in d1-store d2-services; do
-            git show "origin/lists-import:$f.patch" > "$f.patch"
+          : > all.patch.gz
+          for f in c00 c01 c02 c03; do
+            git show "origin/lists-import:$f" >> all.patch.gz
           done
-          cat > parts.sha256 <<'SUMS'
-          0a0787b870e01c193c118f8aca637c27c44c66f1bc483bad49d41f16306f3cfa  d1-store.patch
-          a5dd65e06dd9c3cdd5e606ef76f0f90e682b39f889c55f04d21cb33ebe095b98  d2-services.patch
-          SUMS
-          sha256sum -c parts.sha256
+          gunzip -c all.patch.gz > all.patch
+          echo "581d7b6b3671a518fd9c803860a22066ba792cb01bea810ae6b36bb20c3e2f28  all.patch" | sha256sum -c
+          wc -c all.patch
 
-      - name: Apply the patch parts
+      - name: Apply the patch
         run: |
-          for f in d1-store d2-services; do
-            git apply --check "$f.patch"
-            git apply "$f.patch"
-          done
+          git apply --check all.patch
+          git apply all.patch
 
       - name: Commit to main
         run: |
           git config user.name "AniBee patch bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add lib pubspec.yaml
-          git commit -m "Lists: only push changes made in AniBee; never rewrite or delete entries from MAL/AniList"
+          git commit -m "Lists, seasons, synopsis, audio: episode stills in list cards, full seasons row in release order, clean synopsis with expand, instant SUB/DUB (0.2.33)"
           git push origin HEAD:main
