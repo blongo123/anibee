@@ -17,7 +17,22 @@ jobs:
           for i in 00 01 02; do
             curl -fsSL "$base/p52c_$i" -o "p52c_$i"
           done
-          cat p52c_00 p52c_01 p52c_02 > p52.gz
+          python3 - <<'PY'
+          import base64, pathlib
+          spec = [('00', 3000), ('01', 3000), ('02', 2211)]
+          parts = []
+          for name, size in spec:
+              data = pathlib.Path('p52c_' + name).read_bytes()
+              if len(data) != size:
+                  data = data.strip()
+              if len(data) != size:
+                  data = base64.b64decode(data)
+              assert len(data) == size, (name, len(data), size)
+              parts.append(data)
+          blob = b''.join(parts)
+          assert len(blob) == 8211, len(blob)
+          pathlib.Path('p52.gz').write_bytes(blob)
+          PY
           gzip -t p52.gz
           gzip -dc p52.gz > /tmp/p52.patch
           echo "5bfbfa7334719b4f8ac405c408f85f6adf253380793e44ac766d508e33a5aa36  /tmp/p52.patch" | sha256sum -c -
