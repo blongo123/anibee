@@ -11,9 +11,11 @@ import '../services/anilist_service.dart';
 import '../services/app_services.dart';
 import '../services/kitsu_episodes.dart';
 import '../services/miruro_resolver.dart';
+import '../services/viewer_store.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/adaptive.dart';
+import '../widgets/comments_section.dart';
 import '../widgets/detail_sections.dart';
 import '../widgets/episode_list.dart';
 import '../widgets/page_route.dart';
@@ -106,6 +108,7 @@ class _DetailScreenState extends State<DetailScreen> {
     _subDub = widget.store.audioPreference == 'dub' ? 'Dub' : 'Sub';
     _trailer = widget.player ?? TrailerPlayer();
     _episodes = mockEpisodes(_anime);
+    unawaited(_viewer.load());
     unawaited(_loadDetails());
     _seasonsFuture = _loadSeasons();
     unawaited(_loadExtras());
@@ -706,6 +709,18 @@ class _DetailScreenState extends State<DetailScreen> {
 
   MediaPeople? _people;
 
+  /// 0.2.38 — the viewer's own side of the page: which account they are
+  /// logged in as, their like / dislike, their comments, and how they
+  /// want the page to look. Shared by the whole app.
+  final ViewerStore _viewer = ViewerStore.instance;
+
+  /// Key used for the rating / comments of the entry on screen.
+  String get _key => _anime.anilistId?.toString() ?? _anime.id;
+
+  /// Next entry in the family (season / movie / OVA), or null.
+  SeasonInfo? get _nextEntry =>
+      nextFamilyEntry(_anime.anilistId, _seasons);
+
   static const List<String> _kTabs = <String>[
     'Overview',
     'Episodes',
@@ -830,6 +845,155 @@ class _DetailScreenState extends State<DetailScreen> {
     setState(() => _people = people);
   }
 
+  /// Ask which account to use (AniList or MAL), then remember it.
+  /// Both providers are connected in Settings → Accounts; this choice
+  /// only decides which profile the viewer appears as — lists, sync and
+  /// playback are untouched.
+  Future<void> _logIn() async {
+    final String? picked = await showLoginSheet(
+      context,
+      anilistConnected: _store.anilistConnected,
+      malConnected:
+          _store.malAccessToken != null && _store.malAccessToken!.isNotEmpty,
+      current: _viewer.provider,
+    );
+    if (picked == null || !mounted) return;
+    await _viewer.setProvider(picked);
+    if (mounted) {
+      TopNotification.show(
+        context,
+        picked == 'mal' ? 'Logged in with MAL.' : 'Logged in with AniList.',
+      );
+    }
+  }
+
+  /// Like / dislike. Logged out, this opens the account picker first.
+  Future<void> _rate(int value) async {
+    if (!_viewer.isLoggedIn) {
+      await _logIn();
+      if (!_viewer.isLoggedIn) return;
+    }
+    await _viewer.toggleRating(_key, value);
+  }
+
+  /// Per-title display options (0.2.38) — the "make it yours" sheet.
+  void _openCustomiseSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext context) {
+        final UiColors c = UiColors.of(context);
+        Widget row(String name, String title, String subtitle) {
+          final bool value = switch (name) {
+            'banner' => _viewer.options.banner,
+            'people' => _viewer.options.people,
+            'trailer' => _viewer.options.trailer,
+            'comments' => _viewer.options.comments,
+            _ => _viewer.options.compact,
+          };
+          return SwitchListTile.adaptive(
+            value: value,
+            onChanged: (bool v) => unawaited(_viewer.setOption(name, v)),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+            title: Text(
+              title,
+              style: TextStyle(
+                color: c.primary,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              subtitle,
+              style: TextStyle(color: c.secondary, fontSize: 12),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: ListenableBuilder(
+            listenable: _viewer,
+            builder: (BuildContext context, Widget? _) => Container(
+              margin: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 10, 18, 4),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Page options',
+                        style: TextStyle(
+                          color: c.primary,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  row('banner', 'Banner art', 'The wide image above the poster'),
+                  row('people', 'Characters & staff', 'Voice actors and crew'),
+                  row('trailer', 'Trailer', 'The YouTube card in Overview'),
+                  row('comments', 'Comments', 'The comment block in Overview'),
+                  row(
+                    'compact',
+                    'Compact lists',
+                    'Smaller posters in Related and More like this',
+                  ),
+                  const SizedBox(height: 4),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// "Next" — the next entry of the family (season / movie / OVA) in
+  /// release order, or, once the family is exhausted, the next episode
+  /// of this entry. One tap continues the story.
+  Widget _nextUpCard(BuildContext context, Color accent) {
+    final SeasonInfo? next = _nextEntry;
+    if (next != null) {
+      return NextUpCard(
+        eyebrow: 'Next',
+        title: next.title,
+        imageUrl: next.coverUrl,
+        meta: <String>[
+          next.label,
+          if ((next.year ?? 0) > 0) '${next.year}',
+          if (next.episodes > 0)
+            next.episodes == 1 ? '1 episode' : '${next.episodes} episodes',
+        ].join(' · '),
+        onTap: () => unawaited(_selectSeason(next)),
+      );
+    }
+    if (_episodes.isEmpty) return const SizedBox.shrink();
+    final int nextNumber = (_store.progressEpisodes[_anime.id] ?? 0) + 1;
+    Episode? upcoming;
+    for (final Episode ep in _episodes) {
+      if (ep.number == nextNumber) {
+        upcoming = ep;
+        break;
+      }
+    }
+    if (upcoming == null) return const SizedBox.shrink();
+    return NextUpCard(
+      eyebrow: 'Next episode',
+      title: upcoming.title,
+      imageUrl: upcoming.thumbnailUrl ?? _anime.posterUrl,
+      meta: 'Episode ${upcoming.number}',
+      onTap: () => _openFullPlayer(episode: upcoming),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
@@ -837,7 +1001,9 @@ class _DetailScreenState extends State<DetailScreen> {
 
     return Scaffold(
       body: ListenableBuilder(
-        listenable: _store,
+        // 0.2.38: the page also paints the viewer's rating, comments and
+        // display options, so it listens to both stores.
+        listenable: Listenable.merge(<Listenable>[_store, _viewer]),
         builder: (BuildContext context, Widget? _) {
           final bool saved = _store.isSaved(_anime);
           // 0.2.34: on a tablet the whole page sits in a centred
@@ -865,7 +1031,32 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   ),
                 ),
-                SliverToBoxAdapter(child: _buildTabBody(context, accent)),
+                SliverToBoxAdapter(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (
+                      Widget child,
+                      Animation<double> animation,
+                    ) {
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 0.015),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: KeyedSubtree(
+                      key: ValueKey<int>(_tab),
+                      child: _buildTabBody(context, accent),
+                    ),
+                  ),
+                ),
                 const SliverToBoxAdapter(child: SizedBox(height: 110)),
               ],
             ),
@@ -912,14 +1103,17 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SizedBox(
-            height: bannerHeight,
-            width: double.infinity,
-            child: NetImage(url: banner, radius: 18),
+        // 0.2.38: the banner is a display option — off leaves a poster-led
+        // head for people who want a tighter page.
+        if (_viewer.options.banner)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SizedBox(
+              height: bannerHeight,
+              width: double.infinity,
+              child: NetImage(url: banner, radius: 18),
+            ),
           ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Row(
@@ -1077,8 +1271,36 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   ),
                 ],
+                const SizedBox(width: 8),
+                // 0.2.38: the page you want, per title — banner, people,
+                // trailer, comments, compact rows.
+                CircleAction(
+                  icon: Icons.tune_rounded,
+                  onTap: _openCustomiseSheet,
+                ),
+                if (_viewer.provider == null) ...<Widget>[
+                  const SizedBox(width: 8),
+                  PrimaryPill(
+                    label: 'Log in',
+                    icon: null,
+                    dense: true,
+                    accent: true,
+                    onTap: () => unawaited(_logIn()),
+                  ),
+                ],
               ],
             ),
+          ),
+        ),
+        // 0.2.38: like / dislike — needs an account, feeds For You.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: RatingBar(
+            liked: _viewer.ratingFor(_key) > 0,
+            disliked: _viewer.ratingFor(_key) < 0,
+            loggedIn: _viewer.isLoggedIn,
+            onLike: () => unawaited(_rate(1)),
+            onDislike: () => unawaited(_rate(-1)),
           ),
         ),
         // MY LIST — Collection status picker (Watching / Finished /
@@ -1237,7 +1459,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ],
-        if (d?.trailerUrl != null) ...<Widget>[
+        if (_viewer.options.trailer && d?.trailerUrl != null) ...<Widget>[
           const SectionHeading(
             title: 'Trailer',
             padding: EdgeInsets.fromLTRB(16, 24, 16, 4),
@@ -1247,7 +1469,9 @@ class _DetailScreenState extends State<DetailScreen> {
             onTap: () => unawaited(_openUrl(d.trailerUrl!)),
           ),
         ],
-        if (people != null && people.characters.isNotEmpty) ...<Widget>[
+        if (_viewer.options.people &&
+            people != null &&
+            people.characters.isNotEmpty) ...<Widget>[
           SectionHeading(
             title: 'Characters',
             trailingLabel: people.characters.length > 6
@@ -1279,7 +1503,9 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ],
-        if (people != null && people.staff.isNotEmpty) ...<Widget>[
+        if (_viewer.options.people &&
+            people != null &&
+            people.staff.isNotEmpty) ...<Widget>[
           const SectionHeading(
             title: 'Staff',
             padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
@@ -1302,6 +1528,13 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ],
+        if (_viewer.options.comments)
+          CommentsSection(
+            animeKey: _key,
+            viewer: _viewer,
+            provider: _viewer.provider,
+            onLogIn: () => unawaited(_logIn()),
+          ),
         if (d == null && people == null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
@@ -1475,6 +1708,9 @@ class _DetailScreenState extends State<DetailScreen> {
           },
           onToggleDownload: _toggleDownload,
         ),
+        // 0.2.38: keep going — the next season / movie / OVA (or the next
+        // episode) one tap away, Crunchyroll-style.
+        _nextUpCard(context, accent),
       ],
     );
   }
@@ -1538,6 +1774,8 @@ class _DetailScreenState extends State<DetailScreen> {
           MediaListRow(
             title: s.title,
             imageUrl: s.coverUrl,
+            imageWidth: _viewer.options.compact ? 58 : 78,
+            imageHeight: _viewer.options.compact ? 78 : 104,
             eyebrow: s.label,
             meta: <String>[
               if (formatLabel(s.format).isNotEmpty) formatLabel(s.format),
@@ -1604,6 +1842,8 @@ class _DetailScreenState extends State<DetailScreen> {
           MediaListRow(
             title: a.title,
             imageUrl: a.posterUrl,
+            imageWidth: _viewer.options.compact ? 58 : 78,
+            imageHeight: _viewer.options.compact ? 78 : 104,
             meta: <String>[
               if (a.episodeCount == 1) 'Movie',
               if (a.episodeCount > 1) 'TV',

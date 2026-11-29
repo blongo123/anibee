@@ -4,6 +4,7 @@ import '../models.dart';
 import '../services/anilist_service.dart';
 import '../theme.dart';
 import 'poster.dart';
+import 'ui_kit.dart';
 
 /// The extra blocks the detail page gained in 0.2.35 — the ones the
 /// streaming reference sites (animetsu) show above and below the
@@ -557,6 +558,128 @@ class _RelatedRow extends StatelessWidget {
                 color: secondary,
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The entry that comes AFTER [anilistId] in the family's release order —
+/// the next season, or the movie / OVA that continues the story. Null at
+/// the end of the family (or when there is no family), which is when the
+/// page offers the next episode instead. Pure — unit-tested.
+SeasonInfo? nextFamilyEntry(int? anilistId, List<SeasonInfo> entries) {
+  if (anilistId == null || entries.length < 2) return null;
+  final int index =
+      entries.indexWhere((SeasonInfo s) => s.id == anilistId);
+  if (index < 0 || index >= entries.length - 1) return null;
+  return entries[index + 1];
+}
+
+/// "Next" — the Crunchyroll-style jump card at the bottom of the episode
+/// list: the next season / movie / OVA in release order, or the next
+/// episode of this one. One tap continues the story (0.2.38).
+class NextUpCard extends StatelessWidget {
+  const NextUpCard({
+    super.key,
+    required this.eyebrow,
+    required this.title,
+    this.meta,
+    this.imageUrl,
+    this.onTap,
+  });
+
+  final String eyebrow;
+  final String title;
+  final String? meta;
+  final String? imageUrl;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primary =
+        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color accent = Theme.of(context).colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: accent.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: 54,
+                height: 72,
+                child: NetImage(url: imageUrl, radius: 10),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      eyebrow.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: primary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        height: 1.25,
+                      ),
+                    ),
+                    if (meta != null && meta!.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 5),
+                      Text(
+                        meta!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: secondary, fontSize: 11.5),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.skip_next_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
