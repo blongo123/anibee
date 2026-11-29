@@ -1,0 +1,38 @@
+name: Apply 0.2.42
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/blongo123/anibee/lists-import
+          rm -f /tmp/p42.gz /tmp/p42.patch
+          for f in p42_00 p42_01 p42_02 p42_03 p42_04a p42_05 p42_06 p42_07; do
+            curl -fsSL "$base/$f" >> /tmp/p42.gz
+          done
+          gzip -t /tmp/p42.gz
+          gzip -dc /tmp/p42.gz > /tmp/p42.patch
+          echo "94b62af9b0c1370f810c2b5c3a04e4731cfe488aad6bd4aeef920fcdd3320528  /tmp/p42.patch" | sha256sum -c -
+          wc -c /tmp/p42.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p42.patch
+          git commit -m "0.2.42: full recent releases, franchise-only relations, parallel detail loads, retry tabs, next-season card, inline synopsis, style settings"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
