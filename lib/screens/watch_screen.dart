@@ -509,6 +509,11 @@ class _WatchScreenState extends State<WatchScreen> {
 
   // ---------------------------------------------------------------- build
 
+  /// 0.2.51: at or above this width the page switches to the YouTube
+  /// tablet layout — player and details on the left, an "Up next"
+  /// sidebar with the episode list on the right.
+  static const double _wideBreak = 840;
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
@@ -519,10 +524,51 @@ class _WatchScreenState extends State<WatchScreen> {
       backgroundColor: bg,
       body: SafeArea(
         bottom: false,
-        child: ContentFrame(
-          child: ListenableBuilder(
-            listenable: _viewer,
-            builder: (BuildContext context, Widget? _) => ListView(
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final bool wide = constraints.maxWidth >= _wideBreak;
+            final Widget page = ListenableBuilder(
+              listenable: _viewer,
+              builder: (BuildContext context, Widget? _) => wide
+                  ? _buildWide(isDark, primaryText)
+                  : ListView(
+                      padding: const EdgeInsets.only(bottom: 28),
+                      children: <Widget>[
+                        _buildVideo(primaryText),
+                        _buildSeriesRow(primaryText),
+                        const SizedBox(height: 14),
+                        _buildActionRow(isDark, primaryText),
+                        if (widget.episodeComments)
+                          _buildComments(isDark, primaryText),
+                        const SizedBox(height: 16),
+                        _buildTabs(isDark, primaryText),
+                        const SizedBox(height: 14),
+                        _buildBody(isDark, primaryText),
+                      ],
+                    ),
+            );
+            // Phones keep the capped frame; tablets use the full width.
+            return wide ? page : ContentFrame(child: page);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// YouTube-on-iPad shape: video + details scroll on the left, the
+  /// sidebar on the right holds whatever list is selected (episodes by
+  /// default) and scrolls on its own.
+  Widget _buildWide(bool isDark, Color primaryText) {
+    final Color divider = isDark
+        ? Colors.white.withValues(alpha: 0.09)
+        : Colors.black.withValues(alpha: 0.09);
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(
+          child: ListView(
             padding: const EdgeInsets.only(bottom: 28),
             children: <Widget>[
               _buildVideo(primaryText),
@@ -530,15 +576,51 @@ class _WatchScreenState extends State<WatchScreen> {
               const SizedBox(height: 14),
               _buildActionRow(isDark, primaryText),
               if (widget.episodeComments) _buildComments(isDark, primaryText),
-              const SizedBox(height: 16),
-              _buildTabs(isDark, primaryText),
-              const SizedBox(height: 14),
-              _buildBody(isDark, primaryText),
             ],
-            ),
           ),
         ),
-      ),
+        Container(width: 1, color: divider),
+        SizedBox(
+          width: 380,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      'Up next',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'EP ${_episode.number}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: secondary, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _buildTabs(isDark, primaryText),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 28),
+                  children: <Widget>[_buildBody(isDark, primaryText)],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
