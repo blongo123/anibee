@@ -1,0 +1,23 @@
+name: apply-048
+on: workflow_dispatch
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch, verify, apply
+        run: |
+          set -euo pipefail
+          for i in 00 01 02 03 04 05; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p48c_$i" >> /tmp/p.gz
+          done
+          gzip -t /tmp/p.gz
+          gzip -dc /tmp/p.gz > /tmp/p.patch
+          echo "bf5803a0c06fa0e7c0da259b18fc15860b4e413b23399ed29910710bf3a1e846  /tmp/p.patch" | sha256sum -c -
+          git apply --index /tmp/p.patch
+          git -c user.name=anibee -c user.email=anibee@users.noreply.github.com commit -m "0.2.48: one YouTube-style nav bar for phone and tablet, nav colour options, avatar profile tab"
+          git push origin HEAD:main
