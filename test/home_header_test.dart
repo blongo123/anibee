@@ -93,7 +93,9 @@ void main() {
 
   group('AppShell nav', () {
     Future<void> pumpShell(WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 844);
+      // Phone width: the 0.2.34 tablet layout swaps the bottom pill for
+      // the side rail at 700 pt, and this test is about the phone pill.
+      tester.view.physicalSize = const Size(520, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);

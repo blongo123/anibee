@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../models.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
+import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
 import '../services/schedule_service.dart';
 import '../settings_store.dart';
@@ -33,6 +34,7 @@ class RecentReleasesSection extends StatefulWidget {
     required this.onOpenAnime,
     this.service,
     this.resolver,
+    this.services,
   });
 
   final SettingsStore store;
@@ -42,6 +44,12 @@ class RecentReleasesSection extends StatefulWidget {
   /// Injected in tests.
   final ScheduleService? service;
   final MiruroResolver? resolver;
+
+  /// 0.2.41: the app's full resolver cascade (Miruro → AniKoto → ...).
+  /// The feed used to ask Miruro alone, so a Miruro hiccup showed "No
+  /// preview available" on every card even though another server had
+  /// the episode.
+  final AppServices? services;
 
   @override
   State<RecentReleasesSection> createState() => _RecentReleasesSectionState();
@@ -199,16 +207,25 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
       _recorded = false;
       _duration = 0;
     });
-    final ResolvedStream? stream = await _resolver.resolve(
-      anime: anime,
-      episodeNumber: item.episode,
-      subDub: 'Sub',
-    );
+    final AppServices? services = widget.services;
+    final ResolvedStream? stream = services != null
+        ? await services.resolveEpisode(
+            anime: anime,
+            episode: item.episode,
+            subDub: 'Sub',
+            store: widget.store,
+            server: widget.store.preferredServer,
+          )
+        : await _resolver.resolve(
+            anime: anime,
+            episodeNumber: item.episode,
+            subDub: 'Sub',
+          );
     if (!mounted || _active != index) return;
     if (stream == null) {
       setState(() {
         _resolving = false;
-        _error = 'No preview available';
+        _error = 'Tap to play';
       });
       return;
     }
@@ -618,7 +635,7 @@ class _ReleaseCard extends StatelessWidget {
                       GestureDetector(
                         onTap: onRetry,
                         child: Container(
-                          color: Colors.black.withValues(alpha: 0.55),
+                          color: Colors.black.withValues(alpha: 0.4),
                           alignment: Alignment.center,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,

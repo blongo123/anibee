@@ -829,8 +829,7 @@ class CharacterRow extends StatelessWidget {
   final String? voiceActorLanguage;
 
   /// 0.2.40: the English dub voice, shown under the Japanese one when
-  /// AniList has it (character · JP VA · EN VA, like the reference
-  /// sites).
+  /// AniList has it.
   final String? voiceActorEnglish;
   final String? voiceActorEnglishImageUrl;
   final VoidCallback? onTap;
@@ -838,131 +837,134 @@ class CharacterRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(kCardRadius),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        height: 84,
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(kCardRadius),
-        ),
-        child: Row(
-          children: <Widget>[
-            SizedBox(
-              width: 84,
-              height: 84,
-              child: NetImage(url: imageUrl, radius: kCardRadius),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
+    final bool hasVa = voiceActor != null && voiceActor!.isNotEmpty;
+    final bool hasVaImage =
+        voiceActorImageUrl != null && voiceActorImageUrl!.isNotEmpty;
+    final bool hasEnglish =
+        voiceActorEnglish != null && voiceActorEnglish!.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          height: 96,
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Theme.of(context).dividerColor),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 96,
+                  height: 96,
+                  child: NetImage(url: imageUrl),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: c.primary,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          role.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: c.secondary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (hasVa)
+                  Padding(
+                    padding: EdgeInsets.only(right: hasVaImage ? 12 : 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          voiceActor!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: c.primary,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          (voiceActorLanguage ?? 'JAPANESE').toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: c.secondary,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        if (hasEnglish) ...<Widget>[
+                          const SizedBox(height: 4),
                           Text(
-                            name,
+                            voiceActorEnglish!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: c.primary,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
                             ),
                           ),
-                          const SizedBox(height: 6),
                           Text(
-                            role.toUpperCase(),
+                            'ENGLISH',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: c.secondary,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
                               letterSpacing: 0.5,
                             ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                    if (voiceActor != null && voiceActor!.isNotEmpty)
-                      Flexible(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              voiceActor!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: c.primary,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              (voiceActorLanguage ?? 'JAPANESE').toUpperCase(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: c.secondary,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                            if (voiceActorEnglish != null &&
-                                voiceActorEnglish!.isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 4),
-                              Text(
-                                voiceActorEnglish!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: c.primary,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                              Text(
-                                'ENGLISH',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: c.secondary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+                  ),
+                if (hasVaImage)
+                  SizedBox(
+                    width: 96,
+                    height: 96,
+                    child: NetImage(url: voiceActorImageUrl),
+                  ),
+              ],
             ),
-            if (voiceActorImageUrl != null && voiceActorImageUrl!.isNotEmpty)
-              SizedBox(
-                width: 84,
-                height: 84,
-                child: NetImage(url: voiceActorImageUrl, radius: kCardRadius),
-              ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Portrait card in the Staff strip: photo, role, name.
 class StaffCard extends StatelessWidget {
   const StaffCard({
     super.key,

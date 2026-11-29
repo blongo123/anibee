@@ -235,6 +235,7 @@ class _AppShellState extends State<AppShell> {
                 child: HomeScreen(
                   store: widget.store,
                   anilist: widget.services.anilist,
+                  services: widget.services,
                   airing: widget.services.airing,
                   airingNotifications: widget.services.airingNotifications,
                   onOpenAnime: _openAnime,

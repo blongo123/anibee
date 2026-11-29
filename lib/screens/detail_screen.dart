@@ -24,7 +24,7 @@ import '../widgets/reicon_icon.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
-import 'full_player_screen.dart';
+import 'watch_screen.dart';
 
 /// Detail screen.
 /// Layout: banner -> title -> My List -> synopsis -> server row
@@ -581,42 +581,77 @@ class _DetailScreenState extends State<DetailScreen> {
     _selectedDebrid = debrid;
   }
 
+  /// 0.2.41: an episode opens the WATCH PAGE, not the full-screen
+  /// player — video inline at the top, series info, actions, comments,
+  /// tabs and the episode list below it (the reference layout). Full
+  /// screen is the expand button on that page, which hands it the same
+  /// player and stream.
   Future<void> _openPlayerWithStream({
     required ResolvedStream stream,
     required Episode initial,
   }) async {
     await Navigator.of(context).push(
       SmoothPageRoute<void>(
-        builder: (BuildContext context) => FullPlayerScreen(
-          trailer: _trailer,
+        builder: (BuildContext context) => WatchScreen(
           store: _store,
+          services: _services,
           anime: _anime,
           episodes: _episodes,
           initialEpisode: initial,
+          trailer: _trailer,
           stream: stream,
-          onEpisodeChanged: _onPlayerEpisodeChanged,
-          resolver: _services.miruro,
-          anilist: _services.anilist,
           subDub: _subDub,
-          currentDebrid: _selectedDebrid,
+          popularity: _stats?.popularity ?? 0,
+          related: _relatedAnime(),
+          similar: _similar,
+          episodeComments: _viewer.options.comments,
+          onEpisodeChanged: _onPlayerEpisodeChanged,
           onServerChanged: _onPlayerServerChanged,
-          downloads: _services.downloads,
-          onResolveEpisode: (Episode episode) async {
-            return _services.resolveEpisode(
-              anime: _anime,
-              episode: episode.number,
-              subDub: _subDub,
-              store: _store,
-              debrid: _selectedDebrid,
-              server: _store.preferredServer,
-            );
-          },
+          onOpenAnime: _openAnimePage,
         ),
       ),
     );
-    // Back from a real stream: stop the player — the banner is a
-    // poster now, nothing keeps playing here.
+    // Back from the watch page: stop the player — the poster behind is
+    // static, nothing keeps playing here.
     await _trailer.stop();
+  }
+
+  /// The family's other seasons / movies as poster entries (Related tab
+  /// of the watch page). The current entry is left out.
+  List<Anime> _relatedAnime() {
+    final List<Anime> out = <Anime>[];
+    for (final SeasonInfo season in _seasons) {
+      if (season.id == _anime.anilistId) continue;
+      out.add(
+        Anime(
+          id: 'anilist-${season.id}',
+          anilistId: season.id,
+          title: season.title,
+          rating: 0,
+          year: season.year ?? 0,
+          episodeCount: season.episodes,
+          genres: const <String>[],
+          synopsis: '',
+          gradient: const <Color>[],
+          posterUrl: season.coverUrl,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Open another title from the watch page's Related / More like this
+  /// tabs — a new Detail page on top of this one.
+  void _openAnimePage(Anime anime) {
+    Navigator.of(context).push(
+      SmoothPageRoute<void>(
+        builder: (BuildContext context) => DetailScreen(
+          anime: anime,
+          store: _store,
+          services: _services,
+        ),
+      ),
+    );
   }
 
   void _onPlayerEpisodeChanged(Episode episode) {
@@ -1523,6 +1558,20 @@ class _DetailScreenState extends State<DetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        // 0.2.41: genre chips sit right under the tabs, like the
+        // reference — they are what tells you at a glance what this is.
+        if (_anime.genres.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final String genre in _anime.genres.take(6))
+                  InfoChip(label: genre),
+              ],
+            ),
+          ),
         MetaStrip(
           cells: <MetaCell>[
             (label: 'Average Score', value: _avgScoreText()),
@@ -1557,23 +1606,6 @@ class _DetailScreenState extends State<DetailScreen> {
               children: <Widget>[
                 for (final String studio in d!.studios)
                   InfoChip(label: studio),
-              ],
-            ),
-          ),
-        ],
-        if (_anime.genres.isNotEmpty) ...<Widget>[
-          const SectionHeading(
-            title: 'Genres',
-            padding: EdgeInsets.fromLTRB(16, 24, 16, 10),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                for (final String genre in _anime.genres)
-                  InfoChip(label: genre),
               ],
             ),
           ),
@@ -1649,7 +1681,10 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ],
-        if (d == null && people == null)
+        // 0.2.41: the spinner used to hang under a fully rendered page
+        // whenever AniList's people query was still (or never) back.
+        // Only show it while nothing else could be drawn.
+        if (d == null && people == null && !_statsLoading)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
             child: Row(

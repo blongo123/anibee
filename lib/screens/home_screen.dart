@@ -7,6 +7,7 @@ import '../models.dart';
 import '../services/airing_notifications.dart';
 import '../services/airing_service.dart';
 import '../services/anilist_service.dart';
+import '../services/app_services.dart';
 import '../services/for_you_service.dart';
 import '../services/viewer_store.dart';
 import '../settings_store.dart';
@@ -35,10 +36,15 @@ class HomeScreen extends StatefulWidget {
     this.airingNotifications,
     required this.onOpenAnime,
     required this.onWatchNow,
+    this.services,
   });
 
   final SettingsStore store;
   final AniListService anilist;
+
+  /// 0.2.41: the resolver cascade, so the Recent Releases preview can
+  /// fall through to another server when Miruro is down. Null in tests.
+  final AppServices? services;
 
   /// Upcoming-airing service (0.2.10). Null in tests / when not
   /// wired — Home builds a default one from [anilist].
@@ -886,6 +892,7 @@ class _HomeScreenState extends State<HomeScreen> {
               RecentReleasesSection(
                 store: widget.store,
                 anilist: widget.anilist,
+                services: widget.services,
                 onOpenAnime: widget.onOpenAnime,
               ),
             ],
