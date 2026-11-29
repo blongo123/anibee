@@ -38,9 +38,9 @@ jobs:
               patch = gzip.decompress(base64.b64decode(data))
           digest = hashlib.sha256(patch).hexdigest()
           print("sha256", digest, "bytes", len(patch))
-          expected = "dedd59e646e53eeb8821f7e31c5006a3df6430117f0f77400cb485c6e0c3f597"
+          expected = "d2db17eccf05660f4e239560e4d666e8d05df7f67744cc96e99ebe4cfd649aa2"
           if digest != expected:
-              sys.exit("checksum mismatch")
+              sys.exit("checksum mismatch: got " + digest)
           pathlib.Path("/tmp/anibee036.patch").write_bytes(patch)
           PY
 
@@ -52,6 +52,7 @@ jobs:
           test -f test/anilist_stats_test.dart
           test ! -f lib/services/mal_stats_service.dart
           test ! -f test/mal_stats_test.dart
+          grep -q 'AnimeStats' lib/services/anilist_service.dart
           git config user.name "AniBee fix"
           git config user.email "fix@users.noreply.github.com"
           git add -A
