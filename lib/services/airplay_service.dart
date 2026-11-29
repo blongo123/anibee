@@ -23,10 +23,34 @@ import 'package:flutter/services.dart';
 /// show the AirPlay button.
 class AirPlayService {
   AirPlayService({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel('anibee/airplay');
+    : _channel = channel ?? const MethodChannel('anibee/airplay') {
+    // 0.2.45: the native player is a full-screen AVPlayerViewController,
+    // so it can be closed by its own Done button or a swipe. The native
+    // side reports that once, here, and the in-app player resumes.
+    _channel.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'closed') onClosed?.call();
+    });
+  }
 
   final MethodChannel _channel;
   bool _supported = true;
+
+  /// Fired when the native TV player goes away (0.2.45).
+  void Function()? onClosed;
+
+  /// True when iOS has moved the PICTURE to the receiver, not just the
+  /// audio route — the check that tells the two AirPlay modes apart.
+  Future<bool> isExternalPlaybackActive() async {
+    try {
+      return await _channel.invokeMethod<bool>('isExternalPlaybackActive') ??
+          false;
+    } on MissingPluginException {
+      _supported = false;
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   /// False once a call proved the native side is missing.
   bool get isSupported => _supported;

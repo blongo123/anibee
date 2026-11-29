@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -13,6 +14,7 @@ import '../services/oauth_service.dart';
 import '../services/provider_config.dart';
 import '../settings_store.dart';
 import '../theme.dart';
+import '../widgets/account_card.dart';
 import '../widgets/oauth_webview.dart';
 import '../widgets/page_route.dart';
 import '../widgets/premium_picker.dart';
@@ -88,67 +90,47 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-                // 0.2.40: the account card comes FIRST and says what it
-                // does — "log in" used to live only inside the Accounts
-                // rows, which read as "no login option in Settings".
+                // 0.2.45: one account card, not a card plus an
+                // ACCOUNTS list that repeated the same two buttons.
+                // Signed out it shows the two providers as artwork
+                // tiles; signed in it shows the real profile — banner,
+                // picture, name — like the provider's own profile page.
                 ListenableBuilder(
                   listenable: configService,
                   builder: (BuildContext context, Widget? _) {
-                    return _SignInCard(
-                      anilistConnected: store.anilistConnected,
-                      anilistName: store.anilistUsername,
-                      malConnected: store.malConnected,
-                      malName: store.malUsername,
+                    return AccountCard(
+                      anilist: AccountProfile(
+                        connected: store.anilistConnected,
+                        name: store.anilistUsername,
+                        avatarUrl: store.anilistAvatarUrl,
+                        bannerUrl: store.anilistBannerUrl,
+                      ),
+                      mal: AccountProfile(
+                        connected: store.malConnected,
+                        name: store.malUsername,
+                        avatarUrl: store.malAvatarUrl,
+                      ),
                       configReady: configService.config.anilistClientId
                               .isNotEmpty &&
                           configService.config.malClientId.isNotEmpty,
-                      onAnilist: () => _loginAnilist(context),
-                      onMal: () => _loginMal(context),
-                    );
-                  },
-                ),
-                // 0.2.4: rebuilds when the provider config refreshes, so
-                // the "Login setup in progress" status flips to
-                // "Not connected • Tap to log in" the moment the OAuth
-                // client IDs land in anibee-config — no restart needed.
-                ListenableBuilder(
-                  listenable: configService,
-                  builder: (BuildContext context, Widget? _) {
-                    return SettingsSection(
-                      title: 'ACCOUNTS',
-                      children: <Widget>[
-                        _AccountTile(
-                          name: 'AniList',
-                          color: const Color(0xFF2F7CF6),
-                          icon: Reicon.outline.userCircle,
-                          status: store.anilistConnected
-                              ? 'Connected as ${store.anilistUsername ?? 'AniList user'}'
-                              : configService.config.anilistClientId.isEmpty
-                              ? 'Login setup in progress'
-                              : 'Not connected • Tap to log in',
-                          buttonLabel: store.anilistConnected
-                              ? 'Logout'
-                              : 'Login',
-                          onButton: () => store.anilistConnected
-                              ? _logoutAccount(context, 'AniList')
-                              : _loginAnilist(context),
+                      onConnect: (AccountProvider provider) =>
+                          unawaited(_connect(context, provider)),
+                      onSignOut: (AccountProvider provider) => unawaited(
+                        _logoutAccount(
+                          context,
+                          provider.isAniList ? 'AniList' : 'MyAnimeList',
                         ),
-                        const SettingsDivider(),
-                        _AccountTile(
-                          name: 'MyAnimeList',
-                          color: const Color(0xFFEC5A9E),
-                          icon: Reicon.outline.star,
-                          status: store.malConnected
-                              ? 'Connected as ${store.malUsername ?? 'MAL user'}'
-                              : configService.config.malClientId.isEmpty
-                              ? 'Login setup in progress'
-                              : 'Not connected • Tap to log in',
-                          buttonLabel: store.malConnected ? 'Logout' : 'Login',
-                          onButton: () => store.malConnected
-                              ? _logoutAccount(context, 'MyAnimeList')
-                              : _loginMal(context),
+                      ),
+                      onOpenProfile: (AccountProvider provider) => unawaited(
+                        _openInBrowser(
+                          provider.profileUrl(
+                            (provider.isAniList
+                                    ? store.anilistUsername
+                                    : store.malUsername) ??
+                                '',
+                          ),
                         ),
-                      ],
+                      ),
                     );
                   },
                 ),
@@ -552,6 +534,32 @@ class SettingsScreen extends StatelessWidget {
 
   // ---------------------------------------------------------- accounts
 
+  /// 0.2.45: tapping a provider logo opens its sign-in sheet first, so
+  /// the account (and the way to create one) is explained before the
+  /// browser opens.
+  Future<void> _connect(BuildContext context, AccountProvider provider) async {
+    await showProviderLoginSheet(
+      context,
+      provider,
+      onLogin: () => provider.isAniList
+          ? _loginAnilist(context)
+          : _loginMal(context),
+    );
+  }
+
+  /// Opens a link outside the app (the provider's site).
+  Future<void> _openInBrowser(String url) async {
+    if (url.isEmpty) return;
+    try {
+      await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      // No browser / bad URL: nothing to recover from here.
+    }
+  }
+
   /// AniList login (0.2.3): one tap opens the bottom-sheet webview
   /// with AniList's own authorize page — no client ID dialog anywhere.
   /// The client ID comes from the remote provider config (set by the
@@ -649,6 +657,17 @@ class SettingsScreen extends StatelessWidget {
         token,
       );
       await store.setAnilistSession(token, viewer.name);
+      // 0.2.45: the profile card needs the picture + banner, not just
+      // the name — fetched right here so Settings is complete on the
+      // way back from the browser.
+      final ({String name, String? avatar, String? banner})? profile =
+          await services.anilist.viewerProfile(token);
+      if (profile != null) {
+        await store.setAnilistProfile(
+          avatar: profile.avatar,
+          banner: profile.banner,
+        );
+      }
       // 0.2.11: pull the AniList list right after login — AniList
       // wins on this first sync, so Collection fills with the
       // user's real list immediately.
@@ -780,6 +799,12 @@ class SettingsScreen extends StatelessWidget {
         expiry: DateTime.now().add(Duration(seconds: tokens.expiresInSeconds)),
         username: name,
       );
+      // 0.2.45: MAL's picture for the same profile card.
+      final ({String name, String? avatar})? profile =
+          await services.oauth.malProfile(tokens.accessToken);
+      if (profile != null) {
+        await store.setMalProfile(avatar: profile.avatar);
+      }
       if (!context.mounted) return;
       _notify(context, 'Connected to MyAnimeList as $name.', success: true);
     } catch (e) {
@@ -1096,238 +1121,6 @@ class _NavStylePill extends StatelessWidget {
 
 /// The "log in" card at the top of Settings (0.2.40): one obvious
 /// place with both providers, whether or not either is connected.
-class _SignInCard extends StatelessWidget {
-  const _SignInCard({
-    required this.anilistConnected,
-    required this.anilistName,
-    required this.malConnected,
-    required this.malName,
-    required this.configReady,
-    required this.onAnilist,
-    required this.onMal,
-  });
-
-  final bool anilistConnected;
-  final String? anilistName;
-  final bool malConnected;
-  final String? malName;
-  final bool configReady;
-  final VoidCallback onAnilist;
-  final VoidCallback onMal;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color primaryText =
-        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
-    final Color secondaryText =
-        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
-    final Color accent = Theme.of(context).colorScheme.primary;
-    final bool any = anilistConnected || malConnected;
-    final String who = anilistConnected
-        ? (anilistName ?? 'AniList user')
-        : (malName ?? 'MyAnimeList user');
-
-    Widget button({
-      required String label,
-      required Color color,
-      required bool connected,
-      required VoidCallback onTap,
-    }) {
-      return Expanded(
-        child: SizedBox(
-          height: 42,
-          child: ElevatedButton.icon(
-            onPressed: onTap,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: connected
-                  ? color.withValues(alpha: 0.16)
-                  : color,
-              foregroundColor: connected ? color : Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: Icon(
-              connected ? Icons.check_circle_rounded : Icons.login_rounded,
-              size: 17,
-            ),
-            label: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: any ? accent.withValues(alpha: 0.45) : Theme.of(context).dividerColor,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(
-                  any
-                      ? Icons.verified_user_rounded
-                      : Icons.account_circle_rounded,
-                  color: any ? accent : secondaryText,
-                  size: 22,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        any ? 'Signed in as $who' : 'Log in to AniBee',
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        any
-                            ? 'Your lists stay private — sync is optional.'
-                            : 'Use AniList or MyAnimeList for your profile, '
-                                'likes, comments and sync.',
-                        style: TextStyle(
-                          color: secondaryText,
-                          fontSize: 12,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (!configReady) ...<Widget>[
-              const SizedBox(height: 10),
-              Text(
-                'Login setup is still arriving — tap a provider to retry.',
-                style: TextStyle(color: secondaryText, fontSize: 11.5),
-              ),
-            ],
-            const SizedBox(height: 14),
-            Row(
-              children: <Widget>[
-                button(
-                  label: anilistConnected ? 'AniList' : 'Log in with AniList',
-                  color: const Color(0xFF2F7CF6),
-                  connected: anilistConnected,
-                  onTap: onAnilist,
-                ),
-                const SizedBox(width: 10),
-                button(
-                  label: malConnected ? 'MAL' : 'Log in with MAL',
-                  color: const Color(0xFFEC5A9E),
-                  connected: malConnected,
-                  onTap: onMal,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AccountTile extends StatelessWidget {
-  const _AccountTile({
-    required this.name,
-    required this.color,
-    required this.icon,
-    required this.status,
-    required this.buttonLabel,
-    required this.onButton,
-  });
-
-  final String name;
-  final Color color;
-  final String icon;
-  final String status;
-  final String buttonLabel;
-  final VoidCallback onButton;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            alignment: Alignment.center,
-            child: ReiconIcon(icon, size: 20, color: Colors.white),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  name,
-                  style: TextStyle(
-                    color: isDark
-                        ? AppTheme.textPrimaryDark
-                        : AppTheme.textPrimaryLight,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  status,
-                  style: TextStyle(
-                    color: isDark
-                        ? AppTheme.textSecondaryDark
-                        : AppTheme.textSecondaryLight,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          ElevatedButton(
-            onPressed: onButton,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: color,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: Text(buttonLabel),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _DebridTile extends StatelessWidget {
   const _DebridTile({
     required this.name,

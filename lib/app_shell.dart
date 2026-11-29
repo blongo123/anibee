@@ -58,6 +58,9 @@ class _AppShellState extends State<AppShell> {
     // silent inside the service (offline / private repo).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_maybeShowUpdateDialog());
+      // 0.2.45: the Settings profile header wants the real avatar and
+      // banner — refresh them once per cold start, silently.
+      unawaited(widget.services.refreshAccountProfiles(widget.store));
     });
   }
 

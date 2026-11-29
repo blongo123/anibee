@@ -577,6 +577,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 0.2.45: the native TV player tells us when it closes so mpv can
+    // resume instead of staying paused.
+    _airplay.onClosed = _onAirPlayClosed;
     _currentEpisode = widget.initialEpisode;
     _rate = _player.state.rate;
     _fallbackResolver = MiruroResolver();
@@ -1375,46 +1378,47 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     }
   }
 
-  /// 0.2.35 — AirPlay. Tapping the button opens the system device
-  /// picker, waits for a receiver, pauses mpv and hands the same URL
-  /// to the native AVPlayer (the only player iOS will send to a TV).
-  /// Tapping again stops the remote player and resumes mpv here.
+  /// 0.2.35, reworked 0.2.45 — AirPlay.
+  ///
+  /// mpv draws into a Flutter texture, so iOS can only send its AUDIO
+  /// to a TV. The old hand-off waited for the audio route to read as
+  /// AirPlay and then started a bare `AVPlayer`; in practice the phone
+  /// kept playing the picture while the TV got the sound.
+  ///
+  /// Now the tap opens the native player (`AVPlayerViewController`,
+  /// external playback on) playing this exact stream. The AirPlay
+  /// button in ITS controls sends the whole player — picture, sound and
+  /// the stream's caption tracks — to the TV. Dismissing it resumes mpv
+  /// here, at the same episode.
   Future<void> _onAirPlayTap() async {
     if (_airplayActive) {
       await _airplay.stop();
-      if (!mounted) return;
-      setState(() => _airplayActive = false);
-      unawaited(_player.play());
-      _snack('AirPlay stopped');
       return;
     }
-    final bool shown = await _airplay.showPicker();
-    if (!mounted) return;
-    if (!shown) {
-      _snack('AirPlay is not available');
-      return;
-    }
-    // The picker is modal: wait for the user to choose a receiver.
-    bool active = false;
-    for (int i = 0; i < 30; i++) {
-      await Future<void>.delayed(const Duration(seconds: 1));
-      if (!mounted) return;
-      if (await _airplay.isActive()) {
-        active = true;
-        break;
-      }
-    }
-    if (!mounted || !active) return;
     final ResolvedStream? stream = _currentStream;
-    if (stream == null) return;
+    if (stream == null) {
+      _snack('Nothing to send to the TV yet');
+      return;
+    }
     await _player.pause();
     if (!mounted) return;
     final bool ok = await _pushAirPlay(stream);
     if (!mounted) return;
-    setState(() => _airplayActive = ok);
-    _snack(
-      ok ? 'Playing on your TV' : 'Could not hand this stream to AirPlay',
-    );
+    if (!ok) {
+      unawaited(_player.play());
+      _snack('AirPlay is not available on this device');
+      return;
+    }
+    setState(() => _airplayActive = true);
+    _snack('Tap the AirPlay icon in the player to send it to your TV');
+  }
+
+  /// The native TV player was dismissed (Done, swipe, or Stop): come
+  /// back to the in-app player instead of leaving it paused forever.
+  void _onAirPlayClosed() {
+    if (!mounted) return;
+    setState(() => _airplayActive = false);
+    unawaited(_player.play());
   }
 
   /// Send one stream to the active AirPlay route, captions included.

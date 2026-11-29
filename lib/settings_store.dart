@@ -401,6 +401,14 @@ class SettingsStore extends ChangeNotifier {
   DateTime? malTokenExpiry;
   String? malUsername;
 
+  /// 0.2.45: the Settings header shows the same picture and banner the
+  /// provider shows on its own profile, so they are cached here (the
+  /// token rarely changes them, and a cold launch must not flash an
+  /// empty circle while the viewer query runs).
+  String? anilistAvatarUrl;
+  String? anilistBannerUrl;
+  String? malAvatarUrl;
+
   bool get anilistConnected => anilistToken != null && anilistToken!.isNotEmpty;
   bool get malConnected => malAccessToken != null && malAccessToken!.isNotEmpty;
 
@@ -616,6 +624,9 @@ class SettingsStore extends ChangeNotifier {
     realDebridAccount = _prefs.getString('realdebrid_account');
     anilistUsername = _prefs.getString('anilist_username');
     malUsername = _prefs.getString('mal_username');
+    anilistAvatarUrl = _prefs.getString('anilist_avatar');
+    anilistBannerUrl = _prefs.getString('anilist_banner');
+    malAvatarUrl = _prefs.getString('mal_avatar');
     appLockEnabled = _prefs.getBool('app_lock') ?? false;
     faceIdEnabled = _prefs.getBool('face_id') ?? false;
     pinHash = _prefs.getString('pin_hash');
@@ -1558,11 +1569,38 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 0.2.45: cache the AniList profile picture + banner for the
+  /// Settings header (both stay null when the viewer has none set).
+  Future<void> setAnilistProfile({String? avatar, String? banner}) async {
+    if (avatar != null && avatar.isNotEmpty) {
+      anilistAvatarUrl = avatar;
+      await _prefs.setString('anilist_avatar', avatar);
+    }
+    if (banner != null && banner.isNotEmpty) {
+      anilistBannerUrl = banner;
+      await _prefs.setString('anilist_banner', banner);
+    }
+    notifyListeners();
+  }
+
+  /// 0.2.45: MAL's avatar for the same header (MAL has no banner).
+  Future<void> setMalProfile({String? avatar}) async {
+    if (avatar != null && avatar.isNotEmpty) {
+      malAvatarUrl = avatar;
+      await _prefs.setString('mal_avatar', avatar);
+    }
+    notifyListeners();
+  }
+
   Future<void> setAnilistSession(String? token, String? username) async {
     anilistToken = token;
     anilistUsername = username;
     if (token == null || token.isEmpty) {
       await _secure.delete(SecureStore.anilistAccessToken);
+      anilistAvatarUrl = null;
+      anilistBannerUrl = null;
+      await _prefs.remove('anilist_avatar');
+      await _prefs.remove('anilist_banner');
     } else {
       await _secure.write(SecureStore.anilistAccessToken, token);
     }
@@ -1586,6 +1624,8 @@ class SettingsStore extends ChangeNotifier {
     malUsername = username;
     if (accessToken == null || accessToken.isEmpty) {
       await _secure.delete(SecureStore.malAccessToken);
+      malAvatarUrl = null;
+      await _prefs.remove('mal_avatar');
     } else {
       await _secure.write(SecureStore.malAccessToken, accessToken);
     }

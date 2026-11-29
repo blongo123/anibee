@@ -60,6 +60,13 @@ class OAuthService {
   static const String malRedirect = 'http://localhost';
   static const String legacyMalRedirect = 'anibee://mal-auth';
 
+  /// 0.2.45: where "Don't have an account? Sign up" sends people. Both
+  /// are the providers' own registration pages in a browser, so the
+  /// account is created on their site, not inside the app.
+  static const String anilistSignupUrl = 'https://anilist.co/signup';
+  static const String malSignupUrl =
+      'https://myanimelist.net/register.php';
+
   static const String _ua = 'AniBee/0.2.1';
 
   // ------------------------------------------------------------ AniList
@@ -346,6 +353,36 @@ class OAuthService {
     final Map<String, dynamic> json =
         jsonDecode(resp.body) as Map<String, dynamic>;
     return json['name'] as String? ?? 'MyAnimeList user';
+  }
+
+  /// 0.2.45: name + avatar for the Settings profile card (MAL exposes
+  /// no banner). Null on any failure — the card falls back to the
+  /// generic avatar instead of breaking.
+  Future<({String name, String? avatar})?> malProfile(
+    String accessToken,
+  ) async {
+    try {
+      final http.Response resp = await _client
+          .get(
+            Uri.parse(
+              'https://api.myanimelist.net/v2/users/@me?fields=name,picture',
+            ),
+            headers: <String, String>{
+              'Authorization': 'Bearer $accessToken',
+              'User-Agent': _ua,
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) return null;
+      final Map<String, dynamic> json =
+          jsonDecode(resp.body) as Map<String, dynamic>;
+      return (
+        name: json['name'] as String? ?? 'MyAnimeList user',
+        avatar: json['picture'] as String?,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// MAL PUT /v2/anime/{malId}/my_list_status — push a Collection

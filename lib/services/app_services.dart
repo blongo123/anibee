@@ -269,6 +269,32 @@ class AppServices {
   /// are kept in the store's synced library so Collection can show
   /// titles that are not in the bundled catalogue.
   ///
+  /// 0.2.45: refresh the cached profile pictures the Settings header
+  /// shows, so a signed-in account opens with its real avatar and
+  /// banner instead of a placeholder. Best-effort and silent: a failed
+  /// call keeps whatever was cached, and nothing waits on it.
+  Future<void> refreshAccountProfiles(SettingsStore store) async {
+    final String? anilistToken = store.anilistToken;
+    if (anilistToken != null && anilistToken.isNotEmpty) {
+      final ({String name, String? avatar, String? banner})? profile =
+          await anilist.viewerProfile(anilistToken);
+      if (profile != null) {
+        await store.setAnilistProfile(
+          avatar: profile.avatar,
+          banner: profile.banner,
+        );
+      }
+    }
+    final String? malToken = store.malAccessToken;
+    if (malToken != null && malToken.isNotEmpty) {
+      final ({String name, String? avatar})? profile =
+          await oauth.malProfile(malToken);
+      if (profile != null) {
+        await store.setMalProfile(avatar: profile.avatar);
+      }
+    }
+  }
+
   /// [firstSync] is kept for the login call site; AniList always
   /// overwrites, so it no longer changes the merge.
   ///

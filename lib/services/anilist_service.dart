@@ -1398,6 +1398,32 @@ class AniListService {
   }
 
   /// Logged-in viewer (name + id). Throws on 401 / network failure.
+  /// 0.2.45: the profile card data behind Settings — the viewer's
+  /// picture and banner, exactly what AniList shows on its own profile.
+  /// Null on any failure (a missing avatar must never break Settings).
+  Future<({String name, String? avatar, String? banner})?> viewerProfile(
+    String token,
+  ) async {
+    const String q = '{Viewer{name avatar{large} bannerImage}}';
+    try {
+      final Map<String, dynamic>? data = await _post(
+        q,
+        const <String, Object?>{},
+        token: token,
+      );
+      final Map<String, dynamic>? viewer =
+          data?['Viewer'] as Map<String, dynamic>?;
+      if (viewer == null) return null;
+      return (
+        name: viewer['name'] as String? ?? 'AniList user',
+        avatar: (viewer['avatar'] as Map<String, dynamic>?)?['large'] as String?,
+        banner: viewer['bannerImage'] as String?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<({int id, String name})> viewer(String token) async {
     const String q = '{Viewer{id name}}';
     final Map<String, dynamic>? data = await _post(

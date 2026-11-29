@@ -3,24 +3,26 @@ import AVKit
 import Flutter
 import UIKit
 
-/// AirPlay for the mpv player (0.2.35).
+/// AirPlay for the mpv player (0.2.45).
 ///
-/// mpv renders into a Flutter texture, which iOS cannot hand to a TV,
-/// so AirPlay needs a second player. This plugin:
+/// mpv renders into a Flutter texture, which iOS cannot hand to a TV.
+/// The 0.2.35 bridge created a bare `AVPlayer`; with no video surface of
+/// its own iOS routed only its *audio*, so the phone kept showing the
+/// picture while the TV played sound.
 ///
-///  * `showPicker` presents the system `AVRoutePickerView` — the same
-///    device list every iOS app shows, so every AirPlay / AirPlay 2
-///    receiver works, whatever the server is (the app hands over the
-///    resolved HLS / MP4 URL, headers included).
-///  * `play` starts an `AVPlayer` with `allowsExternalPlayback`, which
-///    is what makes the picture appear on the TV. The stream's English
-///    subtitle rendition is selected first, so captions that the
-///    stream carries travel with it to the TV.
-///  * `stop` tears the remote player down; `isActive` reports whether
-///    the current audio route is an AirPlay receiver.
+/// This version plays the same stream through an `AVPlayerViewController`
+/// inside a small container: a real video surface, owned by the system,
+/// with `allowsExternalPlayback` on. When the AirPlay route is picked,
+/// iOS moves the whole player — picture, sound and the stream's caption
+/// renditions — to the receiver, which is the only arrangement that puts
+/// subtitles on the TV too.
+///
+/// Flutter pauses mpv while this is up and gets a `closed` callback when
+/// it goes away, so the in-app player resumes where the user left off.
 public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private var player: AVPlayer?
-  private var item: AVPlayerItem?
+  private var container: AirPlayPlayerContainer?
+  private var channel: FlutterMethodChannel?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -28,29 +30,162 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       binaryMessenger: registrar.messenger()
     )
     let instance = AnibeeAirplayPlugin()
+    instance.channel = channel
     registrar.addMethodCallDelegate(instance, channel: channel)
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
-    case "showPicker":
-      showPicker(result: result)
     case "play":
       play(call: call, result: result)
     case "stop":
-      player?.pause()
-      player = nil
-      item = nil
+      dismissPlayer(notify: true)
       result(nil)
     case "isActive":
       result(isAirPlayRouteActive())
+    case "isExternalPlaybackActive":
+      result(player?.isExternalPlaybackActive ?? false)
+    case "showPicker":
+      showPicker(result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  // MARK: - Route picker
+  // MARK: - Playback
 
+  private func play(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard
+      let args = call.arguments as? [String: Any],
+      let urlString = args["url"] as? String,
+      let url = URL(string: urlString)
+    else {
+      result(
+        FlutterError(
+          code: "bad_args",
+          message: "A stream URL is required.",
+          details: nil
+        )
+      )
+      return
+    }
+    let headers = args["headers"] as? [String: String] ?? [:]
+    let language = args["language"] as? String
+
+    configureAudioSession()
+
+    var options: [String: Any] = [:]
+    if !headers.isEmpty {
+      options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+    }
+    let asset = AVURLAsset(url: url, options: options)
+    let newItem = AVPlayerItem(asset: asset)
+    newItem.preferredForwardBufferDuration = 5
+
+    let newPlayer = AVPlayer(playerItem: newItem)
+    // The flags that make iOS hand a player to a TV, and keep it there:
+    // external playback on, no falling back to the device while an
+    // external screen is attached.
+    newPlayer.allowsExternalPlayback = true
+    newPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
+    newPlayer.preventsDisplaySleepDuringVideoPlayback = true
+
+    guard let host = topViewController() else {
+      result(false)
+      return
+    }
+
+    let box = AirPlayPlayerContainer()
+    box.mainController.player = newPlayer
+    box.mainController.allowsPictureInPicturePlayback = true
+    // mpv owns the lock screen / Now Playing entry; two owners fight.
+    box.mainController.updatesNowPlayingInfoCenter = false
+    box.onClose = { [weak self] in
+      self?.player?.pause()
+      self?.player = nil
+      self?.container = nil
+      self?.channel?.invokeMethod("closed", arguments: nil)
+    }
+
+    selectSubtitles(item: newItem, asset: asset, language: language)
+
+    player?.pause()
+    player = newPlayer
+    container = box
+
+    box.modalPresentationStyle = .fullScreen
+    host.present(box, animated: true) {
+      newPlayer.play()
+      result(true)
+    }
+  }
+
+  private func dismissPlayer(notify: Bool) {
+    let box = container
+    container = nil
+    player?.pause()
+    player = nil
+    guard let box = box else { return }
+    if notify {
+      box.reportClosed()
+    } else {
+      box.onClose = nil
+    }
+    box.dismiss(animated: true)
+  }
+
+  private func configureAudioSession() {
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(
+        .playback,
+        mode: .moviePlayback,
+        options: [.allowAirPlay]
+      )
+      try session.setActive(true)
+    } catch {
+      // Playback still works if the session tweak is refused.
+    }
+  }
+
+  /// Select the caption track for [language] when the stream carries
+  /// one. With a single legible option that is the only choice there
+  /// is, so it is taken — a TV showing no captions at all is the worse
+  /// outcome for an anime episode.
+  private func selectSubtitles(
+    item: AVPlayerItem,
+    asset: AVURLAsset,
+    language: String?
+  ) {
+    guard let language = language, !language.isEmpty else { return }
+    asset.loadValuesAsynchronously(
+      forKeys: ["availableMediaCharacteristicsWithMediaSelectionOptions"]
+    ) {
+      DispatchQueue.main.async {
+        guard
+          let group = asset.mediaSelectionGroup(
+            forMediaCharacteristic: .legible
+          )
+        else { return }
+        let matches = AVMediaSelectionGroup.mediaSelectionOptions(
+          from: group.options,
+          with: Locale(identifier: language)
+        )
+        if let option = matches.first {
+          item.select(option, in: group)
+          return
+        }
+        if group.options.count == 1, let only = group.options.first {
+          item.select(only, in: group)
+        }
+      }
+    }
+  }
+
+  // MARK: - Route helpers
+
+  /// Kept for the in-app "Choose a device" sheet: the system picker is
+  /// the only way to list receivers, since iOS does not expose them.
   private func showPicker(result: @escaping FlutterResult) {
     guard let host = topViewController() else {
       result(false)
@@ -107,73 +242,6 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     result(true)
   }
 
-  // MARK: - Remote playback
-
-  private func play(call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard
-      let args = call.arguments as? [String: Any],
-      let urlString = args["url"] as? String,
-      let url = URL(string: urlString)
-    else {
-      result(
-        FlutterError(
-          code: "bad_args",
-          message: "A stream URL is required.",
-          details: nil
-        )
-      )
-      return
-    }
-    let headers = args["headers"] as? [String: String] ?? [:]
-    let language = args["language"] as? String
-
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
-      try session.setActive(true)
-    } catch {
-      // Playback still works if the session tweak is refused.
-    }
-
-    var options: [String: Any] = [:]
-    if !headers.isEmpty {
-      options["AVURLAssetHTTPHeaderFieldsKey"] = headers
-    }
-    let asset = AVURLAsset(url: url, options: options)
-    let newItem = AVPlayerItem(asset: asset)
-    selectSubtitles(item: newItem, asset: asset, language: language)
-
-    player?.pause()
-    let newPlayer = AVPlayer(playerItem: newItem)
-    newPlayer.allowsExternalPlayback = true
-    newPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
-    newPlayer.automaticallyWaitsToMinimizeStalling = true
-    item = newItem
-    player = newPlayer
-    newPlayer.play()
-    result(true)
-  }
-
-  /// Select the caption track for [language] (an ISO code such as
-  /// "en") when the asset embeds one — the TV then shows the same
-  /// captions the stream carries.
-  private func selectSubtitles(item: AVPlayerItem, asset: AVURLAsset, language: String?) {
-    guard
-      let language = language,
-      !language.isEmpty,
-      let group = asset.mediaSelectionGroup(forMediaCharacteristic: .legible)
-    else {
-      return
-    }
-    let options = AVMediaSelectionGroup.mediaSelectionOptions(
-      from: group.options,
-      with: Locale(identifier: language)
-    )
-    if let option = options.first {
-      item.select(option, in: group)
-    }
-  }
-
   private func isAirPlayRouteActive() -> Bool {
     let route = AVAudioSession.sharedInstance().currentRoute
     return route.outputs.contains { $0.portType == .airPlay }
@@ -189,5 +257,69 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       top = presented
     }
     return top
+  }
+}
+
+/// A plain controller that hosts an `AVPlayerViewController` (Apple does
+/// not support subclassing that one) and adds the only thing the system
+/// player lacks here: a way back to AniBee.
+final class AirPlayPlayerContainer: UIViewController {
+  let mainController = AVPlayerViewController()
+  var onClose: (() -> Void)?
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .black
+    addChild(mainController)
+    mainController.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(mainController.view)
+    NSLayoutConstraint.activate([
+      mainController.view.topAnchor.constraint(equalTo: view.topAnchor),
+      mainController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      mainController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      mainController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+    ])
+    mainController.didMove(toParent: self)
+
+    let done = UIButton(type: .system)
+    done.setTitle("Done", for: .normal)
+    done.setTitleColor(.white, for: .normal)
+    done.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+    done.backgroundColor = UIColor(white: 0, alpha: 0.5)
+    done.layer.cornerRadius = 16
+    done.translatesAutoresizingMaskIntoConstraints = false
+    done.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+    view.addSubview(done)
+    NSLayoutConstraint.activate([
+      done.topAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.topAnchor,
+        constant: 10
+      ),
+      done.trailingAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.trailingAnchor,
+        constant: -16
+      ),
+      done.widthAnchor.constraint(equalToConstant: 74),
+      done.heightAnchor.constraint(equalToConstant: 34),
+    ])
+  }
+
+  @objc private func closeTapped() {
+    reportClosed()
+    dismiss(animated: true)
+  }
+
+  /// Tells Flutter once that the TV player is gone.
+  func reportClosed() {
+    let callback = onClose
+    onClose = nil
+    callback?()
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isBeingDismissed || presentingViewController == nil {
+      reportClosed()
+    }
   }
 }
