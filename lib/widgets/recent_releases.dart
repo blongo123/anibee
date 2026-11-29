@@ -56,11 +56,11 @@ class RecentReleasesSection extends StatefulWidget {
 }
 
 class _RecentReleasesSectionState extends State<RecentReleasesSection> {
-  /// 0.2.42: the feed used to stop at eight cards, so a day with more
-  /// releases than that looked like a partial list. Every episode that
-  /// aired today gets a card now (40 is only a perf ceiling, far above
-  /// a normal day).
-  static const int _maxCards = 40;
+  /// 0.2.46: the feed no longer renders the whole day at once. Cards
+  /// arrive a handful at a time as you scroll, in the same shuffled
+  /// order, and the loading simply stops when the day's releases run
+  /// out.
+  static const int _pageSize = 6;
   static const double _playFraction = 0.6;
   static const double _stopFraction = 0.3;
 
@@ -70,6 +70,9 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
 
   List<ScheduleEpisode> _items = <ScheduleEpisode>[];
   final List<GlobalKey> _cardKeys = <GlobalKey>[];
+
+  /// How many of [_items] are actually built right now (0.2.46).
+  int _shown = 0;
   bool _loading = true;
   bool _failed = false;
 
@@ -124,10 +127,16 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
       if (lastDay.length > pool.length) pool = lastDay;
     }
     if (!mounted) return;
-    final List<ScheduleEpisode> picked =
-        shuffleForDay(pool, now).take(_maxCards).toList();
+    // One card per episode (0.2.46): AniList sometimes lists the same
+    // show twice, which put the same episode in the feed more than
+    // once.
+    final List<ScheduleEpisode> picked = shuffleForDay(
+      uniqueReleases(pool),
+      now,
+    );
     setState(() {
       _items = picked;
+      _shown = math.min(_pageSize, picked.length);
       _failed = picked.isEmpty;
       _cardKeys
         ..clear()
@@ -173,6 +182,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
         best = i;
       }
     }
+    _maybeShowMore();
     if (best == null) return;
     if (bestFraction >= _playFraction) {
       if (_candidate == best) {
@@ -193,6 +203,21 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
     if (active != null && _visibleFraction(_cardKeys[active]) < _stopFraction) {
       _stop(keepCard: false);
     }
+  }
+
+  /// 0.2.46: reveal the next handful of cards the moment the last one
+  /// built becomes visible, so scrolling keeps filling the feed in
+  /// instead of dumping the whole day at once.
+  void _maybeShowMore() {
+    if (_shown <= 0 || _shown >= _items.length) return;
+    final RenderBox? box =
+        _cardKeys[_shown - 1].currentContext?.findRenderObject()
+            as RenderBox?;
+    if (box == null || !box.attached) return;
+    final double top = box.localToGlobal(Offset.zero).dy;
+    // Only once it is at (or just past) the bottom edge of the screen.
+    if (top > MediaQuery.of(context).size.height) return;
+    setState(() => _shown = math.min(_shown + _pageSize, _items.length));
   }
 
   // ---------------------------------------------------------- playback
@@ -386,7 +411,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
             onRetry: () => unawaited(_load()),
           )
         else
-          for (int i = 0; i < _items.length; i++)
+          for (int i = 0; i < _shown && i < _items.length; i++)
             _ReleaseCard(
               key: _cardKeys[i],
               entry: _items[i],
@@ -407,6 +432,11 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
                 }
               },
             ),
+        // 0.2.46: room under the last card so it can be scrolled clear
+        // of the bottom bar. Without it the final card never became
+        // visible enough to autoplay, so the episode above it kept
+        // playing and the last one looked unwatchable.
+        if (_items.isNotEmpty) const SizedBox(height: 150),
       ],
     );
   }
@@ -583,7 +613,12 @@ class _ReleaseCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           GestureDetector(
-            onTap: active ? onTapVideo : onOpen,
+            // A tap always plays that card (0.2.46). It used to only
+            // play when the card was already the autoplaying one, so
+            // the last card in the feed — which could not scroll clear
+            // of the bottom bar — just opened the anime page instead of
+            // playing, and the episode above it kept running.
+            onTap: onTapVideo,
             child: AspectRatio(
               aspectRatio: 16 / 9,
               child: ClipRRect(

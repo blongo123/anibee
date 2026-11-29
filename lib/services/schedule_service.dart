@@ -146,6 +146,38 @@ List<ScheduleEpisode> releasedWithin(
   return out;
 }
 
+/// Identity of ONE release card: episode number plus the title with
+/// punctuation, spacing and case removed. AniList sometimes carries the
+/// same show twice (a re-imported media entry, a split-cour duplicate
+/// with its own id), and keying on the media id alone let both through —
+/// the same episode appeared twice in Recent Releases. Pure.
+String releaseKey(ScheduleEpisode e) =>
+    '${e.episode}:${_titleKey(e.title)}';
+
+String _titleKey(String title) {
+  final StringBuffer out = StringBuffer();
+  for (final int rune in title.toLowerCase().runes) {
+    final bool alnum =
+        (rune >= 0x61 && rune <= 0x7a) ||
+        (rune >= 0x30 && rune <= 0x39);
+    if (alnum) out.writeCharCode(rune);
+  }
+  return out.toString();
+}
+
+/// One entry per anime episode, first occurrence wins, order preserved
+/// (0.2.46). Applied to the Recent Releases pool so a show listed twice
+/// shows up once. Pure, unit-tested.
+List<ScheduleEpisode> uniqueReleases(List<ScheduleEpisode> items) {
+  final Set<String> seen = <String>{};
+  final List<ScheduleEpisode> out = <ScheduleEpisode>[];
+  for (final ScheduleEpisode e in items) {
+    if (!seen.add(releaseKey(e))) continue;
+    out.add(e);
+  }
+  return out;
+}
+
 /// Deterministic shuffle so the feed stays put while you scroll but
 /// changes from day to day (YouTube-feed behaviour, no jumping cards).
 /// Pure, unit-tested.

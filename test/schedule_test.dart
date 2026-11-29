@@ -112,4 +112,32 @@ void main() {
     expect(e.coverUrl, 'cover.png');
     expect(e.episode, 9);
   });
+
+  // 0.2.46 — the feed showed the same episode twice when AniList carried
+  // the same show under two media ids (a re-imported entry).
+  test('uniqueReleases keeps one card per anime episode', () {
+    ScheduleEpisode item(int id, String title, int episode) => ScheduleEpisode(
+      anilistId: id,
+      title: title,
+      episode: episode,
+      airingAt: day,
+      coverUrl: null,
+    );
+    final List<ScheduleEpisode> all = <ScheduleEpisode>[
+      item(10, 'Frieren: Beyond Journey\'s End', 4),
+      item(11, 'Frieren Beyond Journeys End', 4), // other media id, same episode
+      item(10, 'Frieren: Beyond Journey\'s End', 5), // next episode, real card
+      item(12, 'The Apothecary Diaries', 4), // same number, other show
+    ];
+    final List<ScheduleEpisode> out = uniqueReleases(all);
+    expect(out.length, 3);
+    expect(
+      out.map((ScheduleEpisode e) => e.anilistId).toList(),
+      <int>[10, 10, 12],
+    );
+    expect(
+      out.map((ScheduleEpisode e) => e.episode).toList(),
+      <int>[4, 5, 4],
+    );
+  });
 }
