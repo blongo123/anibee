@@ -1,0 +1,34 @@
+name: Apply watchlist fix
+
+# One-shot helper. Applies watchlist-fix.patch to lib/settings_store.dart
+# and commits the result, so the change never has to be typed in by hand
+# on a phone.
+#
+# Run it once: Actions tab -> "Apply watchlist fix" -> Run workflow.
+# A push made with the built-in token does NOT start other workflows, so
+# after this turns green also run "Build AniBee iOS (Unsigned IPA)".
+# Both watchlist-fix.patch and this file can be deleted afterwards.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply patch and push
+        run: |
+          set -e
+          git apply --verbose watchlist-fix.patch
+          git config user.name "AniBee fix"
+          git config user.email "fix@users.noreply.github.com"
+          git add -A
+          git commit -m "Collection: list titles saved from search/movies, not just the bundled catalogue"
+          git push origin HEAD:main
