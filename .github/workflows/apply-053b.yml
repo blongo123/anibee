@@ -1,0 +1,39 @@
+name: apply-053b
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply 0.2.53b patch
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/blongo123/anibee/lists-import"
+          curl -fsSL "$base/p53b_00" -o p53b_00
+          python3 - <<'PY'
+          import base64, pathlib
+          data = pathlib.Path('p53b_00').read_bytes()
+          if len(data) != 1067:
+              data = data.strip()
+          if len(data) != 1067:
+              data = base64.b64decode(data)
+          assert len(data) == 1067, len(data)
+          pathlib.Path('p53b.gz').write_bytes(data)
+          PY
+          gzip -t p53b.gz
+          gzip -dc p53b.gz > /tmp/p53b.patch
+          echo "bef6c28d75ad1ed79b72afc384120d808019834a7085a97e7ffaa52d30bed36f  /tmp/p53b.patch" | sha256sum -c -
+          git apply --index /tmp/p53b.patch
+          git diff --cached --stat
+      - name: Commit and push
+        run: |
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "AniBee 0.2.53: AirPlay video hand-off that iOS can build"
+          git push origin HEAD:main
