@@ -80,6 +80,12 @@ class _DetailScreenState extends State<DetailScreen> {
   /// a broken tab. Both states are now real states.
   bool _seasonsLoading = true;
 
+  /// 0.2.44: true when the family lookup itself failed (network, rate
+  /// limit, unresolvable title). "No other seasons" used to be the
+  /// answer to a failed request too, which read as "this show has no
+  /// other seasons" — Jujutsu Kaisen said that with seven entries.
+  bool _seasonsFailed = false;
+
   /// 0.2.35 — the overhauled page's extra data. All three are
   /// best-effort and independent: a failure leaves the page with the
   /// blocks it already had, never an error state.
@@ -193,14 +199,19 @@ class _DetailScreenState extends State<DetailScreen> {
   Future<void> _loadSeasons() async {
     final int? anilistId = await _anilistId();
     if (anilistId == null) {
-      if (mounted) setState(() => _seasonsLoading = false);
+      if (mounted) {
+        setState(() {
+          _seasonsLoading = false;
+          _seasonsFailed = true;
+        });
+      }
       return;
     }
     // 0.2.33: the whole FAMILY, not just the TV chain — movies, OVAs,
     // specials and ONAs are part of the story and belong in the row.
-    final List<SeasonInfo> seasons = await _services.anilist.fetchFamily(
-      anilistId,
-    );
+    final ({List<SeasonInfo> entries, bool failed}) family =
+        await _services.anilist.fetchFamily(anilistId);
+    final List<SeasonInfo> seasons = family.entries;
     if (!mounted) return;
     // 0.2.30: heal the season number for entries opened from Search /
     // Continue Watching, which never carried one — without it the
@@ -211,6 +222,7 @@ class _DetailScreenState extends State<DetailScreen> {
     setState(() {
       _seasons = seasons;
       _seasonsLoading = false;
+      _seasonsFailed = family.failed;
       if (number != null && _anime.seasonNumber != number) {
         _anime = _anime.copyWith(seasonNumber: number);
       }
@@ -220,7 +232,10 @@ class _DetailScreenState extends State<DetailScreen> {
   /// Retry from the Related tab (0.2.42) — a dead family query used to
   /// leave an empty tab with no way out but backing out of the page.
   void _retrySeasons() {
-    setState(() => _seasonsLoading = true);
+    setState(() {
+      _seasonsLoading = true;
+      _seasonsFailed = false;
+    });
     unawaited(_loadSeasons());
   }
 
@@ -374,7 +389,10 @@ class _DetailScreenState extends State<DetailScreen> {
   /// path (mockEpisodes + the same resolver). The banner, title,
   /// synopsis and rating follow the season's own entry.
   Future<void> _selectSeason(SeasonInfo season) async {
-    if (_selectingSeason || season.id == _anime.anilistId) return;
+    if (_selectingSeason ||
+        season.id == (_anime.anilistId ?? _resolvedAnilistId)) {
+      return;
+    }
     setState(() => _selectingSeason = true);
     final Anime? next = await _services.anilist.mediaById(season.id);
     if (!mounted) return;
@@ -1914,6 +1932,13 @@ class _DetailScreenState extends State<DetailScreen> {
       if (_seasonsLoading) {
         return const _TabNotice(text: 'Loading seasons…', loading: true);
       }
+      if (_seasonsFailed) {
+        return _TabNotice(
+          text: 'Couldn’t load the other seasons and movies. Check your '
+              'connection and try again.',
+          onRetry: _retrySeasons,
+        );
+      }
       return _TabNotice(
         text: 'No other seasons, movies or OVAs for this title.',
         onRetry: _retrySeasons,
@@ -1948,7 +1973,8 @@ class _DetailScreenState extends State<DetailScreen> {
                       child: SeasonTile(
                         label: s.label,
                         imageUrl: s.coverUrl,
-                        selected: s.id == _anime.anilistId,
+                        selected:
+                            s.id == (_anime.anilistId ?? _resolvedAnilistId),
                         onTap: () => unawaited(_selectSeason(s)),
                       ),
                     ),
@@ -1958,7 +1984,7 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
         ),
         const SectionHeading(
-          title: 'Release order',
+          title: 'All releases',
           padding: EdgeInsets.fromLTRB(16, 24, 16, 10),
         ),
         for (final SeasonInfo s in _seasons)
@@ -1975,10 +2001,10 @@ class _DetailScreenState extends State<DetailScreen> {
               if (s.episodes > 0)
                 s.episodes == 1 ? '1 episode' : '${s.episodes} episodes',
             ].join(' · '),
-            trailing: s.id == _anime.anilistId
+            trailing: s.id == (_anime.anilistId ?? _resolvedAnilistId)
                 ? InfoChip(label: 'Current', accent: true)
                 : null,
-            onTap: s.id == _anime.anilistId
+            onTap: s.id == (_anime.anilistId ?? _resolvedAnilistId)
                 ? null
                 : () => unawaited(_selectSeason(s)),
           ),

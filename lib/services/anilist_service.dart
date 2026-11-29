@@ -668,20 +668,25 @@ class AniListService {
   /// The old selector only walked TV PREQUEL/SEQUEL relations, so a
   /// show whose story continues in a movie, or that has OVAs / specials
   /// between its seasons, never showed them. This walks the relation
-  /// graph breadth-first (bounded to [maxRequests] queries), keeps every
-  /// anime node of a wanted format, and sorts the whole family by start
-  /// date. The entry you opened is always included. Empty when there is
-  /// nothing else to show (single-entry family) or on failure — Detail
-  /// then shows no row at all.
-  Future<List<SeasonInfo>> fetchFamily(
+  /// graph breadth-first (bounded to [maxRequests] documents), keeps
+  /// every anime node of a wanted format, and sorts the whole family by
+  /// start date. The entry you opened is always included. Empty when
+  /// there is nothing else to show (single-entry family). [failed] is
+  /// true when the lookup itself broke (network / rate limit) — Detail
+  /// says that instead of pretending the family does not exist.
+  ///
+  /// 0.2.44: this used to cost ONE REQUEST PER ENTRY, up to 20 on a long
+  /// franchise. AniList limits an IP to 30 requests a minute and the
+  /// detail page already fires five queries, so opening a couple of
+  /// titles in a row rate-limited the walk: entries failed silently and
+  /// a family came back half-finished (no movies) or empty — Jujutsu
+  /// Kaisen answered "No other seasons" with seven entries in the
+  /// database. Each document now carries up to [_familyBatchSize]
+  /// entries AND their relatives' relations, so a whole family is one
+  /// to four requests; [maxRequests] counts documents.
+  Future<({List<SeasonInfo> entries, bool failed})> fetchFamily(
     int anilistId, {
-    // 0.2.43: 8 requests used to stop the walk part-way through a long
-    // franchise, so the movies / OVAs that hang off the later volumes
-    // (Kizumonogatari from Owari, Zoku Owarimonogatari from Owari Ge)
-    // never made it into the list. 20 covers the longest chains an
-    // anime family realistically has; the queue empties sooner for
-    // everything else.
-    int maxRequests = 20,
+    int maxRequests = 8,
   }) async {
     const Set<String> wanted = <String>{
       'TV',
@@ -692,35 +697,69 @@ class AniListService {
       'ONA',
     };
     final Map<int, SeasonInfo> byId = <int, SeasonInfo>{};
+    // Relations already in hand, per id — a two-level document brings
+    // the relations of every direct relative with it.
+    final Map<int, List<FamilyEdge>> edgesOf = <int, List<FamilyEdge>>{};
     final List<int> queue = <int>[anilistId];
-    final Set<int> seen = <int>{};
+    final Set<int> queued = <int>{anilistId};
+    final Set<int> expanded = <int>{};
     int requests = 0;
-    while (queue.isNotEmpty && requests < maxRequests) {
-      final int id = queue.removeAt(0);
-      if (!seen.add(id)) continue;
-      requests++;
-      final FamilyHop? hop = await _familyHop(id);
-      if (hop == null) continue;
-      byId[id] = hop.self;
-      for (final FamilyEdge edge in hop.edges) {
+    bool failed = false;
+
+    // Adds one entry's relatives to the family, and follows a chain
+    // child straight away when its own relations came back with it.
+    void expand(int id) {
+      if (!expanded.add(id)) return;
+      final List<FamilyEdge>? edges = edgesOf[id];
+      if (edges == null) return;
+      for (final FamilyEdge edge in edges) {
         final Map<String, dynamic> node = edge.node;
         final int? nodeId = (node['id'] as num?)?.toInt();
         if (nodeId == null) continue;
         final String format = node['format'] as String? ?? '';
         if (!wanted.contains(format)) continue;
-        byId[nodeId] ??= _seasonInfoFromNode(node);
+        byId.putIfAbsent(nodeId, () => _seasonInfoFromNode(node));
         // 0.2.42: only the straight story chain is walked further. A
         // side story or spin-off belongs to this family, but ITS
         // relations belong to another one — walking through them is how
         // Nisekoimonogatari (a Nisekoi crossover short, linked as
         // OTHER) and other unrelated titles ended up in the list.
-        if (_chainRelations.contains(edge.relation) &&
-            !seen.contains(nodeId)) {
+        if (!_chainRelations.contains(edge.relation)) continue;
+        if (edgesOf.containsKey(nodeId)) {
+          expand(nodeId);
+        } else if (!queued.contains(nodeId)) {
+          queued.add(nodeId);
           queue.add(nodeId);
         }
       }
     }
-    if (byId.length < 2) return <SeasonInfo>[];
+
+    while (queue.isNotEmpty && requests < maxRequests) {
+      final List<int> batch = <int>[];
+      while (queue.isNotEmpty && batch.length < _familyBatchSize) {
+        batch.add(queue.removeAt(0));
+      }
+      requests++;
+      final ({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})
+      hops = await _familyHops(batch);
+      // A whole document that came back empty is a failed request
+      // (network or rate limit), not a title with no relatives.
+      if (hops.nodes.isEmpty) failed = true;
+      hops.nodes.forEach((int id, SeasonInfo s) {
+        // The document also brings back music videos and other formats
+        // that are not part of the story.
+        if (wanted.contains(s.format)) byId.putIfAbsent(id, () => s);
+      });
+      hops.edges.forEach((int id, List<FamilyEdge> e) {
+        edgesOf[id] = e;
+      });
+      for (final int id in batch) {
+        expand(id);
+      }
+    }
+    if (byId.length < 2) {
+      return (entries: <SeasonInfo>[], failed: failed);
+    }
     final List<SeasonInfo> all = byId.values.toList()
       ..sort((SeasonInfo a, SeasonInfo b) {
         final int ka = a.sortKey == 0 ? 99999999 : a.sortKey;
@@ -729,7 +768,7 @@ class AniListService {
         return a.id.compareTo(b.id);
       });
     int tv = 0;
-    return all.map((SeasonInfo s) {
+    final List<SeasonInfo> entries = all.map((SeasonInfo s) {
       final bool isTv = s.format == 'TV' || s.format == 'TV_SHORT';
       if (isTv) tv++;
       return SeasonInfo(
@@ -744,6 +783,7 @@ class AniListService {
         startLabel: s.startLabel,
       );
     }).toList();
+    return (entries: entries, failed: false);
   }
 
   /// Relations that make one franchise: a sequel / prequel / parent
@@ -769,20 +809,93 @@ class AniListService {
     'FULL_STORY',
   };
 
-  /// One hop of the family walk: this entry plus the anime nodes it is
-  /// genuinely related to. `ADAPTATION` (the manga / novel it is based
-  /// on), `CHARACTER` (guidebooks) and `OTHER` (crossovers) are
-  /// dropped — they are not episodes of this story.
-  Future<FamilyHop?> _familyHop(int anilistId) async {
-    final String q =
-        '{Media(id:$anilistId,type:ANIME){id title{romaji english} format'
-        ' episodes seasonYear coverImage{large} startDate{year month day}'
-        ' relations{edges{relationType node{id type title{romaji english}'
-        ' format episodes seasonYear coverImage{large}'
-        ' startDate{year month day}}}}}}';
-    final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{});
-    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
-    if (media == null) return null;
+  /// How many family entries go into one GraphQL document (0.2.44).
+  static const int _familyBatchSize = 8;
+
+  /// The fields a family entry needs — shared by every alias in a
+  /// document and by the nodes nested inside `relations`.
+  static const String _familyNodeFields =
+      'id title{romaji english} format episodes seasonYear '
+      'coverImage{large} startDate{year month day}';
+
+  /// An entry's own relations, one level down.
+  static const String _familyEdgeFields =
+      'relations{edges{relationType node{type $_familyNodeFields}}}';
+
+  /// An entry's relations AND their relations — two levels in one
+  /// document, which is what makes a whole family cost one or two
+  /// requests instead of one per entry.
+  static const String _familyDeepFields =
+      'relations{edges{relationType node{type $_familyNodeFields '
+      '$_familyEdgeFields}}}';
+
+  /// The family data for up to [ids].length entries in ONE document:
+  /// each entry, the anime nodes it is genuinely related to, and their
+  /// own relations. `ADAPTATION` (the manga / novel it is based on),
+  /// `CHARACTER` (guidebooks) and `OTHER` (crossovers) are dropped —
+  /// they are not episodes of this story.
+  ///
+  /// A deleted or merged id makes AniList reject the WHOLE document
+  /// (HTTP 404), which would lose every other entry in the batch, so a
+  /// failed batch is asked again in halves. That costs a few requests
+  /// only in the rare broken-edge case.
+  Future<({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})>
+      _familyHops(List<int> ids) async {
+    if (ids.isEmpty) {
+      return (nodes: <int, SeasonInfo>{}, edges: <int, List<FamilyEdge>>{});
+    }
+    final StringBuffer q = StringBuffer('{');
+    for (int i = 0; i < ids.length; i++) {
+      q.write('m$i:Media(id:${ids[i]},type:ANIME){$_familyNodeFields '
+          '$_familyDeepFields}');
+    }
+    q.write('}');
+    final Map<String, dynamic>? data = await _postSafe(
+      q.toString(),
+      <String, Object?>{},
+    );
+    if (data == null) {
+      if (ids.length == 1) {
+        return (nodes: <int, SeasonInfo>{}, edges: <int, List<FamilyEdge>>{});
+      }
+      final int half = ids.length ~/ 2;
+      final ({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})
+          first = await _familyHops(ids.sublist(0, half));
+      final ({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})
+          second = await _familyHops(ids.sublist(half));
+      return (
+        nodes: <int, SeasonInfo>{...first.nodes, ...second.nodes},
+        edges: <int, List<FamilyEdge>>{...first.edges, ...second.edges},
+      );
+    }
+    final Map<int, SeasonInfo> nodes = <int, SeasonInfo>{};
+    final Map<int, List<FamilyEdge>> edges = <int, List<FamilyEdge>>{};
+    for (int i = 0; i < ids.length; i++) {
+      final Map<String, dynamic>? media = data['m$i'] as Map<String, dynamic>?;
+      if (media == null) continue;
+      nodes[ids[i]] = _seasonInfoFromNode(media);
+      final List<FamilyEdge> direct = _familyEdges(media);
+      edges[ids[i]] = direct;
+      for (final FamilyEdge edge in direct) {
+        final Map<String, dynamic> node = edge.node;
+        final int? id = (node['id'] as num?)?.toInt();
+        if (id == null) continue;
+        nodes.putIfAbsent(id, () => _seasonInfoFromNode(node));
+        // Two levels deep: the relative's own relations came back with
+        // it, so its children are known without another request.
+        final List<FamilyEdge> direct2 = _familyEdges(node);
+        edges.putIfAbsent(id, () => direct2);
+        for (final FamilyEdge deep in direct2) {
+          final int? deepId = (deep.node['id'] as num?)?.toInt();
+          if (deepId == null) continue;
+          nodes.putIfAbsent(deepId, () => _seasonInfoFromNode(deep.node));
+        }
+      }
+    }
+    return (nodes: nodes, edges: edges);
+  }
+
+  static List<FamilyEdge> _familyEdges(Map<String, dynamic> media) {
     final List<dynamic> edges =
         (media['relations'] as Map<String, dynamic>?)?['edges']
             as List<dynamic>? ??
@@ -799,7 +912,7 @@ class AniListService {
       if (type != null && type != 'ANIME') continue;
       out.add((node: node, relation: relation));
     }
-    return (self: _seasonInfoFromNode(media), edges: out);
+    return out;
   }
 
   /// One family entry from a GraphQL media node. [sortKey] is yyyymmdd
@@ -1482,7 +1595,21 @@ class AniListService {
         )
         .timeout(const Duration(seconds: 15));
 
-    final http.Response resp = await send();
+    http.Response resp = await send();
+    // 0.2.44: AniList limits an IP to 30 requests a minute and the
+    // window resets on a whole minute, so the old single 1.2 s retry
+    // never got past it — the request returned null and whole blocks
+    // (the Related family, cast, stats) silently vanished. Two retries
+    // honouring Retry-After (bounded, so the page never hangs a whole
+    // minute) turn most of those into a late success.
+    for (int attempt = 0; resp.statusCode == 429 && attempt < 2; attempt++) {
+      final int? after = int.tryParse(resp.headers['retry-after'] ?? '');
+      final Duration wait = after != null && after > 0 && after <= 6
+          ? Duration(seconds: after)
+          : Duration(seconds: attempt == 0 ? 2 : 4);
+      await Future<void>.delayed(wait);
+      resp = await send();
+    }
     if (resp.statusCode == 429) {
       throw const AniListException('Rate limited — try again in a minute');
     }
