@@ -210,7 +210,7 @@ class _SignedIn extends StatelessWidget {
                     bannerUrl,
                     fit: BoxFit.cover,
                     errorBuilder:
-                        (BuildContext context, Object _, StackTrace? __) =>
+                        (BuildContext context, Object _, StackTrace? _) =>
                             _bannerFallback(),
                   )
                 else
@@ -404,7 +404,7 @@ class _Avatar extends StatelessWidget {
               url!,
               fit: BoxFit.cover,
               errorBuilder:
-                  (BuildContext context, Object _, StackTrace? __) => fallback,
+                  (BuildContext context, Object _, StackTrace? _) => fallback,
             ),
     );
   }
