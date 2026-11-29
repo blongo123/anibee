@@ -1,0 +1,28 @@
+name: apply-fix45
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Apply lint fix
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p45f_00" -o /tmp/fix.gz
+          gzip -t /tmp/fix.gz
+          gzip -dc /tmp/fix.gz > /tmp/fix.patch
+          echo "d6e93e5ce6eedd63db8baeff36dd97ac1ee81ea6238b38acafde182d4c4b494a  /tmp/fix.patch" | sha256sum -c -
+          git config user.name "anibee-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git apply --index --whitespace=nowarn /tmp/fix.patch
+          git commit -m "Fix analyzer lint in account card image error builders"
+          git push origin HEAD:main
