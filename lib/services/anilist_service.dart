@@ -103,6 +103,13 @@ class SearchDiagnostic {
   }
 }
 
+/// One related anime edge from AniList: the node plus the relation type
+/// that links it to the entry it was found on (0.2.42).
+typedef FamilyEdge = ({Map<String, dynamic> node, String relation});
+
+/// One hop of the family walk: the entry itself plus its family edges.
+typedef FamilyHop = ({SeasonInfo self, List<FamilyEdge> edges});
+
 class AniListService {
   AniListService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -686,17 +693,25 @@ class AniListService {
       final int id = queue.removeAt(0);
       if (!seen.add(id)) continue;
       requests++;
-      final ({SeasonInfo self, List<Map<String, dynamic>> nodes})? hop =
-          await _familyHop(id);
+      final FamilyHop? hop = await _familyHop(id);
       if (hop == null) continue;
       byId[id] = hop.self;
-      for (final Map<String, dynamic> node in hop.nodes) {
+      for (final FamilyEdge edge in hop.edges) {
+        final Map<String, dynamic> node = edge.node;
         final int? nodeId = (node['id'] as num?)?.toInt();
         if (nodeId == null) continue;
         final String format = node['format'] as String? ?? '';
         if (!wanted.contains(format)) continue;
         byId[nodeId] ??= _seasonInfoFromNode(node);
-        if (!seen.contains(nodeId)) queue.add(nodeId);
+        // 0.2.42: only the straight story chain is walked further. A
+        // side story or spin-off belongs to this family, but ITS
+        // relations belong to another one — walking through them is how
+        // Nisekoimonogatari (a Nisekoi crossover short, linked as
+        // OTHER) and other unrelated titles ended up in the list.
+        if (_chainRelations.contains(edge.relation) &&
+            !seen.contains(nodeId)) {
+          queue.add(nodeId);
+        }
       }
     }
     if (byId.length < 2) return <SeasonInfo>[];
@@ -724,17 +739,39 @@ class AniListService {
     }).toList();
   }
 
-  /// One hop of the family walk: this entry plus every anime node its
-  /// `relations` point at (any relation type — a movie can sit between
-  /// two TV seasons). Null on failure.
-  Future<({SeasonInfo self, List<Map<String, dynamic>> nodes})?> _familyHop(
-    int anilistId,
-  ) async {
+  /// Relations that make one franchise: a sequel / prequel / parent
+  /// story. Only these are walked further.
+  static const Set<String> _chainRelations = <String>{
+    'PREQUEL',
+    'SEQUEL',
+    'PARENT',
+  };
+
+  /// Relations that belong to the same family but must never lead the
+  /// walk somewhere else (a side story's own relations can point at an
+  /// unrelated franchise).
+  static const Set<String> _familyRelations = <String>{
+    'PREQUEL',
+    'SEQUEL',
+    'PARENT',
+    'SIDE_STORY',
+    'SPIN_OFF',
+    'ALTERNATIVE',
+    'SUMMARY',
+    'COMPILATION',
+    'FULL_STORY',
+  };
+
+  /// One hop of the family walk: this entry plus the anime nodes it is
+  /// genuinely related to. `ADAPTATION` (the manga / novel it is based
+  /// on), `CHARACTER` (guidebooks) and `OTHER` (crossovers) are
+  /// dropped — they are not episodes of this story.
+  Future<FamilyHop?> _familyHop(int anilistId) async {
     final String q =
         '{Media(id:$anilistId,type:ANIME){id title{romaji english} format'
         ' episodes seasonYear coverImage{large} startDate{year month day}'
-        ' relations{edges{node{id type title{romaji english} format'
-        ' episodes seasonYear coverImage{large}'
+        ' relations{edges{relationType node{id type title{romaji english}'
+        ' format episodes seasonYear coverImage{large}'
         ' startDate{year month day}}}}}}';
     final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{});
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
@@ -743,16 +780,19 @@ class AniListService {
         (media['relations'] as Map<String, dynamic>?)?['edges']
             as List<dynamic>? ??
         <dynamic>[];
-    final List<Map<String, dynamic>> nodes = <Map<String, dynamic>>[];
-    for (final dynamic edge in edges) {
+    final List<FamilyEdge> out = <FamilyEdge>[];
+    for (final dynamic raw in edges) {
+      final Map<String, dynamic> edge = raw as Map<String, dynamic>;
+      final String relation = (edge['relationType'] as String?) ?? '';
+      if (!_familyRelations.contains(relation)) continue;
       final Map<String, dynamic>? node =
-          (edge as Map<String, dynamic>)['node'] as Map<String, dynamic>?;
+          edge['node'] as Map<String, dynamic>?;
       if (node == null) continue;
       final String? type = node['type'] as String?;
       if (type != null && type != 'ANIME') continue;
-      nodes.add(node);
+      out.add((node: node, relation: relation));
     }
-    return (self: _seasonInfoFromNode(media), nodes: nodes);
+    return (self: _seasonInfoFromNode(media), edges: out);
   }
 
   /// One family entry from a GraphQL media node. [sortKey] is yyyymmdd

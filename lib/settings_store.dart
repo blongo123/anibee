@@ -261,6 +261,13 @@ class SettingsStore extends ChangeNotifier {
   /// (frosted blur). Applied to the nav pill immediately on change.
   String navStyle = 'blurry';
 
+  // --- Style (0.2.42) ---
+  /// Page background id ('onyx' | 'black' | 'midnight').
+  String bgStyle = 'onyx';
+
+  /// App-wide text size multiplier (Settings → Style → Text size).
+  double uiTextScale = 1.0;
+
   // --- Player: subtitles ---
   String subFont = 'Inter Semibold';
   double subSize = 18;
@@ -495,6 +502,8 @@ class SettingsStore extends ChangeNotifier {
     };
     accentIndex = _prefs.getInt('accent_index') ?? 0;
     navStyle = _prefs.getString('nav_style') ?? 'blurry';
+    bgStyle = _prefs.getString('bg_style') ?? 'onyx';
+    uiTextScale = _prefs.getDouble('ui_text_scale') ?? 1.0;
     subFont = _prefs.getString('sub_font') ?? 'Inter Semibold';
     subSize = _prefs.getDouble('sub_size') ?? 18;
     subColorIndex = _prefs.getInt('sub_color') ?? 0;
@@ -792,6 +801,21 @@ class SettingsStore extends ChangeNotifier {
   Future<void> setNavStyle(String style) async {
     navStyle = style;
     await _save('nav_style', style);
+    notifyListeners();
+  }
+
+  /// Page background (0.2.42) — applied immediately by the app's theme
+  /// builder, so Settings repaints without a restart.
+  Future<void> setBgStyle(String style) async {
+    bgStyle = style;
+    await _save('bg_style', style);
+    notifyListeners();
+  }
+
+  /// App-wide text size (0.2.42).
+  Future<void> setUiTextScale(double scale) async {
+    uiTextScale = scale.clamp(0.8, 1.4);
+    await _save('ui_text_scale', uiTextScale);
     notifyListeners();
   }
 
@@ -1854,6 +1878,14 @@ class SettingsStore extends ChangeNotifier {
     if (settings['navStyle'] is String) {
       navStyle = settings['navStyle'] as String;
       await _save('nav_style', navStyle);
+    }
+    if (settings['bgStyle'] is String) {
+      bgStyle = settings['bgStyle'] as String;
+      await _save('bg_style', bgStyle);
+    }
+    if (settings['uiTextScale'] is num) {
+      uiTextScale = (settings['uiTextScale'] as num).toDouble().clamp(0.8, 1.4);
+      await _save('ui_text_scale', uiTextScale);
     }
     if (settings['subFont'] is String) {
       subFont = settings['subFont'] as String;

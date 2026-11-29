@@ -200,44 +200,69 @@ class SettingsScreen extends StatelessWidget {
                     const SettingsDivider(),
                     SettingsTile(
                       title: 'Accent color',
+                      subtitle: kAccentOptions[store.accentIndex].name,
                       leading: _icon(Reicon.outline.palette, context),
+                      trailing: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: kAccentOptions[store.accentIndex].color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.4),
+                          ),
+                        ),
+                      ),
+                      showChevron: true,
+                      onTap: () => _pickAccent(context),
+                    ),
+                    const SettingsDivider(),
+                    // 0.2.42 — Style: how big the text is and what the
+                    // page background is, both applied app-wide.
+                    SettingsTile(
+                      title: 'Text size',
+                      subtitle: 'Everything in the app scales with this',
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          for (int i = 0; i < kAccentOptions.length; i++)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 8),
-                              child: InkWell(
-                                onTap: () => store.setAccentIndex(i),
-                                borderRadius: BorderRadius.circular(12),
-                                child: Container(
-                                  width: 22,
-                                  height: 22,
-                                  decoration: BoxDecoration(
-                                    color: kAccentOptions[i].color,
-                                    shape: BoxShape.circle,
-                                    border: i == store.accentIndex
-                                        ? Border.all(
-                                            color: Colors.white,
-                                            width: 2,
-                                          )
-                                        : null,
-                                  ),
-                                  child: i == store.accentIndex
-                                      ? const Icon(
-                                          Icons.check_rounded,
-                                          size: 14,
-                                          color: Colors.white,
-                                        )
-                                      : null,
-                                ),
-                              ),
+                          for (final ({String id, String name, double scale})
+                              option
+                              in kTextScaleOptions) ...<Widget>[
+                            _NavStylePill(
+                              label: option.name,
+                              selected:
+                                  (store.uiTextScale - option.scale).abs() <
+                                  0.01,
+                              onTap: () =>
+                                  store.setUiTextScale(option.scale),
                             ),
+                            if (option.id != 'large') const SizedBox(width: 6),
+                          ],
                         ],
                       ),
                     ),
                     const SettingsDivider(),
                     SettingsTile(
+                      title: 'Background',
+                      subtitle: 'The base colour behind every page',
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          for (final BackgroundOption option
+                              in kBackgroundOptions) ...<Widget>[
+                            _NavStylePill(
+                              label: option.name,
+                              selected: store.bgStyle == option.id,
+                              onTap: () => store.setBgStyle(option.id),
+                            ),
+                            if (option.id != kBackgroundOptions.last.id)
+                              const SizedBox(width: 6),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SettingsDivider(),
+                                        SettingsTile(
                       title: 'Navigation Style',
                       leading: _icon(Reicon.outline.layout, context),
                       trailing: Row(
@@ -855,6 +880,27 @@ class SettingsScreen extends StatelessWidget {
       ],
     );
     if (picked != null) await store.setThemeMode(picked);
+  }
+
+  /// 0.2.42: the accent row used to draw every swatch inline, which
+  /// stops working past a handful of colours. It opens the same picker
+  /// as the other appearance rows now.
+  Future<void> _pickAccent(BuildContext context) async {
+    final int? picked = await showPremiumPicker<int>(
+      context: context,
+      title: 'Accent color',
+      subtitle: 'Used for buttons, highlights and the player.',
+      selected: store.accentIndex,
+      options: <PremiumPickerOption<int>>[
+        for (int i = 0; i < kAccentOptions.length; i++)
+          PremiumPickerOption<int>(
+            value: i,
+            label: kAccentOptions[i].name,
+            icon: Icons.circle,
+          ),
+      ],
+    );
+    if (picked != null) await store.setAccentIndex(picked);
   }
 
   Future<void> _pickServer(BuildContext context) async {

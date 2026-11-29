@@ -58,13 +58,28 @@ class AniBeeApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: store,
       builder: (BuildContext context, Widget? _) {
-        final Color accent = kAccentOptions[store.accentIndex].color;
+        final Color accent =
+            kAccentOptions[store.accentIndex.clamp(0, kAccentOptions.length - 1)]
+                .color;
+        // 0.2.42: Style → Background is a live token, so it is applied
+        // here on every rebuild instead of only at launch.
+        applyBackgroundStyle(store.bgStyle);
         return MaterialApp(
           title: 'AniBee',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(accent),
           darkTheme: AppTheme.dark(accent),
           themeMode: store.themeMode,
+          // 0.2.42: Style → Text size, applied app-wide.
+          builder: (BuildContext context, Widget? child) {
+            final double scale = store.uiTextScale.clamp(0.8, 1.4);
+            return MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: _RootGate(
             store: store,
             configService: configService,

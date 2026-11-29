@@ -185,6 +185,7 @@ class ScheduleService {
   static const String _query = r'''
 query($page:Int,$from:Int,$to:Int){
   Page(page:$page,perPage:50){
+    pageInfo{hasNextPage}
     airingSchedules(airingAt_greater:$from,airingAt_lesser:$to,sort:TIME){
       airingAt
       episode
@@ -210,11 +211,18 @@ query($page:Int,$from:Int,$to:Int){
           'to': to.millisecondsSinceEpoch ~/ 1000,
         },
       );
+      final Map<String, dynamic> pageData =
+          (data?['Page'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
       final List<dynamic> nodes =
-          ((data?['Page'] as Map<String, dynamic>?)?['airingSchedules']
-                  as List<dynamic>?) ??
-              <dynamic>[];
+          (pageData['airingSchedules'] as List<dynamic>?) ?? <dynamic>[];
       if (nodes.isEmpty) break;
+      // 0.2.42: keep going while AniList says there is another page. The
+      // fixed four-page cap silently dropped the tail of a busy day,
+      // which is why Recent Releases showed only some of today's
+      // episodes.
+      final bool hasNext =
+          (pageData['pageInfo'] as Map<String, dynamic>?)?['hasNextPage'] ==
+          true;
       int added = 0;
       for (final dynamic raw in nodes) {
         if (raw is! Map<String, dynamic>) continue;
@@ -224,8 +232,7 @@ query($page:Int,$from:Int,$to:Int){
         out.add(entry);
         added++;
       }
-      // AniList returns a short page at the end of the window.
-      if (nodes.length < 50 || added == 0) break;
+      if (nodes.length < 50 || added == 0 || !hasNext) break;
     }
     out.sort(
       (ScheduleEpisode a, ScheduleEpisode b) =>
@@ -249,7 +256,9 @@ query($page:Int,$from:Int,$to:Int){
   Future<List<ScheduleEpisode>> fetchAiredToday() {
     final DateTime now = DateTime.now();
     final DateTime start = DateTime(now.year, now.month, now.day);
-    return fetch(from: start, to: now, pages: 4);
+    // A full day of worldwide releases is well over 200 entries; 24
+    // pages (1200) is the hard stop, hasNextPage ends it sooner.
+    return fetch(from: start, to: now, pages: 24);
   }
 
   /// The last [hours] of episodes, whatever the calendar day (0.2.40).
@@ -260,7 +269,7 @@ query($page:Int,$from:Int,$to:Int){
     return fetch(
       from: now.subtract(Duration(hours: hours)),
       to: now,
-      pages: 4,
+      pages: 24,
     );
   }
 }

@@ -47,6 +47,9 @@ class BackupService {
         },
         'accentIndex': store.accentIndex,
         'navStyle': store.navStyle,
+        // 0.2.42 style choices travel with the backup too.
+        'bgStyle': store.bgStyle,
+        'uiTextScale': store.uiTextScale,
         'subFont': store.subFont,
         'subSize': store.subSize,
         'subColorIndex': store.subColorIndex,

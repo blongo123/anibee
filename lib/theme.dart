@@ -5,7 +5,12 @@ import 'package:flutter/material.dart';
 /// Liquid glass lives ONLY on the bottom navigation pill.
 class AppTheme {
   // Dark surfaces.
-  static const Color bgDark = Color(0xFF0A0A13);
+  //
+  // 0.2.42: the page background is a user choice ("Background" in
+  // Settings → Style), so this is a mutable token set by
+  // [applyBackground] from the stored style. Everything else still
+  // reads it at build time, so the whole app follows.
+  static Color bgDark = const Color(0xFF0A0A13);
   static const Color cardDark = Color(0xFF17171F);
   static const Color cardDark2 = Color(0xFF1E1E2A);
   static const Color dividerDark = Color(0x1FFFFFFF);
@@ -30,7 +35,7 @@ class AppTheme {
         secondary: accent,
         surface: cardDark,
       ),
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: bgDark,
         foregroundColor: Colors.white,
         elevation: 0,
@@ -139,10 +144,52 @@ const List<AccentOption> kAccentOptions = <AccentOption>[
   AccentOption('Pink', Color(0xFFEC5A9E)),
   AccentOption('Green', Color(0xFF34C759)),
   AccentOption('Orange', Color(0xFFF59E0B)),
+  // 0.2.42: more room to make it yours.
+  AccentOption('Cyan', Color(0xFF22D3EE)),
+  AccentOption('Red', Color(0xFFEF4444)),
+  AccentOption('Gold', Color(0xFFEAB308)),
+  AccentOption('Mint', Color(0xFF2DD4BF)),
+  AccentOption('Lilac', Color(0xFFB48CFF)),
   // White is an accent choice too (player accent follows the picker,
   // and white-on-dark is a valid player look).
   AccentOption('White', Colors.white),
 ];
+
+/// Page background choices (Settings → Style → Background). The dark
+/// theme paints its scaffold, bars and route background with the picked
+/// colour; light mode ignores it.
+class BackgroundOption {
+  const BackgroundOption(this.id, this.name, this.color);
+
+  final String id;
+  final String name;
+  final Color color;
+}
+
+const List<BackgroundOption> kBackgroundOptions = <BackgroundOption>[
+  BackgroundOption('onyx', 'Onyx', Color(0xFF0A0A13)),
+  BackgroundOption('black', 'True black', Color(0xFF000000)),
+  BackgroundOption('midnight', 'Midnight', Color(0xFF0B1224)),
+];
+
+/// Apply a stored background id. Safe to call on every build — it only
+/// swaps one colour.
+void applyBackgroundStyle(String id) {
+  AppTheme.bgDark = kBackgroundOptions
+      .firstWhere(
+        (BackgroundOption o) => o.id == id,
+        orElse: () => kBackgroundOptions.first,
+      )
+      .color;
+}
+
+/// UI text sizes offered in Settings → Style → Text size.
+const List<({String id, String name, double scale})> kTextScaleOptions =
+    <({String id, String name, double scale})>[
+      (id: 'small', name: 'Small', scale: 0.9),
+      (id: 'default', name: 'Default', scale: 1.0),
+      (id: 'large', name: 'Large', scale: 1.12),
+    ];
 
 /// Subtitle color choices for the player settings preview.
 const List<Color> kSubtitleColors = <Color>[

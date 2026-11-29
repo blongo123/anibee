@@ -56,7 +56,11 @@ class RecentReleasesSection extends StatefulWidget {
 }
 
 class _RecentReleasesSectionState extends State<RecentReleasesSection> {
-  static const int _maxCards = 8;
+  /// 0.2.42: the feed used to stop at eight cards, so a day with more
+  /// releases than that looked like a partial list. Every episode that
+  /// aired today gets a card now (40 is only a perf ceiling, far above
+  /// a normal day).
+  static const int _maxCards = 40;
   static const double _playFraction = 0.6;
   static const double _stopFraction = 0.3;
 

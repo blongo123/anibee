@@ -75,6 +75,11 @@ class _DetailScreenState extends State<DetailScreen> {
   List<SeasonInfo> _seasons = <SeasonInfo>[];
   bool _selectingSeason = false;
 
+  /// 0.2.42: the Related tab used to answer "No other seasons…" while
+  /// the family query was still running (or had failed), which read as
+  /// a broken tab. Both states are now real states.
+  bool _seasonsLoading = true;
+
   /// 0.2.35 — the overhauled page's extra data. All three are
   /// best-effort and independent: a failure leaves the page with the
   /// blocks it already had, never an error state.
@@ -151,8 +156,7 @@ class _DetailScreenState extends State<DetailScreen> {
         _anime.nextEpisode != null) {
       return;
     }
-    final int? anilistId =
-        _anime.anilistId ?? await _services.anilist.resolveId(_anime.title);
+    final int? anilistId = await _anilistId();
     if (anilistId == null) return;
     final Anime? full = await _services.anilist.mediaById(anilistId);
     if (!mounted || full == null) return;
@@ -188,27 +192,36 @@ class _DetailScreenState extends State<DetailScreen> {
   /// Unresolvable = no selector, episode list as-is.
   Future<void> _loadSeasons() async {
     final int? anilistId = await _anilistId();
-    if (anilistId == null) return;
+    if (anilistId == null) {
+      if (mounted) setState(() => _seasonsLoading = false);
+      return;
+    }
     // 0.2.33: the whole FAMILY, not just the TV chain — movies, OVAs,
     // specials and ONAs are part of the story and belong in the row.
     final List<SeasonInfo> seasons = await _services.anilist.fetchFamily(
       anilistId,
     );
     if (!mounted) return;
-    if (seasons.length > 1) {
-      // 0.2.30: heal the season number for entries opened from
-      // Search / Continue Watching, which never carried one —
-      // without it the title-based resolvers play S1.
-      final int? number = _anime.anilistId == null
-          ? null
-          : seasonNumberFor(_anime.anilistId!, seasons);
-      setState(() {
-        _seasons = seasons;
-        if (number != null && _anime.seasonNumber != number) {
-          _anime = _anime.copyWith(seasonNumber: number);
-        }
-      });
-    }
+    // 0.2.30: heal the season number for entries opened from Search /
+    // Continue Watching, which never carried one — without it the
+    // title-based resolvers play S1.
+    final int? number = _anime.anilistId == null
+        ? null
+        : seasonNumberFor(_anime.anilistId!, seasons);
+    setState(() {
+      _seasons = seasons;
+      _seasonsLoading = false;
+      if (number != null && _anime.seasonNumber != number) {
+        _anime = _anime.copyWith(seasonNumber: number);
+      }
+    });
+  }
+
+  /// Retry from the Related tab (0.2.42) — a dead family query used to
+  /// leave an empty tab with no way out but backing out of the page.
+  void _retrySeasons() {
+    setState(() => _seasonsLoading = true);
+    unawaited(_loadSeasons());
   }
 
   /// Per-episode thumbnails from AniList `streamingEpisodes` (0.2.9):
@@ -250,8 +263,7 @@ class _DetailScreenState extends State<DetailScreen> {
   /// identity — _loadSeasons rebuilds _anime with copyWith, which
   /// would fail an identity check).
   Future<void> _loadEpisodeMetadata() async {
-    final int? anilistId =
-        _anime.anilistId ?? await _services.anilist.resolveId(_anime.title);
+    final int? anilistId = await _anilistId();
     if (anilistId == null) return;
     final List<KitsuEpisodeMeta> metas =
         await _services.kitsuEpisodes.fetchForAnilistId(
@@ -304,32 +316,53 @@ class _DetailScreenState extends State<DetailScreen> {
     // 0.2.40: fired FIRST, with the resolved id — it used to wait on
     // `_anime.anilistId` (null for most titles) and never ran.
     unawaited(_loadPeople(anilistId));
+    if (mounted) {
+      setState(() {
+        _statsLoading = true;
+        _similarLoading = true;
+      });
+    }
+    // 0.2.42: the overview facts, the stats and "More like this" are
+    // three independent requests. They used to run one after another,
+    // so one slow query held the other two for up to 15 s each — the
+    // page looked stuck. They run together now, and each block paints
+    // as soon as its own answer lands.
+    await Future.wait<void>(<Future<void>>[
+      _loadOverviewDetails(anilistId),
+      _loadStats(anilistId),
+      _loadSimilar(anilistId),
+    ]);
+  }
+
+  Future<void> _loadOverviewDetails(int anilistId) async {
     final MediaDetails? details = await _services.anilist.mediaDetails(
       anilistId,
     );
     if (!mounted || !_sameEntry(anilistId)) return;
     if (details != null) setState(() => _details = details);
+  }
 
-    // 0.2.36: the stats come from AniList itself — one query on the
-    // id we already have, no MAL account, no second service.
-    if (mounted) setState(() => _statsLoading = true);
+  Future<void> _loadStats(int anilistId) async {
+    // 0.2.36: the stats come from AniList itself — one query on the id
+    // we already have, no MAL account, no second service.
     final AnimeStats? stats = await _services.anilist.statsFor(anilistId);
-    if (mounted && _sameEntry(anilistId)) {
-      setState(() {
-        _stats = stats;
-        _statsLoading = false;
-      });
-    }
+    if (!mounted || !_sameEntry(anilistId)) return;
+    setState(() {
+      _stats = stats;
+      _statsLoading = false;
+    });
+  }
 
-    if (mounted) setState(() => _similarLoading = true);
+  Future<void> _loadSimilar(int anilistId) async {
     List<Anime> recs = await _services.anilist.recommendationsFor(anilistId);
+    if (!mounted || !_sameEntry(anilistId)) return;
     if (recs.isEmpty) {
       recs = await _services.anilist.similarByGenre(
         _anime.genres,
         excludeId: anilistId,
       );
+      if (!mounted || !_sameEntry(anilistId)) return;
     }
-    if (!mounted || !_sameEntry(anilistId)) return;
     setState(() {
       _similar = recs;
       _similarLoading = false;
@@ -768,7 +801,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// Next entry in the family (season / movie / OVA), or null.
   SeasonInfo? get _nextEntry =>
-      nextFamilyEntry(_anime.anilistId, _seasons);
+      nextFamilyEntry(_anime.anilistId ?? _resolvedAnilistId, _seasons);
 
   static const List<String> _kTabs = <String>[
     'Overview',
@@ -1100,36 +1133,23 @@ class _DetailScreenState extends State<DetailScreen> {
   /// of this entry. One tap continues the story.
   Widget _nextUpCard(BuildContext context, Color accent) {
     final SeasonInfo? next = _nextEntry;
-    if (next != null) {
-      return NextUpCard(
-        eyebrow: 'Next',
-        title: next.title,
-        imageUrl: next.coverUrl,
-        meta: <String>[
-          next.label,
-          if ((next.year ?? 0) > 0) '${next.year}',
-          if (next.episodes > 0)
-            next.episodes == 1 ? '1 episode' : '${next.episodes} episodes',
-        ].join(' · '),
-        onTap: () => unawaited(_selectSeason(next)),
-      );
-    }
-    if (_episodes.isEmpty) return const SizedBox.shrink();
-    final int nextNumber = (_store.progressEpisodes[_anime.id] ?? 0) + 1;
-    Episode? upcoming;
-    for (final Episode ep in _episodes) {
-      if (ep.number == nextNumber) {
-        upcoming = ep;
-        break;
-      }
-    }
-    if (upcoming == null) return const SizedBox.shrink();
+    // 0.2.42: no episode fallback. This slot answers "what comes after
+    // this series"; it used to show an episode (often the very one you
+    // were on, because progress was 0), which is not what it is for.
+    // Nothing after this entry = no card.
+    if (next == null) return const SizedBox.shrink();
+    final bool isTv = next.format == 'TV' || next.format == 'TV_SHORT';
     return NextUpCard(
-      eyebrow: 'Next episode',
-      title: upcoming.title,
-      imageUrl: upcoming.thumbnailUrl ?? _anime.posterUrl,
-      meta: 'Episode ${upcoming.number}',
-      onTap: () => _openFullPlayer(episode: upcoming),
+      eyebrow: isTv ? 'Next season' : 'Next',
+      title: next.title,
+      imageUrl: next.coverUrl,
+      meta: <String>[
+        next.label,
+        if ((next.year ?? 0) > 0) '${next.year}',
+        if (next.episodes > 0)
+          next.episodes == 1 ? '1 episode' : '${next.episodes} episodes',
+      ].join(' · '),
+      onTap: () => unawaited(_selectSeason(next)),
     );
   }
 
@@ -1684,7 +1704,7 @@ class _DetailScreenState extends State<DetailScreen> {
         // 0.2.41: the spinner used to hang under a fully rendered page
         // whenever AniList's people query was still (or never) back.
         // Only show it while nothing else could be drawn.
-        if (d == null && people == null && !_statsLoading)
+        if (d == null && people == null && _statsLoading)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
             child: Row(
@@ -1711,6 +1731,20 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Widget _buildEpisodesTab(BuildContext context, Color accent) {
     final UiColors c = UiColors.of(context);
+    if (_episodes.isEmpty) {
+      return _TabNotice(
+        text: _statsLoading
+            ? 'Loading episodes…'
+            : 'No episodes listed for this title yet.',
+        loading: _statsLoading,
+        onRetry: _statsLoading
+            ? null
+            : () {
+                unawaited(_loadDetails());
+                unawaited(_loadEpisodeMetadata());
+              },
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1873,12 +1907,15 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _buildRelatedTab(BuildContext context, Color accent) {
     final UiColors c = UiColors.of(context);
     if (_seasons.length < 2) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
-        child: Text(
-          'No other seasons, movies or OVAs for this title.',
-          style: TextStyle(color: c.secondary, fontSize: 13.5),
-        ),
+      // 0.2.42: "No other seasons" was also the answer while the family
+      // query was still running (or had just failed) — a tab that looked
+      // broken instead of loading.
+      if (_seasonsLoading) {
+        return const _TabNotice(text: 'Loading seasons…', loading: true);
+      }
+      return _TabNotice(
+        text: 'No other seasons, movies or OVAs for this title.',
+        onRetry: _retrySeasons,
       );
     }
     final List<SeasonInfo> tvSeasons =
@@ -1960,12 +1997,15 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _buildMoreLikeThisTab(BuildContext context, Color accent) {
     final UiColors c = UiColors.of(context);
     if (_similar.isEmpty && !_similarLoading) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
-        child: Text(
-          'Nothing similar found for this title yet.',
-          style: TextStyle(color: c.secondary, fontSize: 13.5),
-        ),
+      // 0.2.42: a failed recommendations query looked exactly like "this
+      // title has no similar shows". Retry instead of a dead end.
+      return _TabNotice(
+        text: 'Nothing similar found for this title yet.',
+        onRetry: () {
+          if (!mounted) return;
+          setState(() => _similarLoading = true);
+          unawaited(_loadExtras());
+        },
       );
     }
     return Column(
@@ -2082,10 +2122,6 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color secondary = isDark
-        ? AppTheme.textSecondaryDark
-        : AppTheme.textSecondaryLight;
     final TextStyle style = TextStyle(
       color: widget.color,
       fontSize: 14,
@@ -2103,39 +2139,83 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
         if (!overflows) {
           return Text(widget.text, style: style);
         }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              widget.text,
-              style: style,
-              maxLines: _open ? null : widget.collapsedLines,
-              overflow: _open ? TextOverflow.clip : TextOverflow.ellipsis,
-            ),
-            InkWell(
-              onTap: () => setState(() => _open = !_open),
-              child: SizedBox(
-                width: double.infinity,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: _open ? 10 : 6),
-                  child: _open
-                      ? const SizedBox(height: 10)
-                      : Text(
-                          '\u2022 \u2022 \u2022',
-                          style: TextStyle(
-                            color: secondary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 2,
-                          ),
-                        ),
-                ),
-              ),
-            ),
-          ],
+        // 0.2.42: animetsu-style. The synopsis ends in "…" and the text
+        // itself is the expander — the separate row of dots (which read
+        // as page indicators) is gone. Tap to read more, tap to fold.
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _open = !_open),
+          child: Text(
+            widget.text,
+            style: style,
+            maxLines: _open ? null : widget.collapsedLines,
+            overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
+          ),
         );
       },
     );
   }
 }
 
+
+/// 0.2.42: one consistent notice for a tab body — a spinner while a
+/// request is in flight, or a line of text with Retry when it came back
+/// empty. The tabs used to print a bare string with no way to try again,
+/// which is what made them read as broken.
+class _TabNotice extends StatelessWidget {
+  const _TabNotice({required this.text, this.loading = false, this.onRetry});
+
+  final String text;
+  final bool loading;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiColors c = UiColors.of(context);
+    final Color accent = Theme.of(context).colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 28, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              if (loading) ...<Widget>[
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(
+                  text,
+                  style: TextStyle(color: c.secondary, fontSize: 13.5),
+                ),
+              ),
+            ],
+          ),
+          if (onRetry != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: TextButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Retry'),
+                style: TextButton.styleFrom(
+                  foregroundColor: accent,
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
