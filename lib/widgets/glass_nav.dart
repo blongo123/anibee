@@ -27,6 +27,8 @@ class GlassNavBar extends StatelessWidget {
     required this.accent,
     required this.isDark,
     this.navStyle = 'glass',
+    this.navTint = 'auto',
+    this.avatarUrl,
   });
 
   final int currentIndex;
@@ -34,6 +36,15 @@ class GlassNavBar extends StatelessWidget {
   final Color accent;
   final bool isDark;
   final String navStyle;
+
+  /// Pill colour (0.2.48): 'auto' | 'dark' | 'light' | 'accent'.
+  final String navTint;
+
+  /// The signed-in AniList / MAL avatar (0.2.48). When present the last
+  /// destination shows the user's picture instead of a gear, and it
+  /// opens the profile page (the You / Settings tab) — exactly how
+  /// animetsu does it.
+  final String? avatarUrl;
 
   /// Frosted design values — the blur sigma 4 of the 0.2.9–0.2.11
   /// 'glass' look, kept as the 'blurry' option (the default). The
@@ -67,13 +78,28 @@ class GlassNavBar extends StatelessWidget {
     _NavItem(Reicon.outline.search, 'Search'),
     _NavItem(Reicon.outline.bookmark, 'Collection'),
     _NavItem(Reicon.outline.download, 'Downloads'),
-    _NavItem(Reicon.outline.settings, 'Settings'),
+    _NavItem(Reicon.outline.settings, 'You'),
   ];
 
   @override
   Widget build(BuildContext context) {
-    if (navStyle != 'blurry') return _buildLiquidGlass(context);
-    return _buildBlurry();
+    if (navStyle == 'glass') return _buildLiquidGlass(context);
+    return _buildBlurry(clear: navStyle == 'clear');
+  }
+
+  /// The pill's colour for the frosted / clear styles (0.2.48), so the
+  /// bar can be theme-default, dark, light or the user's accent.
+  Color get _surface {
+    switch (navTint) {
+      case 'dark':
+        return const Color(0xFF12161A);
+      case 'light':
+        return const Color(0xFFF2F4F8);
+      case 'accent':
+        return accent;
+      default:
+        return isDark ? blurrySurfaceDark : Colors.white;
+    }
   }
 
   /// Liquid Glass (0.2.13, fixed 0.2.14): the real package bar — the
@@ -119,14 +145,16 @@ class GlassNavBar extends StatelessWidget {
   Widget _buildLiquidGlass(BuildContext context) {
     final LiquidGlassNavBar bar = LiquidGlassNavBar(
       items: <LiquidGlassNavItem>[
-        for (final _NavItem item in _items)
+        for (int i = 0; i < _items.length; i++)
           LiquidGlassNavItem(
-            id: item.label,
-            label: item.label,
+            id: _items[i].label,
+            label: _items[i].label,
             // No explicit colour — ReiconIcon falls back to the
             // package's IconTheme, so the package drives the
             // active (accent) / inactive colours.
-            iconWidget: ReiconIcon(item.icon, size: 24),
+            iconWidget: i == 4 && avatarUrl != null
+                ? _AvatarDot(url: avatarUrl!)
+                : ReiconIcon(_items[i].icon, size: 24),
           ),
       ],
       selectedIndex: currentIndex,
@@ -206,8 +234,8 @@ class GlassNavBar extends StatelessWidget {
   /// surface (0xFF181C20 dark / solid white light). The blur is
   /// kept for the frosted edge treatment; the surface itself is
   /// opaque (0.2.15) so no scrolling content shows behind the icons.
-  Widget _buildBlurry() {
-    return _buildPill(height: 64, blurred: true);
+  Widget _buildBlurry({bool clear = false}) {
+    return _buildPill(height: 64, blurred: true, clearSurface: clear);
   }
 
   /// The pill's painted content (surface + border + sheen), shared
@@ -230,12 +258,18 @@ class GlassNavBar extends StatelessWidget {
     required double height,
     required bool blurred,
     bool includeButtons = true,
+    bool clearSurface = false,
   }) {
     final ImageFilter filter = ImageFilter.blur(
       sigmaX: blurryBlurSigma,
       sigmaY: blurryBlurSigma,
     );
-    final Color bgColor = isDark ? blurrySurfaceDark : Colors.white;
+    // 0.2.48: tinted surfaces; 'clear' keeps the same hue but lets the
+    // backdrop through (the blur behind it is what makes it readable).
+    final Color base = _surface;
+    final Color bgColor = clearSurface
+        ? base.withValues(alpha: isDark ? 0.30 : 0.42)
+        : base;
     final Color borderColor = Colors.white.withValues(
       alpha: isDark ? 0.28 : 0.45,
     );
@@ -265,6 +299,8 @@ class GlassNavBar extends StatelessWidget {
                       selected: i == currentIndex,
                       accent: accent,
                       isDark: isDark,
+                      // The last destination is the profile itself.
+                      avatarUrl: i == 4 ? avatarUrl : null,
                       onTap: () => onTap(i),
                     ),
                   ),
@@ -415,6 +451,7 @@ class _NavButton extends StatelessWidget {
     required this.accent,
     required this.isDark,
     required this.onTap,
+    this.avatarUrl,
   });
 
   final _NavItem item;
@@ -422,6 +459,9 @@ class _NavButton extends StatelessWidget {
   final Color accent;
   final bool isDark;
   final VoidCallback onTap;
+
+  /// Profile picture for the last destination (0.2.48).
+  final String? avatarUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -436,7 +476,10 @@ class _NavButton extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          ReiconIcon(item.icon, size: 24, color: color),
+          if (avatarUrl != null)
+            _AvatarDot(url: avatarUrl!, color: color, selected: selected)
+          else
+            ReiconIcon(item.icon, size: 24, color: color),
           const SizedBox(height: 2),
           Text(
             item.label,
@@ -447,6 +490,45 @@ class _NavButton extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A small round profile picture for the nav bar (0.2.48). Falls back to
+/// the plain person glyph while the image loads or if the URL is dead,
+/// so the tab is never blank.
+class _AvatarDot extends StatelessWidget {
+  const _AvatarDot({
+    required this.url,
+    this.color,
+    this.selected = false,
+  });
+
+  final String url;
+  final Color? color;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color ring = color ?? Colors.white;
+    return Container(
+      width: 26,
+      height: 26,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: selected ? ring : ring.withValues(alpha: 0.55),
+          width: selected ? 2 : 1,
+        ),
+      ),
+      child: ClipOval(
+        child: Image.network(
+          url,
+          fit: BoxFit.cover,
+          errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
+              Icon(Icons.person_rounded, size: 16, color: ring),
+        ),
       ),
     );
   }

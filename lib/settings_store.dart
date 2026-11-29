@@ -257,9 +257,13 @@ class SettingsStore extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.dark;
   int accentIndex = 0;
 
-  /// Bottom nav pill style: 'glass' (Liquid Glass, default) or 'blurry'
-  /// (frosted blur). Applied to the nav pill immediately on change.
+  /// Bottom nav pill style: 'glass' (Liquid Glass), 'blurry' (frosted
+  /// blur, the default) or 'clear' (0.2.48: see-through blur).
   String navStyle = 'blurry';
+
+  /// Colour of the nav pill (0.2.48): 'auto' (theme default), 'dark',
+  /// 'light' or 'accent' (the user's accent colour).
+  String navTint = 'auto';
 
   // --- Style (0.2.42) ---
   /// Page background id ('onyx' | 'black' | 'midnight').
@@ -510,6 +514,7 @@ class SettingsStore extends ChangeNotifier {
     };
     accentIndex = _prefs.getInt('accent_index') ?? 0;
     navStyle = _prefs.getString('nav_style') ?? 'blurry';
+    navTint = _prefs.getString('nav_tint') ?? 'auto';
     bgStyle = _prefs.getString('bg_style') ?? 'onyx';
     uiTextScale = _prefs.getDouble('ui_text_scale') ?? 1.0;
     subFont = _prefs.getString('sub_font') ?? 'Inter Semibold';
@@ -812,6 +817,13 @@ class SettingsStore extends ChangeNotifier {
   Future<void> setNavStyle(String style) async {
     navStyle = style;
     await _save('nav_style', style);
+    notifyListeners();
+  }
+
+  /// Nav pill colour (0.2.48) — applied immediately, like the style.
+  Future<void> setNavTint(String tint) async {
+    navTint = tint;
+    await _save('nav_tint', tint);
     notifyListeners();
   }
 
@@ -1918,6 +1930,10 @@ class SettingsStore extends ChangeNotifier {
     if (settings['navStyle'] is String) {
       navStyle = settings['navStyle'] as String;
       await _save('nav_style', navStyle);
+    }
+    if (settings['navTint'] is String) {
+      navTint = settings['navTint'] as String;
+      await _save('nav_tint', navTint);
     }
     if (settings['bgStyle'] is String) {
       bgStyle = settings['bgStyle'] as String;

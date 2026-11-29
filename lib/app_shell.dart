@@ -302,28 +302,15 @@ class _AppShellState extends State<AppShell> {
     // readable column, instead of the phone's bottom pill with content
     // running edge to edge. Portrait AND landscape use the same rule
     // (it is driven by width, so a phone held sideways keeps the pill).
-    if (isWideScreen(context)) {
-      return Scaffold(
-        body: Row(
-          children: <Widget>[
-            SideNavRail(
-              currentIndex: _tab,
-              onTap: (int i) => setState(() => _tab = i),
-              accent: accent,
-              isDark: isDark,
-            ),
-            Expanded(
-              child: ContentFrame(maxWidth: 1000, child: tabs),
-            ),
-          ],
-        ),
-      );
-    }
+    // 0.2.48: ONE floating nav bar for phone AND tablet (YouTube-style)
+    // — the tablet keeps its capped, centred content but gets the same
+    // pill floating above it instead of the old left rail.
+    final bool wide = isWideScreen(context);
 
     return Scaffold(
       body: Stack(
         children: <Widget>[
-          tabs,
+          if (wide) ContentFrame(maxWidth: 1000, child: tabs) else tabs,
           // 0.2.16: hide the nav pill entirely while the keyboard is
           // open. The Scaffold resizes for the keyboard, so the
           // bottom-Positioned pill used to ride up and sit ON TOP of
@@ -335,19 +322,37 @@ class _AppShellState extends State<AppShell> {
           // only thing hidden, tab state is untouched.
           if (MediaQuery.of(context).viewInsets.bottom <= 0)
             Positioned(
-              left: 16,
-              right: 16,
-              bottom: 20,
+              left: 0,
+              right: 0,
+              bottom: wide ? 24 : 20,
               // ListenableBuilder so the pill restyles the moment the
-              // Navigation Style is tapped in Settings.
-              child: ListenableBuilder(
-                listenable: widget.store,
-                builder: (BuildContext context, Widget? _) => GlassNavBar(
-                  currentIndex: _tab,
-                  onTap: (int i) => setState(() => _tab = i),
-                  accent: accent,
-                  isDark: isDark,
-                  navStyle: widget.store.navStyle,
+              // Navigation Style or colour is tapped in Settings.
+              child: Center(
+                child: ConstrainedBox(
+                  // A tablet does not get a 1000 pt-wide pill: it stays a
+                  // comfortable YouTube-sized bar in the middle.
+                  constraints: BoxConstraints(
+                    maxWidth: wide ? 620 : double.infinity,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: ListenableBuilder(
+                      listenable: widget.store,
+                      builder: (BuildContext context, Widget? _) => GlassNavBar(
+                        currentIndex: _tab,
+                        onTap: (int i) => setState(() => _tab = i),
+                        accent: accent,
+                        isDark: isDark,
+                        navStyle: widget.store.navStyle,
+                        navTint: widget.store.navTint,
+                        // Signed in: the last tab is your face, and it
+                        // opens the profile page.
+                        avatarUrl:
+                            widget.store.anilistAvatarUrl ??
+                            widget.store.malAvatarUrl,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),

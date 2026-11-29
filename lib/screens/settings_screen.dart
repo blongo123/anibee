@@ -261,6 +261,38 @@ class SettingsScreen extends StatelessWidget {
                             selected: store.navStyle == 'blurry',
                             onTap: () => store.setNavStyle('blurry'),
                           ),
+                          const SizedBox(width: 6),
+                          // 0.2.48: see-through blur, like the poster
+                          // showing through YouTube's bar.
+                          _NavStylePill(
+                            label: 'Clear',
+                            selected: store.navStyle == 'clear',
+                            onTap: () => store.setNavStyle('clear'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SettingsDivider(),
+                    SettingsTile(
+                      title: 'Navigation Colour',
+                      subtitle: 'Shade of the bar',
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          for (final (String id, String name) opt
+                              in const <(String, String)>[
+                                ('auto', 'Auto'),
+                                ('dark', 'Dark'),
+                                ('light', 'Light'),
+                                ('accent', 'Accent'),
+                              ]) ...<Widget>[
+                            _NavStylePill(
+                              label: opt.$2,
+                              selected: store.navTint == opt.$1,
+                              onTap: () => store.setNavTint(opt.$1),
+                            ),
+                            if (opt.$1 != 'accent') const SizedBox(width: 6),
+                          ],
                         ],
                       ),
                     ),
