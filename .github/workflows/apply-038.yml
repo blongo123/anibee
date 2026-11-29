@@ -10,14 +10,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Fetch pieces
+      - name: Assemble
         run: |
           mkdir -p /tmp/p
           for n in 00 01 02 03 04a 04b 05; do
             curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p38_$n" -o "/tmp/p/p38_$n"
           done
-          cat /tmp/p/p38_00 /tmp/p/p38_01 /tmp/p/p38_02 /tmp/p/p38_03 \
-              /tmp/p/p38_04a /tmp/p/p38_04b /tmp/p/p38_05 | base64 -d > /tmp/v38.gz
+          cat /tmp/p/p38_00 /tmp/p/p38_01 /tmp/p/p38_02 /tmp/p/p38_03 /tmp/p/p38_04a /tmp/p/p38_04b /tmp/p/p38_05 > /tmp/v38.gz
+          wc -c /tmp/v38.gz
+          gzip -t /tmp/v38.gz
           gzip -dc /tmp/v38.gz > /tmp/v38.patch
           echo "99a6383ed28ef03fdaf1546efe73b56412f8fa5c4c8c5b8ae21d975aa4884b10  /tmp/v38.patch" | sha256sum -c -
           wc -c /tmp/v38.patch
