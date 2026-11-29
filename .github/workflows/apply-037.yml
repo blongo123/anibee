@@ -1,0 +1,61 @@
+# AniBee 0.2.37 — one-shot: reassemble the detail-page rebuild patch and
+# commit it to main. The pieces live on the lists-import branch (GitHub
+# only accepts ~3 KB of file content per API call, so the gzipped patch
+# is uploaded in slices). The patch is verified by sha256 before it is
+# applied, so a truncated or altered slice fails loudly instead of
+# half-applying.
+
+name: Apply AniBee patch 0.2.37 (one-shot)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Reassemble the patch
+        run: |
+          set -euo pipefail
+          for i in 00 01 02 03 04 05 06 07 08; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p37_$i" -o "p37_$i"
+          done
+          cat p37_00 p37_01 p37_02 p37_03 p37_04 p37_05 p37_06 p37_07 p37_08 > joined.bin
+          if gzip -t joined.bin 2>/dev/null; then
+            gzip -dc joined.bin > v37.patch
+          else
+            base64 -d joined.bin | gzip -dc > v37.patch
+          fi
+          ls -l v37.patch
+
+      - name: Verify the patch
+        run: |
+          set -euo pipefail
+          echo "e310344925db3b98eabaeebc09e989a152a5e13fbf1ce1f42adfaca47ab31b9d  v37.patch" | sha256sum -c -
+
+      - name: Apply and assert
+        run: |
+          set -euo pipefail
+          git apply --whitespace=nowarn v37.patch
+          grep -q 'version: 0.2.37+41' pubspec.yaml
+          test -f lib/widgets/ui_kit.dart
+          grep -q 'class MediaPeople' lib/services/anilist_service.dart
+          grep -q "label: 'Watch Now'" lib/screens/detail_screen.dart
+          grep -q 'class TabStrip' lib/widgets/ui_kit.dart
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee fix"
+          git config user.email "fix@users.noreply.github.com"
+          git add lib pubspec.yaml
+          git commit -m "0.2.37: detail page rebuilt as tabs (Overview / Episodes / Related / More like this)"
+          git push origin HEAD:main
