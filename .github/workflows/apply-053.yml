@@ -1,0 +1,46 @@
+name: apply-053
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.53 patch
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/blongo123/anibee/lists-import"
+          for i in 00 01 02 03 04; do
+            curl -fsSL "$base/p53c_$i" -o "p53c_$i"
+          done
+          python3 - <<'PY'
+          import base64, pathlib
+          spec = [('00', 3000), ('01', 3000), ('02', 3000), ('03', 3000), ('04', 2710)]
+          parts = []
+          for name, size in spec:
+              data = pathlib.Path('p53c_' + name).read_bytes()
+              if len(data) != size:
+                  data = data.strip()
+              if len(data) != size:
+                  data = base64.b64decode(data)
+              assert len(data) == size, (name, len(data), size)
+              parts.append(data)
+          blob = b''.join(parts)
+          assert len(blob) == 14710, len(blob)
+          pathlib.Path('p53.gz').write_bytes(blob)
+          PY
+          gzip -t p53.gz
+          gzip -dc p53.gz > /tmp/p53.patch
+          echo "20c719fe0fc04624232820ecf471d6991f4be0e33b57f3a1a19fdd85c02f3430  /tmp/p53.patch" | sha256sum -c -
+          git apply --index /tmp/p53.patch
+          git diff --cached --stat
+      - name: Commit and push
+        run: |
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "AniBee 0.2.53: AirPlay sends the picture to the TV"
+          git push origin HEAD:main
