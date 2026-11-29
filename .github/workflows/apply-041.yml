@@ -1,0 +1,42 @@
+name: Apply 0.2.41
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p
+          for i in 00 01 02 03 04 05; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p41_$i" -o "/tmp/p/p41_$i"
+          done
+          cat /tmp/p/p41_* > /tmp/p41.gz
+          if ! gzip -t /tmp/p41.gz 2>/dev/null; then
+            base64 -d /tmp/p41.gz > /tmp/p41.dec.gz
+            mv /tmp/p41.dec.gz /tmp/p41.gz
+          fi
+          gzip -t /tmp/p41.gz
+          gzip -dc /tmp/p41.gz > /tmp/p41.patch
+          echo "75dd84b9d6fb12b45b81340ea2f64d18bdf42647bf83182c7982c4ba68772244  /tmp/p41.patch" | sha256sum -c -
+          wc -c /tmp/p41.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p41.patch
+          git commit -m "0.2.41: animetsu-style episode watch page, cast cards, live recent-release previews"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
