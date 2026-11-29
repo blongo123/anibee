@@ -1145,7 +1145,8 @@ class _DetailScreenState extends State<DetailScreen> {
       imageUrl: next.coverUrl,
       meta: <String>[
         next.label,
-        if ((next.year ?? 0) > 0) '${next.year}',
+        if (next.startLabel.isNotEmpty) next.startLabel,
+        if (next.startLabel.isEmpty && (next.year ?? 0) > 0) '${next.year}',
         if (next.episodes > 0)
           next.episodes == 1 ? '1 episode' : '${next.episodes} episodes',
       ].join(' · '),
@@ -1918,46 +1919,44 @@ class _DetailScreenState extends State<DetailScreen> {
         onRetry: _retrySeasons,
       );
     }
-    final List<SeasonInfo> tvSeasons =
-        _seasons.where((SeasonInfo s) => s.tvIndex > 0).toList();
-    final List<SeasonInfo> others =
-        _seasons.where((SeasonInfo s) => s.tvIndex <= 0).toList();
+    // 0.2.43: the row used to be TV seasons only, so a franchise's
+    // movies / OVAs / specials were invisible here even though the
+    // list below had them. The row now shows EVERY entry of the family
+    // in release order, each labelled with what it is.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        if (tvSeasons.isNotEmpty) ...<Widget>[
-          const SectionHeading(
-            title: 'Seasons',
-            padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints box) {
-                final int columns = box.maxWidth >= 620 ? 3 : 2;
-                final double gap = 10;
-                final double tileWidth =
-                    (box.maxWidth - gap * (columns - 1)) / columns;
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: gap,
-                  children: <Widget>[
-                    for (final SeasonInfo s in tvSeasons)
-                      SizedBox(
-                        width: tileWidth,
-                        child: SeasonTile(
-                          label: s.label,
-                          imageUrl: s.coverUrl,
-                          selected: s.id == _anime.anilistId,
-                          onTap: () => unawaited(_selectSeason(s)),
-                        ),
+        const SectionHeading(
+          title: 'Release order',
+          padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final int columns = box.maxWidth >= 620 ? 3 : 2;
+              final double gap = 10;
+              final double tileWidth =
+                  (box.maxWidth - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: <Widget>[
+                  for (final SeasonInfo s in _seasons)
+                    SizedBox(
+                      width: tileWidth,
+                      child: SeasonTile(
+                        label: s.label,
+                        imageUrl: s.coverUrl,
+                        selected: s.id == _anime.anilistId,
+                        onTap: () => unawaited(_selectSeason(s)),
                       ),
-                  ],
-                );
-              },
-            ),
+                    ),
+                ],
+              );
+            },
           ),
-        ],
+        ),
         const SectionHeading(
           title: 'Release order',
           padding: EdgeInsets.fromLTRB(16, 24, 16, 10),
@@ -1971,7 +1970,8 @@ class _DetailScreenState extends State<DetailScreen> {
             eyebrow: s.label,
             meta: <String>[
               if (formatLabel(s.format).isNotEmpty) formatLabel(s.format),
-              if ((s.year ?? 0) > 0) '${s.year}',
+              if (s.startLabel.isNotEmpty) s.startLabel,
+              if (s.startLabel.isEmpty && (s.year ?? 0) > 0) '${s.year}',
               if (s.episodes > 0)
                 s.episodes == 1 ? '1 episode' : '${s.episodes} episodes',
             ].join(' · '),
@@ -1982,7 +1982,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 ? null
                 : () => unawaited(_selectSeason(s)),
           ),
-        if (others.isEmpty && _selectingSeason)
+        if (_selectingSeason)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(

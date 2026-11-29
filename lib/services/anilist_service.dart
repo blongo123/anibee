@@ -675,7 +675,13 @@ class AniListService {
   /// then shows no row at all.
   Future<List<SeasonInfo>> fetchFamily(
     int anilistId, {
-    int maxRequests = 8,
+    // 0.2.43: 8 requests used to stop the walk part-way through a long
+    // franchise, so the movies / OVAs that hang off the later volumes
+    // (Kizumonogatari from Owari, Zoku Owarimonogatari from Owari Ge)
+    // never made it into the list. 20 covers the longest chains an
+    // anime family realistically has; the queue empties sooner for
+    // everything else.
+    int maxRequests = 20,
   }) async {
     const Set<String> wanted = <String>{
       'TV',
@@ -735,6 +741,7 @@ class AniListService {
         coverUrl: s.coverUrl,
         sortKey: s.sortKey,
         tvIndex: isTv ? tv : 0,
+        startLabel: s.startLabel,
       );
     }).toList();
   }
@@ -816,7 +823,33 @@ class AniListService {
                 (month > 0 ? month : 12) * 100 +
                 (day > 0 ? day : 28)
           : 0,
+      startLabel: _dateLabel(year, month, day),
     );
+  }
+
+  static const List<String> _kMonths = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// "Jul 3, 2009" / "Mar 2016" / "2009" / "" — only what AniList
+  /// actually knows, never a padded fallback. Pure.
+  static String _dateLabel(int year, int month, int day) {
+    if (year <= 0) return '';
+    if (month < 1 || month > 12) return '$year';
+    final String m = _kMonths[month - 1];
+    if (day < 1) return '$m $year';
+    return '$m $day, $year';
   }
 
   /// Match AniList `streamingEpisodes` entries to episode numbers.
@@ -1991,6 +2024,7 @@ class SeasonInfo {
     this.coverUrl,
     this.sortKey = 0,
     this.tvIndex = 0,
+    this.startLabel = '',
   });
 
   final int id;
@@ -2011,6 +2045,11 @@ class SeasonInfo {
   /// entry is a movie / OVA / special). The resolvers need it to tell
   /// season 2+ from season 1 — same title, different entry.
   final int tvIndex;
+
+  /// Real release date from AniList ("Jul 3, 2009", "Mar 2016", or ""
+  /// when unknown) — 0.2.43. [sortKey] pads a missing month/day for
+  /// sorting, so it cannot be printed as a date; this can.
+  final String startLabel;
 
   /// What the row shows on the tile: "Season 2", "Movie", "OVA",
   /// "Special", "ONA"…
