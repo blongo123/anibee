@@ -1,0 +1,27 @@
+name: apply-051
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.51 patch
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p51c_00" -o p51.gz
+          gzip -t p51.gz
+          gzip -dc p51.gz > /tmp/p51.patch
+          echo "55e8cf48461b320ccf9d5122ffac03f73bfb118ed0ccce594bf41ef6761d8bc4  /tmp/p51.patch" | sha256sum -c -
+          git apply --index /tmp/p51.patch
+          git diff --cached --stat
+      - name: Commit and push
+        run: |
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "AniBee 0.2.51: tablet watch page matches YouTube layout"
+          git push origin HEAD:main
