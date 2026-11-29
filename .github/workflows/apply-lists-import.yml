@@ -1,0 +1,58 @@
+name: Apply list import (one-shot)
+
+# 0.2.32 — brings the user's whole AniList + MAL library into Collection
+# and adds the Completed / Plan to Watch / Dropped / All Anime tabs.
+#
+# One-shot helper. It runs on this branch (so it does not trigger a build),
+# checks out main, downloads lists-import.patch, verifies its SHA-256,
+# applies it, commits the result to main (which is what the Build workflow
+# then packages) and removes itself + the old one-shot helpers in the same
+# commit. If the download or the checksum is wrong it fails without
+# touching anything.
+
+on:
+  push:
+    branches: [lists-import]
+    paths:
+      - '.github/workflows/apply-lists-import.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PATCH_URL: https://paste.rs/sP2ym
+  PATCH_SHA256: 578b18e82f168a79ff142c59dd08b960516fa75167aa0b1fef404de832b4d6a8
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download the patch
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+            -A 'Mozilla/5.0 (anibee-build)' "$PATCH_URL" -o lists-import.patch
+          echo "$PATCH_SHA256  lists-import.patch" | sha256sum -c -
+
+      - name: Apply the patch
+        run: |
+          git apply --check lists-import.patch
+          git apply lists-import.patch
+
+      - name: Commit to main and drop the one-shot helpers
+        run: |
+          git config user.name "AniBee patch bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A lib pubspec.yaml
+          git rm -q --ignore-unmatch lists-import.patch
+          git rm -q --ignore-unmatch .github/workflows/apply-lists-import.yml
+          git rm -q --ignore-unmatch watchlist-fix.patch
+          git rm -q --ignore-unmatch .github/workflows/apply-watchlist-fix.yml
+          git commit -m "Collection: import the whole AniList + MAL library; Completed, Plan to Watch, Dropped and All Anime tabs"
+          git push origin HEAD:main
