@@ -1,0 +1,31 @@
+name: apply-052
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.52 patch
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/blongo123/anibee/lists-import"
+          for i in 00 01 02; do
+            curl -fsSL "$base/p52c_$i" -o "p52c_$i"
+          done
+          cat p52c_00 p52c_01 p52c_02 > p52.gz
+          gzip -t p52.gz
+          gzip -dc p52.gz > /tmp/p52.patch
+          echo "5bfbfa7334719b4f8ac405c408f85f6adf253380793e44ac766d508e33a5aa36  /tmp/p52.patch" | sha256sum -c -
+          git apply --index /tmp/p52.patch
+          git diff --cached --stat
+      - name: Commit and push
+        run: |
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "AniBee 0.2.52: More episodes carousel and next-up cards"
+          git push origin HEAD:main
