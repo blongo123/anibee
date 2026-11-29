@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models.dart';
 import '../player/trailer_player.dart';
@@ -15,11 +17,11 @@ import '../widgets/adaptive.dart';
 import '../widgets/detail_sections.dart';
 import '../widgets/episode_list.dart';
 import '../widgets/page_route.dart';
-import '../widgets/poster.dart';
 import '../widgets/premium_picker.dart';
 import '../widgets/reicon_icon.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
+import '../widgets/ui_kit.dart';
 import 'full_player_screen.dart';
 
 /// Detail screen.
@@ -286,6 +288,9 @@ class _DetailScreenState extends State<DetailScreen> {
     );
     if (!mounted || _anime.anilistId != anilistId) return;
     if (details != null) setState(() => _details = details);
+    // 0.2.37: characters + staff for the overview tab (own request,
+    // so a schema change there can never break the rest of the page).
+    unawaited(_loadPeople());
 
     // 0.2.36: the stats come from AniList itself — one query on the
     // id we already have, no MAL account, no second service.
@@ -347,11 +352,14 @@ class _DetailScreenState extends State<DetailScreen> {
       // previous season's numbers.
       _stats = null;
       _details = null;
+      _people = null;
+      _showAllCharacters = false;
       _similar = const <Anime>[];
     });
     // The new season has its own episode thumbnails (0.2.9) and
     // its own real episode metadata from Kitsu (0.2.31).
     unawaited(_loadExtras());
+    unawaited(_loadPeople());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
   }
@@ -612,31 +620,6 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  /// The big score next to the title: AniList's average score when
-  /// the stats arrived, else the 0–5 stars scaled to 10.
-  String _scoreLabel() {
-    final double mal = _stats?.score ?? 0;
-    if (mal > 0) return '${mal.toStringAsFixed(2)} / 10';
-    if (_anime.rating > 0) {
-      return '${(_anime.rating * 2).toStringAsFixed(1)} / 10';
-    }
-    return '—';
-  }
-
-  /// Status · format · year · episodes · runtime, as one thin line.
-  String _metaLine() {
-    final List<String> parts = <String>[
-      if (statusLabel(_details?.status).isNotEmpty)
-        statusLabel(_details?.status),
-      if (formatLabel(_details?.format ?? '').isNotEmpty)
-        formatLabel(_details?.format ?? ''),
-      if (_anime.year > 0) '${_anime.year}',
-      if (_anime.episodeCount > 0) '${_anime.episodeCount} eps',
-      if ((_details?.duration ?? 0) > 0) '${_details!.duration}m',
-    ];
-    return parts.isEmpty ? 'Anime' : parts.join(' • ');
-  }
-
   String _statusLabel(String? status) {
     switch (status) {
       case 'watching':
@@ -716,532 +699,965 @@ class _DetailScreenState extends State<DetailScreen> {
     }
   }
 
+  int _tab = 0;
+
+  /// Overview tab: show every character, or just the first six.
+  bool _showAllCharacters = false;
+
+  MediaPeople? _people;
+
+  static const List<String> _kTabs = <String>[
+    'Overview',
+    'Episodes',
+    'Related',
+    'More like this',
+  ];
+
+  // ---------------------------------------------------------------
+  // 0.2.37 head helpers — the facts the reference page puts above the
+  // tabs. Everything is best-effort: a missing AniList field shows a
+  // quiet "?" instead of removing the row.
+  // ---------------------------------------------------------------
+
+  String _avgScoreText() {
+    final AnimeStats? s = _stats;
+    if (s != null && s.score > 0) return s.score.toStringAsFixed(1);
+    if (_anime.rating > 0) return _anime.rating.toStringAsFixed(1);
+    return '?';
+  }
+
+  String _typeText() {
+    final String label = formatLabel(_details?.format ?? '');
+    if (label.isNotEmpty) return label;
+    return _anime.episodeCount == 1 ? 'Movie' : 'TV Show';
+  }
+
+  String _durationText() {
+    final int d = _details?.duration ?? 0;
+    return d > 0 ? '$d min' : '?';
+  }
+
+  String _seasonText() {
+    final String season = _details?.season ?? '';
+    final int year = (_details?.seasonYear ?? 0) > 0
+        ? _details!.seasonYear
+        : _anime.year;
+    if (season.isEmpty && year <= 0) return '';
+    return <String>[if (season.isNotEmpty) season, if (year > 0) '$year']
+        .join(' ');
+  }
+
+  String _yearText() {
+    if (_anime.year > 0) return '${_anime.year}';
+    final int y = _details?.seasonYear ?? 0;
+    return y > 0 ? '$y' : '';
+  }
+
+  static String _sourceText(String raw) {
+    switch (raw) {
+      case 'ORIGINAL':
+        return 'Original';
+      case 'MANGA':
+        return 'Manga';
+      case 'LIGHT_NOVEL':
+        return 'Light Novel';
+      case 'VISUAL_NOVEL':
+        return 'Visual Novel';
+      case 'NOVEL':
+        return 'Novel';
+      case 'GAME':
+        return 'Game';
+      case 'WEB_MANGA':
+        return 'Web Manga';
+      case 'MANHWA':
+        return 'Manhwa';
+      case 'MANHUA':
+        return 'Manhua';
+      case 'MUSIC':
+        return 'Music';
+      case 'OTHER':
+        return 'Other';
+      default:
+        return raw;
+    }
+  }
+
+  static String _countryText(String code) {
+    switch (code) {
+      case 'JP':
+        return 'Japan';
+      case 'CN':
+        return 'China';
+      case 'KR':
+        return 'South Korea';
+      case 'TW':
+        return 'Taiwan';
+      case 'US':
+        return 'United States';
+      default:
+        return code;
+    }
+  }
+
+  Future<void> _openUrl(String url) async {
+    try {
+      await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      if (mounted) {
+        TopNotification.show(context, 'Link open nahi hua — dobara try karo.');
+      }
+    }
+  }
+
+  Future<void> _shareAnime() async {
+    final int? id = _anime.anilistId;
+    final String link =
+        id == null ? _anime.title : 'https://anilist.co/anime/$id';
+    await Clipboard.setData(ClipboardData(text: link));
+    if (mounted) TopNotification.show(context, 'Link copied.');
+  }
+
+  /// Loads the overview's extra blocks (0.2.37): the fact sheet came
+  /// with [_details]; this adds characters + staff.
+  Future<void> _loadPeople() async {
+    final int? anilistId = _anime.anilistId;
+    if (anilistId == null) return;
+    final MediaPeople? people = await _services.anilist.peopleFor(anilistId);
+    if (!mounted || _anime.anilistId != anilistId || people == null) return;
+    setState(() => _people = people);
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color accent = Theme.of(context).colorScheme.primary;
-    final Color primaryText = isDark
-        ? AppTheme.textPrimaryDark
-        : AppTheme.textPrimaryLight;
-    final Color secondaryText = isDark
-        ? AppTheme.textSecondaryDark
-        : AppTheme.textSecondaryLight;
 
     return Scaffold(
       body: ListenableBuilder(
         listenable: _store,
         builder: (BuildContext context, Widget? _) {
           final bool saved = _store.isSaved(_anime);
-          // 0.2.18: pinned header REVERTED — the whole page scrolls
-          // again (0.2.16 behavior): banner/title/PLAY/synopsis/
-          // server picker scroll away with the episode list.
           // 0.2.34: on a tablet the whole page sits in a centred
           // reading column — a synopsis or an episode row stretched
           // across the full iPad width is unreadable. Phones are
           // untouched (the frame only applies above 860 pt).
           return ContentFrame(
             maxWidth: 860,
-            child: ListView(
-            padding: const EdgeInsets.only(bottom: 110),
-            children: <Widget>[
-              _PosterHero(
-                anime: _anime,
-                bannerUrl: _details?.bannerUrl,
-                onBack: () => Navigator.of(context).pop(),
-                onToggleSaved: () => _store.toggleSaved(_anime),
-                saved: saved,
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text(
-                  _anime.title,
-                  style: TextStyle(
-                    color: primaryText,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                  ),
+            child: CustomScrollView(
+              slivers: <Widget>[
+                SliverToBoxAdapter(
+                  child: _buildHead(context, accent, saved: saved),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Row(
-                  children: <Widget>[
-                    Icon(Icons.star_rounded, size: 18, color: accent),
-                    const SizedBox(width: 4),
-                    Text(
-                      _scoreLabel(),
-                      style: TextStyle(
-                        color: primaryText,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    // 0.2.17: the meta text is NOT fixed-width — on a
-                    // narrow screen (and in the wide test font) the
-                    // bare Text overflowed the row. Ellipsize it.
-                    Flexible(
-                      child: Text(
-                        _metaLine(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: secondaryText, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // 0.2.35: likes / dislikes / views (MyAnimeList), the
-              // block the reference sites put right under the title.
-              StatsCard(
-                stats: _stats,
-                accent: accent,
-                loading: _statsLoading,
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: Row(
-                  children: <Widget>[
-                    // PLAY first (leftmost), same height as the genre
-                    // pills — compact, fits the row. Hidden while no
-                    // episodes exist (0.2.13: an unreleased season
-                    // must not offer a PLAY that opens nothing).
-                    if (_episodes.isNotEmpty)
-                      InkWell(
-                        onTap: () => _openFullPlayer(),
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: accent,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                Icons.play_arrow_rounded,
-                                size: 16,
-                                color: Colors.white,
-                              ),
-                              SizedBox(width: 4),
-                              Text(
-                                'PLAY',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (_episodes.isNotEmpty) const SizedBox(width: 8),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: <Widget>[
-                            ..._anime.genres.map(
-                              (String g) => Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isDark
-                                        ? AppTheme.cardDark
-                                        : AppTheme.cardLight,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    g,
-                                    style: TextStyle(
-                                      color: primaryText,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // MY LIST — Collection status picker (Watching / Finished /
-              // To Be Watched). Bookmarking also lands here (To Be Watched).
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: InkWell(
-                  onTap: _pickListStatus,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 14,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Icon(Icons.bookmark_rounded, color: accent, size: 20),
-                        const SizedBox(width: 12),
-                        Text(
-                          'My List',
-                          style: TextStyle(
-                            color: primaryText,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          _statusLabel(_store.statusOf(_anime)),
-                          style: TextStyle(color: secondaryText, fontSize: 13),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: secondaryText,
-                          size: 20,
-                        ),
-                      ],
+                // The tabs stay pinned while the page scrolls, exactly
+                // like the reference: an underline strip that never
+                // moves out of reach.
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _TabsHeaderDelegate(
+                    background: isDark ? AppTheme.bgDark : AppTheme.bgLight,
+                    child: TabStrip(
+                      labels: _kTabs,
+                      index: _tab,
+                      onChanged: (int i) => setState(() => _tab = i),
                     ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 22, 16, 8),
-                child: Text(
-                  'OVERVIEW',
-                  style: TextStyle(
-                    color: secondaryText,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                // 0.2.33: five lines, "•••" to read the rest, and a tap
-                // below the text to fold it back up.
-                child: _SynopsisBlock(
-                  text: _anime.synopsis,
-                  color: primaryText,
-                ),
-              ),
-              // 0.2.35: status / format / runtime / studio / source.
-              OverviewMeta(
-                details: _details,
-                anime: _anime,
-                accent: accent,
-              ),
-              // Server row (Anilili style, above the episodes list):
-              // compact dropdown + SUB/DUB pill + connection status.
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
-                child: Row(
-                  children: <Widget>[
-                    InkWell(
-                      onTap: _showServerSheet,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? AppTheme.cardDark
-                              : AppTheme.cardLight,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            ReiconIcon(
-                              Reicon.outline.download,
-                              size: 18,
-                              color: accent,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              _store.preferredServer,
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            ReiconIcon(
-                              Reicon.outline.chevronDown,
-                              size: 16,
-                              color: secondaryText,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (final String v in <String>['Sub', 'Dub'])
-                            InkWell(
-                              onTap: () {
-                                setState(() => _subDub = v);
-                                unawaited(
-                                  _store.setAudioPreference(v.toLowerCase()),
-                                );
-                              },
-                              borderRadius: BorderRadius.circular(10),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _subDub == v
-                                      ? accent
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  v.toUpperCase(),
-                                  style: TextStyle(
-                                    color: _subDub == v
-                                        ? Colors.white
-                                        : secondaryText,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _connecting
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: accent,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    'Reconnecting ${_store.preferredServer}...',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: secondaryText,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  Icons.check_circle_rounded,
-                                  size: 16,
-                                  color: AppTheme.success,
-                                ),
-                                const SizedBox(width: 6),
-                                // 0.2.17: same as the Reconnecting
-                                // branch above — the bare Text
-                                // overflowed the row on narrow
-                                // screens (wide test font).
-                                Flexible(
-                                  child: Text(
-                                    'Connected',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: secondaryText,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-              EpisodeSection(
-                // A new season is a new anime: reset the episode
-                // section's state (grid mode, range, highlight).
-                key: ValueKey<String>(_anime.id),
-                anime: _anime,
-                episodes: _episodes,
-                store: _store,
-                audioFilter: _subDub,
-                onAudioFilterChanged: (String v) {
-                  if (v == 'Sub' || v == 'Dub') {
-                    setState(() => _subDub = v);
-                  }
-                },
-                onPlay: (Episode ep) {
-                  _openFullPlayer(episode: ep);
-                },
-                onToggleDownload: _toggleDownload,
-              ),
-              // 0.2.35: RELATED — the whole title family in RELEASE
-              // order (gotaku-style), not just the TV seasons: movies,
-              // OVAs, specials and ONAs sit where they came out, with
-              // their own titles, and tapping one opens it here.
-              RelatedSection(
-                entries: _seasons,
-                currentId: _anime.anilistId,
-                accent: accent,
-                busy: _selectingSeason,
-                onSelect: (SeasonInfo s) => unawaited(_selectSeason(s)),
-              ),
-              // 0.2.35: AniList recommendations, poster row.
-              MoreLikeThisSection(
-                items: _similar,
-                accent: accent,
-                loading: _similarLoading,
-                onOpen: (Anime a) {
-                  unawaited(
-                    Navigator.of(context).push(
-                      SmoothPageRoute<void>(
-                        builder: (BuildContext context) => DetailScreen(
-                          anime: a,
-                          store: _store,
-                          services: _services,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
+                SliverToBoxAdapter(child: _buildTabBody(context, accent)),
+                const SliverToBoxAdapter(child: SizedBox(height: 110)),
+              ],
             ),
           );
         },
       ),
     );
   }
-}
 
-/// The detail banner (0.2.5): the poster image only. The YouTube
-/// trailer embed is gone — it failed on the phone (Error 153) — so
-/// there is no video, no TRAILER badge, no tap-to-play here.
-class _PosterHero extends StatelessWidget {
-  const _PosterHero({
-    required this.anime,
-    required this.onBack,
-    required this.onToggleSaved,
-    required this.saved,
-    this.bannerUrl,
-  });
+  /// Banner + poster + title + chips + synopsis + actions + My List.
+  Widget _buildHead(
+    BuildContext context,
+    Color accent, {
+    required bool saved,
+  }) {
+    final UiColors c = UiColors.of(context);
+    final List<String> chips = <String>[
+      _typeText(),
+      _seasonText(),
+      _yearText(),
+    ].where((String s) => s.isNotEmpty).toList();
+    final String status = statusLabel(_details?.status ?? '');
+    final String? banner = _details?.bannerUrl ?? _anime.posterUrl;
+    final double bannerHeight = isWideScreen(context) ? 260 : 190;
 
-  final Anime anime;
-
-  /// 0.2.35: wide banner art when AniList has it (the reference sites
-  /// open on a landscape banner, not a stretched poster).
-  final String? bannerUrl;
-  final VoidCallback onBack;
-  final VoidCallback onToggleSaved;
-  final bool saved;
-
-  @override
-  Widget build(BuildContext context) {
-    // 0.2.34: a taller banner on a tablet, so the poster does not look
-    // stretched across a 860 pt column.
-    return SizedBox(
-      height: isWideScreen(context) ? 400 : 320,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          if (bannerUrl != null)
-            Image.network(
-              bannerUrl!,
-              fit: BoxFit.cover,
-              errorBuilder:
-                  (
-                    BuildContext context,
-                    Object error,
-                    StackTrace? stackTrace,
-                  ) => PosterArt(
-                    anime: anime,
-                    borderRadius: 0,
-                    showTitle: false,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+            child: Row(
+              children: <Widget>[
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    size: 19,
+                    color: c.primary,
                   ),
-            )
-          else
-            PosterArt(anime: anime, borderRadius: 0, showTitle: false),
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[
-                  Colors.black.withValues(alpha: 0.35),
-                  Colors.transparent,
-                  Colors.transparent,
-                  Colors.black.withValues(alpha: 0.55),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: SizedBox(
+            height: bannerHeight,
+            width: double.infinity,
+            child: NetImage(url: banner, radius: 18),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              // The poster overlaps the banner's bottom edge, the way
+              // the reference page does it: transformed, not laid out,
+              // so the row below keeps its natural height.
+              Transform.translate(
+                offset: const Offset(0, -34),
+                child: Container(
+                  width: 96,
+                  height: 136,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: c.isDark
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.black.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  child: NetImage(
+                    url: _anime.posterUrl,
+                    radius: 13,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (status.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.chip,
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Text(
+                            status.toUpperCase(),
+                            style: TextStyle(
+                              color: c.primary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 9),
+                      Text(
+                        _anime.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: c.primary,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          height: 1.2,
+                        ),
+                      ),
+                      if (chips.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: <Widget>[
+                            for (final String chip in chips)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  chip,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: accent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+          child: _SynopsisBlock(
+            text: _anime.synopsis,
+            color: c.primary,
+            collapsedLines: 3,
+          ),
+        ),
+        // The action row scrolls sideways instead of overflowing: the
+        // watch pill plus four round buttons is wider than a small
+        // phone in the wide test font.
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: <Widget>[
+                if (_episodes.isNotEmpty) ...<Widget>[
+                  PrimaryPill(
+                    label: 'Watch Now',
+                    onTap: () => _openFullPlayer(),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                CircleAction(
+                  icon: saved
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                  onTap: () => _store.toggleSaved(_anime),
+                ),
+                const SizedBox(width: 8),
+                CircleAction(
+                  icon: Icons.share_rounded,
+                  onTap: () => unawaited(_shareAnime()),
+                ),
+                if (_anime.anilistId != null) ...<Widget>[
+                  const SizedBox(width: 8),
+                  CircleAction(
+                    label: 'AL',
+                    onTap: () => unawaited(
+                      _openUrl('https://anilist.co/anime/${_anime.anilistId}'),
+                    ),
+                  ),
+                ],
+                if (_anime.malId != null) ...<Widget>[
+                  const SizedBox(width: 8),
+                  CircleAction(
+                    label: 'MAL',
+                    onTap: () => unawaited(
+                      _openUrl('https://myanimelist.net/anime/${_anime.malId}'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        // MY LIST — Collection status picker (Watching / Finished /
+        // To Be Watched). Bookmarking also lands here (To Be Watched).
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: InkWell(
+            onTap: _pickListStatus,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.bookmark_rounded, color: accent, size: 19),
+                  const SizedBox(width: 10),
+                  Text(
+                    'My List',
+                    style: TextStyle(
+                      color: c.primary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const Spacer(),
+                  Flexible(
+                    child: Text(
+                      _statusLabel(_store.statusOf(_anime)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.secondary, fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: c.secondary,
+                    size: 20,
+                  ),
                 ],
               ),
             ),
           ),
-          Positioned(
-            top: 48,
-            left: 12,
-            child: IconButton(
-              icon: const Icon(
-                Icons.arrow_back_ios_new_rounded,
-                color: Colors.white,
-              ),
-              onPressed: onBack,
-            ),
+        ),
+      ],
+    );
+  }
+
+  /// The body under the pinned tabs.
+  Widget _buildTabBody(BuildContext context, Color accent) {
+    switch (_tab) {
+      case 1:
+        return _buildEpisodesTab(context, accent);
+      case 2:
+        return _buildRelatedTab(context, accent);
+      case 3:
+        return _buildMoreLikeThisTab(context, accent);
+      default:
+        return _buildOverviewTab(context, accent);
+    }
+  }
+
+  Widget _buildOverviewTab(BuildContext context, Color accent) {
+    final UiColors c = UiColors.of(context);
+    final MediaDetails? d = _details;
+    final MediaPeople? people = _people;
+    final String synonyms = (d?.synonyms ?? const <String>[])
+            .take(3)
+            .join(', ')
+            .trim();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        MetaStrip(
+          cells: <MetaCell>[
+            (label: 'Average Score', value: _avgScoreText()),
+            (label: 'Type', value: _typeText()),
+            (label: 'Duration', value: _durationText()),
+          ],
+        ),
+        SpecTable(
+          rows: <MetaCell>[
+            (label: 'Start', value: d?.startDate.isNotEmpty == true
+                ? d!.startDate
+                : '?'),
+            (label: 'End', value: d?.endDate.isNotEmpty == true
+                ? d!.endDate
+                : '?'),
+            (label: 'Season', value: _seasonText().isNotEmpty
+                ? _seasonText()
+                : '?'),
+            (label: 'Status', value: statusLabel(d?.status).isNotEmpty
+                ? statusLabel(d?.status)
+                : '?'),
+            (label: 'Mean Score', value: (d?.meanScore ?? 0) > 0
+                ? (d!.meanScore * 10).round().toString()
+                : '?'),
+            (label: 'Source', value: (d?.source ?? '').isNotEmpty
+                ? _sourceText(d!.source!)
+                : '?'),
+            (label: 'Country', value: (d?.country ?? '').isNotEmpty
+                ? _countryText(d!.country)
+                : '?'),
+            (label: 'Native Title', value: (d?.nativeTitle ?? '').isNotEmpty
+                ? d!.nativeTitle
+                : '?'),
+            (label: 'Synonyms', value: synonyms.isNotEmpty ? synonyms : '?'),
+          ],
+        ),
+        // 0.2.36: likes / dislikes / views from AniList — AniBee's own
+        // block, kept because it is the one thing the reference sites
+        // show that a plain fact sheet cannot.
+        StatsCard(
+          stats: _stats,
+          accent: accent,
+          loading: _statsLoading,
+        ),
+        if ((d?.studios ?? const <String>[]).isNotEmpty) ...<Widget>[
+          const SectionHeading(
+            title: 'Studios',
+            padding: EdgeInsets.fromLTRB(16, 24, 16, 10),
           ),
-          Positioned(
-            top: 48,
-            right: 12,
-            child: IconButton(
-              icon: Icon(
-                saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-                color: Colors.white,
-              ),
-              onPressed: onToggleSaved,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final String studio in d!.studios)
+                  InfoChip(label: studio),
+              ],
             ),
           ),
         ],
-      ),
+        if (_anime.genres.isNotEmpty) ...<Widget>[
+          const SectionHeading(
+            title: 'Genres',
+            padding: EdgeInsets.fromLTRB(16, 24, 16, 10),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final String genre in _anime.genres)
+                  InfoChip(label: genre),
+              ],
+            ),
+          ),
+        ],
+        if (d?.trailerUrl != null) ...<Widget>[
+          const SectionHeading(
+            title: 'Trailer',
+            padding: EdgeInsets.fromLTRB(16, 24, 16, 4),
+          ),
+          TrailerTile(
+            imageUrl: d!.bannerUrl ?? _anime.posterUrl,
+            onTap: () => unawaited(_openUrl(d.trailerUrl!)),
+          ),
+        ],
+        if (people != null && people.characters.isNotEmpty) ...<Widget>[
+          SectionHeading(
+            title: 'Characters',
+            trailingLabel: people.characters.length > 6
+                ? (_showAllCharacters ? 'show less' : 'show more')
+                : null,
+            onSeeAll: people.characters.length > 6
+                ? () => setState(
+                      () => _showAllCharacters = !_showAllCharacters,
+                    )
+                : null,
+            padding: const EdgeInsets.fromLTRB(16, 26, 16, 10),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: <Widget>[
+                for (final CharacterEntry ch in people.characters.take(
+                  _showAllCharacters ? people.characters.length : 6,
+                ))
+                  CharacterRow(
+                    name: ch.name,
+                    role: ch.role,
+                    imageUrl: ch.imageUrl,
+                    voiceActor: ch.voiceActor,
+                    voiceActorImageUrl: ch.voiceActorImageUrl,
+                    voiceActorLanguage: ch.voiceActorLanguage,
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (people != null && people.staff.isNotEmpty) ...<Widget>[
+          const SectionHeading(
+            title: 'Staff',
+            padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
+          ),
+          SizedBox(
+            height: 208,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: people.staff.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (BuildContext context, int i) {
+                final StaffEntry s = people.staff[i];
+                return StaffCard(
+                  name: s.name,
+                  role: s.role,
+                  imageUrl: s.imageUrl,
+                );
+              },
+            ),
+          ),
+        ],
+        if (d == null && people == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Loading details…',
+                  style: TextStyle(color: c.secondary, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
+
+  Widget _buildEpisodesTab(BuildContext context, Color accent) {
+    final UiColors c = UiColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        // Server + audio + connection state, right above the list where
+        // the reference puts it (and where it is used).
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              InkWell(
+                onTap: _showServerSheet,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      ReiconIcon(
+                        Reicon.outline.download,
+                        size: 17,
+                        color: accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _store.preferredServer,
+                        style: TextStyle(
+                          color: c.primary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ReiconIcon(
+                        Reicon.outline.chevronDown,
+                        size: 15,
+                        color: c.secondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                decoration: BoxDecoration(
+                  color: c.card,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (final String v in <String>['Sub', 'Dub'])
+                      InkWell(
+                        onTap: () {
+                          setState(() => _subDub = v);
+                          unawaited(
+                            _store.setAudioPreference(v.toLowerCase()),
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _subDub == v ? accent : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            v.toUpperCase(),
+                            style: TextStyle(
+                              color: _subDub == v ? Colors.white : c.secondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (_connecting)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Reconnecting…',
+                      style: TextStyle(color: c.secondary, fontSize: 12),
+                    ),
+                  ],
+                )
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.check_circle_rounded,
+                      size: 15,
+                      color: AppTheme.success,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Connected',
+                      style: TextStyle(color: c.secondary, fontSize: 12),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        EpisodeSection(
+          // A new season is a new anime: reset the episode section's
+          // state (grid mode, range, highlight).
+          key: ValueKey<String>(_anime.id),
+          anime: _anime,
+          episodes: _episodes,
+          store: _store,
+          audioFilter: _subDub,
+          onAudioFilterChanged: (String v) {
+            if (v == 'Sub' || v == 'Dub') {
+              setState(() => _subDub = v);
+            }
+          },
+          onPlay: (Episode ep) {
+            _openFullPlayer(episode: ep);
+          },
+          onToggleDownload: _toggleDownload,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRelatedTab(BuildContext context, Color accent) {
+    final UiColors c = UiColors.of(context);
+    if (_seasons.length < 2) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
+        child: Text(
+          'No other seasons, movies or OVAs for this title.',
+          style: TextStyle(color: c.secondary, fontSize: 13.5),
+        ),
+      );
+    }
+    final List<SeasonInfo> tvSeasons =
+        _seasons.where((SeasonInfo s) => s.tvIndex > 0).toList();
+    final List<SeasonInfo> others =
+        _seasons.where((SeasonInfo s) => s.tvIndex <= 0).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (tvSeasons.isNotEmpty) ...<Widget>[
+          const SectionHeading(
+            title: 'Seasons',
+            padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints box) {
+                final int columns = box.maxWidth >= 620 ? 3 : 2;
+                final double gap = 10;
+                final double tileWidth =
+                    (box.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: <Widget>[
+                    for (final SeasonInfo s in tvSeasons)
+                      SizedBox(
+                        width: tileWidth,
+                        child: SeasonTile(
+                          label: s.label,
+                          imageUrl: s.coverUrl,
+                          selected: s.id == _anime.anilistId,
+                          onTap: () => unawaited(_selectSeason(s)),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+        const SectionHeading(
+          title: 'Release order',
+          padding: EdgeInsets.fromLTRB(16, 24, 16, 10),
+        ),
+        for (final SeasonInfo s in _seasons)
+          MediaListRow(
+            title: s.title,
+            imageUrl: s.coverUrl,
+            eyebrow: s.label,
+            meta: <String>[
+              if (formatLabel(s.format).isNotEmpty) formatLabel(s.format),
+              if ((s.year ?? 0) > 0) '${s.year}',
+              if (s.episodes > 0)
+                s.episodes == 1 ? '1 episode' : '${s.episodes} episodes',
+            ].join(' · '),
+            trailing: s.id == _anime.anilistId
+                ? InfoChip(label: 'Current', accent: true)
+                : null,
+            onTap: s.id == _anime.anilistId
+                ? null
+                : () => unawaited(_selectSeason(s)),
+          ),
+        if (others.isEmpty && _selectingSeason)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(
+              'Loading…',
+              style: TextStyle(color: c.secondary, fontSize: 12),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMoreLikeThisTab(BuildContext context, Color accent) {
+    final UiColors c = UiColors.of(context);
+    if (_similar.isEmpty && !_similarLoading) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
+        child: Text(
+          'Nothing similar found for this title yet.',
+          style: TextStyle(color: c.secondary, fontSize: 13.5),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (_similarLoading && _similar.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Finding similar titles…',
+                  style: TextStyle(color: c.secondary, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 10),
+        for (final Anime a in _similar)
+          MediaListRow(
+            title: a.title,
+            imageUrl: a.posterUrl,
+            meta: <String>[
+              if (a.episodeCount == 1) 'Movie',
+              if (a.episodeCount > 1) 'TV',
+              if (a.year > 0) '${a.year}',
+            ].join(' · '),
+            onTap: () {
+              unawaited(
+                Navigator.of(context).push(
+                  SmoothPageRoute<void>(
+                    builder: (BuildContext context) => DetailScreen(
+                      anime: a,
+                      store: _store,
+                      services: _services,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+/// Pins the tab strip under the head while the page scrolls.
+class _TabsHeaderDelegate extends SliverPersistentHeaderDelegate {
+  _TabsHeaderDelegate({required this.child, required this.background});
+
+  final Widget child;
+  final Color background;
+
+  @override
+  double get minExtent => 54;
+
+  @override
+  double get maxExtent => 54;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return Container(
+      height: 54,
+      color: background,
+      alignment: Alignment.centerLeft,
+      child: child,
+    );
+  }
+
+  @override
+  bool shouldRebuild(_TabsHeaderDelegate oldDelegate) =>
+      oldDelegate.child != child || oldDelegate.background != background;
 }
 
 /// The synopsis block (0.2.33): five lines at rest with a "•••" button
@@ -1249,17 +1665,24 @@ class _PosterHero extends StatelessWidget {
 /// folds it back up. Nothing is truncated silently — the dots only
 /// appear when there actually is more to read.
 class _SynopsisBlock extends StatefulWidget {
-  const _SynopsisBlock({required this.text, required this.color});
+  const _SynopsisBlock({
+    required this.text,
+    required this.color,
+    this.collapsedLines = 5,
+  });
 
   final String text;
   final Color color;
+
+  /// Lines shown before the "..." (3 under the 0.2.37 head, 5 when
+  /// the block is used inside a tab).
+  final int collapsedLines;
 
   @override
   State<_SynopsisBlock> createState() => _SynopsisBlockState();
 }
 
 class _SynopsisBlockState extends State<_SynopsisBlock> {
-  static const int _collapsedLines = 5;
   bool _open = false;
 
   @override
@@ -1278,7 +1701,7 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
       builder: (BuildContext context, BoxConstraints constraints) {
         final TextPainter painter = TextPainter(
           text: TextSpan(text: widget.text, style: style),
-          maxLines: _collapsedLines,
+          maxLines: widget.collapsedLines,
           textDirection: Directionality.of(context),
         )..layout(maxWidth: constraints.maxWidth);
         final bool overflows = painter.didExceedMaxLines;
@@ -1291,7 +1714,7 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
             Text(
               widget.text,
               style: style,
-              maxLines: _open ? null : _collapsedLines,
+              maxLines: _open ? null : widget.collapsedLines,
               overflow: _open ? TextOverflow.clip : TextOverflow.ellipsis,
             ),
             InkWell(
@@ -1320,3 +1743,4 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
     );
   }
 }
+

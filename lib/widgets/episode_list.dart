@@ -5,6 +5,7 @@ import '../settings_store.dart';
 import '../theme.dart';
 import 'episode_card.dart';
 import 'premium_picker.dart';
+import 'ui_kit.dart';
 
 /// Episode list (user rules 01:44 + 01:45; refs in the goal files/):
 ///
@@ -234,6 +235,11 @@ class _EpisodeSectionState extends State<EpisodeSection> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
+              // 0.2.37: the reference's count pill ("24 Episodes"),
+              // with the sort / view controls right under it.
+              CountPill(
+                label: '$_total ${_total == 1 ? 'Episode' : 'Episodes'}',
+              ),
               Text(
                 'EPISODES',
                 style: TextStyle(
@@ -241,14 +247,6 @@ class _EpisodeSectionState extends State<EpisodeSection> {
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.5,
-                ),
-              ),
-              Text(
-                '$_total Episodes',
-                style: TextStyle(
-                  color: accent,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],

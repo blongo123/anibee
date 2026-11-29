@@ -848,10 +848,18 @@ class AniListService {
   /// everything AniList can tell the page about one entry. Null on any
   /// failure — the page simply shows fewer facts.
   Future<MediaDetails?> mediaDetails(int anilistId) async {
+    // 0.2.37: the overview tab now shows the whole fact sheet the
+    // reference sites show (start / end / season / source / country /
+    // native title / synonyms) plus the trailer id and the full studio
+    // list — all fields on the media node we already fetch.
     final String q =
         '{Media(id:$anilistId,type:ANIME){bannerImage status format source'
-        ' duration favourites popularity'
-        ' studios(isMain:true){nodes{name}} genres seasonYear averageScore}}';
+        ' duration favourites popularity meanScore episodes hashtag'
+        ' countryOfOrigin synonyms season seasonYear'
+        ' title{native romaji english}'
+        ' trailer{id site}'
+        ' startDate{year month day} endDate{year month day}'
+        ' studios(isMain:true){nodes{name}} genres averageScore}}';
     final Map<String, dynamic>? data = await _postSafe(
       q,
       const <String, Object?>{
@@ -859,6 +867,27 @@ class AniListService {
     );
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
     return media == null ? null : MediaDetails.fromMedia(media);
+  }
+
+  /// Characters and staff for the overview tab (0.2.37). A separate
+  /// request from [mediaDetails] on purpose: the people connection is
+  /// the one part of the AniList schema that changes shape between
+  /// versions, so if it ever fails the rest of the page is unaffected.
+  /// Null on any failure.
+  Future<MediaPeople?> peopleFor(int anilistId) async {
+    final String q =
+        '{Media(id:$anilistId,type:ANIME){'
+        ' characters(sort:[ROLE,RELEVANCE],perPage:14){edges{role'
+        ' node{name{full} image{large}}'
+        ' voiceActors(language:JAPANESE){name{full} image{large}'
+        ' languageV2}}}}'
+        ' staff(perPage:14){edges{role node{name{full} image{large}}}}}}';
+    final Map<String, dynamic>? data = await _postSafe(
+      q,
+      const <String, Object?>{},
+    );
+    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    return media == null ? null : MediaPeople.fromMedia(media);
   }
 
   /// The stats block on the detail page (0.2.36): AniList's own
@@ -1489,7 +1518,19 @@ class MediaDetails {
     this.duration = 0,
     this.favourites = 0,
     this.popularity = 0,
+    this.meanScore = 0,
+    this.episodes = 0,
     this.studios = const <String>[],
+    this.nativeTitle = '',
+    this.synonyms = const <String>[],
+    this.startDate = '',
+    this.endDate = '',
+    this.season = '',
+    this.seasonYear = 0,
+    this.country = '',
+    this.hashtag = '',
+    this.trailerVideoId,
+    this.trailerSite,
   });
 
   final String? bannerUrl;
@@ -1506,12 +1547,42 @@ class MediaDetails {
   /// AniList users who have the title on a list.
   final int popularity;
 
+  /// AniList mean score, 0–10 (0 = not enough ratings).
+  final double meanScore;
+
+  /// Episode count as AniList reports it (0 = still airing / unknown).
+  final int episodes;
+
   final List<String> studios;
+
+  final String nativeTitle;
+  final List<String> synonyms;
+
+  /// Formatted start / end dates ("Oct 22, 2023"), empty when unknown.
+  final String startDate;
+  final String endDate;
+
+  /// "FALL" / "SPRING"… and its year.
+  final String season;
+  final int seasonYear;
+
+  /// "JP" / "CN" / "KR"…
+  final String country;
+  final String hashtag;
+
+  /// YouTube trailer id (0.2.37) — trimmed, because AniList sometimes
+  /// returns one with a trailing tab.
+  final String? trailerVideoId;
+  final String? trailerSite;
 
   static MediaDetails fromMedia(Map<String, dynamic> m) {
     final List<dynamic> studioNodes =
         ((m['studios'] as Map<String, dynamic>?)?['nodes'] as List<dynamic>?) ??
         <dynamic>[];
+    final Map<String, dynamic>? title = m['title'] as Map<String, dynamic>?;
+    final Map<String, dynamic>? trailer = m['trailer'] as Map<String, dynamic>?;
+    final String? rawTrailerId = trailer?['id'] as String?;
+    final int mean = (m['meanScore'] as num?)?.toInt() ?? 0;
     return MediaDetails(
       bannerUrl: m['bannerImage'] as String?,
       status: m['status'] as String?,
@@ -1520,12 +1591,166 @@ class MediaDetails {
       duration: (m['duration'] as num?)?.toInt() ?? 0,
       favourites: (m['favourites'] as num?)?.toInt() ?? 0,
       popularity: (m['popularity'] as num?)?.toInt() ?? 0,
+      meanScore: mean > 0 ? mean / 10 : 0,
+      episodes: (m['episodes'] as num?)?.toInt() ?? 0,
       studios: <String>[
         for (final dynamic node in studioNodes)
           if (node is Map<String, dynamic> && node['name'] is String)
             node['name'] as String,
       ],
+      nativeTitle: (title?['native'] as String?)?.trim() ?? '',
+      synonyms: <String>[
+        for (final dynamic s in (m['synonyms'] as List<dynamic>?) ?? <dynamic>[])
+          if (s is String && s.trim().isNotEmpty) s.trim(),
+      ],
+      startDate: formatPartialDate(m['startDate'] as Map<String, dynamic>?),
+      endDate: formatPartialDate(m['endDate'] as Map<String, dynamic>?),
+      season: m['season'] as String? ?? '',
+      seasonYear: (m['seasonYear'] as num?)?.toInt() ?? 0,
+      country: m['countryOfOrigin'] as String? ?? '',
+      hashtag: (m['hashtag'] as String?)?.trim() ?? '',
+      trailerVideoId:
+          rawTrailerId == null || rawTrailerId.trim().isEmpty
+              ? null
+              : rawTrailerId.trim(),
+      trailerSite: trailer?['site'] as String?,
     );
+  }
+
+  /// YouTube watch URL for the trailer, or null when AniList has none.
+  String? get trailerUrl {
+    final String? id = trailerVideoId;
+    if (id == null) return null;
+    if ((trailerSite ?? 'youtube') == 'youtube') {
+      return 'https://www.youtube.com/watch?v=$id';
+    }
+    if (trailerSite == 'dailymotion') {
+      return 'https://www.dailymotion.com/video/$id';
+    }
+    return null;
+  }
+}
+
+/// "Oct 22, 2023" / "2013" / "" — AniList sends partial dates (the
+/// day or month can be missing). Pure.
+String formatPartialDate(Map<String, dynamic>? d) {
+  if (d == null) return '';
+  final int year = (d['year'] as num?)?.toInt() ?? 0;
+  final int month = (d['month'] as num?)?.toInt() ?? 0;
+  final int day = (d['day'] as num?)?.toInt() ?? 0;
+  if (year <= 0) return '';
+  const List<String> months = <String>['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (month < 1 || month > 12) return '$year';
+  if (day < 1 || day > 31) return '${months[month - 1]} $year';
+  return '${months[month - 1]} $day, $year';
+}
+
+/// One character of a title, with its Japanese voice actor (0.2.37) —
+/// the Characters block of the overview tab.
+class CharacterEntry {
+  const CharacterEntry({
+    required this.name,
+    this.imageUrl,
+    this.role = '',
+    this.voiceActor = '',
+    this.voiceActorImageUrl,
+    this.voiceActorLanguage = 'JAPANESE',
+  });
+
+  final String name;
+  final String? imageUrl;
+
+  /// "MAIN" / "SUPPORTING" / "BACKGROUND".
+  final String role;
+  final String voiceActor;
+  final String? voiceActorImageUrl;
+  final String voiceActorLanguage;
+}
+
+/// One crew credit (0.2.37) — the Staff strip of the overview tab.
+class StaffEntry {
+  const StaffEntry({required this.name, this.imageUrl, this.role = ''});
+
+  final String name;
+  final String? imageUrl;
+  final String role;
+}
+
+/// Characters + staff for one entry. Empty on failure — the overview
+/// tab then simply shows its other blocks.
+class MediaPeople {
+  const MediaPeople({
+    this.characters = const <CharacterEntry>[],
+    this.staff = const <StaffEntry>[],
+  });
+
+  final List<CharacterEntry> characters;
+  final List<StaffEntry> staff;
+
+  bool get isEmpty => characters.isEmpty && staff.isEmpty;
+
+  static MediaPeople fromMedia(Map<String, dynamic> m) {
+    String nameOf(Map<String, dynamic>? node) {
+      final Map<String, dynamic>? n = node?['name'] as Map<String, dynamic>?;
+      return (n?['full'] as String?)?.trim() ?? '';
+    }
+
+    String? imageOf(Map<String, dynamic>? node) {
+      final Map<String, dynamic>? i = node?['image'] as Map<String, dynamic>?;
+      return i?['large'] as String?;
+    }
+
+    final List<dynamic> charEdges =
+        ((m['characters'] as Map<String, dynamic>?)?['edges']
+                as List<dynamic>?) ??
+            <dynamic>[];
+    final List<CharacterEntry> characters = <CharacterEntry>[];
+    for (final dynamic raw in charEdges) {
+      if (raw is! Map<String, dynamic>) continue;
+      final Map<String, dynamic>? node = raw['node'] as Map<String, dynamic>?;
+      final String name = nameOf(node);
+      if (name.isEmpty) continue;
+      final List<dynamic> vas =
+          (raw['voiceActors'] as List<dynamic>?) ?? <dynamic>[];
+      final Map<String, dynamic>? va = vas.isEmpty
+          ? null
+          : (vas.first is Map<String, dynamic>
+              ? vas.first as Map<String, dynamic>
+              : null);
+      characters.add(
+        CharacterEntry(
+          name: name,
+          imageUrl: imageOf(node),
+          role: raw['role'] as String? ?? '',
+          voiceActor: nameOf(va),
+          voiceActorImageUrl: imageOf(va),
+          voiceActorLanguage:
+              (va?['languageV2'] as String?)?.trim().isNotEmpty == true
+                  ? (va!['languageV2'] as String).trim()
+                  : 'JAPANESE',
+        ),
+      );
+    }
+
+    final List<dynamic> staffEdges =
+        ((m['staff'] as Map<String, dynamic>?)?['edges'] as List<dynamic>?) ??
+            <dynamic>[];
+    final List<StaffEntry> staff = <StaffEntry>[];
+    for (final dynamic raw in staffEdges) {
+      if (raw is! Map<String, dynamic>) continue;
+      final Map<String, dynamic>? node = raw['node'] as Map<String, dynamic>?;
+      final String name = nameOf(node);
+      if (name.isEmpty) continue;
+      staff.add(
+        StaffEntry(
+          name: name,
+          imageUrl: imageOf(node),
+          role: raw['role'] as String? ?? '',
+        ),
+      );
+    }
+    return MediaPeople(characters: characters, staff: staff);
   }
 }
 
