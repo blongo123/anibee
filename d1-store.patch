@@ -1,0 +1,101 @@
+diff --git a/lib/settings_store.dart b/lib/settings_store.dart
+index f3d80b6..1a27ef1 100644
+--- a/lib/settings_store.dart
++++ b/lib/settings_store.dart
+@@ -450,6 +450,12 @@ class SettingsStore extends ChangeNotifier {
+   /// re-uploaded on every open.
+   Map<String, String> remoteStatus = <String, String>{};
+ 
++  /// Titles the user changed INSIDE AniBee that still have to be sent
++  /// out (0.2.32). Only these are ever pushed — an entry that came from
++  /// MAL or AniList and was never touched here is never rewritten, so a
++  /// pull can never move titles around on the user's real lists.
++  Set<String> pendingPushes = <String>{};
++
+   /// AniList-synced library (0.2.11): titles pulled from the user's
+   /// AniList list that are not in the bundled catalogue, keyed by
+   /// anime id. Collection merges these with the catalogue.
+@@ -612,6 +618,7 @@ class SettingsStore extends ChangeNotifier {
+     lastAnilistSyncAt = _prefs.getInt('anilist_last_sync') ?? 0;
+     lastMalSyncAt = _prefs.getInt('mal_last_sync') ?? 0;
+     final String? remoteJson = _prefs.getString('remote_status');
++    pendingPushes = (_prefs.getStringList('pending_pushes') ?? <String>[]).toSet();
+     if (remoteJson != null && remoteJson.isNotEmpty) {
+       try {
+         remoteStatus = (jsonDecode(remoteJson) as Map<String, dynamic>).map(
+@@ -1051,6 +1058,11 @@ class SettingsStore extends ChangeNotifier {
+     await _prefs.setString('remote_status', jsonEncode(remoteStatus));
+   }
+ 
++  /// Persist the outbound queue after a push round.
++  Future<void> savePendingPushes() async {
++    await _prefs.setStringList('pending_pushes', pendingPushes.toList());
++  }
++
+   /// Keep the metadata of a title the user just listed.
+   ///
+   /// Collection renders the bundled catalogue merged with
+@@ -1097,7 +1109,11 @@ class SettingsStore extends ChangeNotifier {
+       final Anime anime = entry.anime;
+       final String key = keyFor(anime);
+       final String? existing = listStatus[key] ?? listStatus[anime.id];
+-      if (overwriteStatus || existing == null) {
++      // A status the user changed in AniBee wins until it has been
++      // pushed — a pull must not revert a change the app is about to
++      // send back to that service.
++      final bool locallyChanged = pendingPushes.contains(key);
++      if (!locallyChanged && (overwriteStatus || existing == null)) {
+         if (existing != entry.status) {
+           listStatus[key] = entry.status;
+           listStatus.remove(anime.id);
+@@ -1106,7 +1122,7 @@ class SettingsStore extends ChangeNotifier {
+           savedIds.remove(anime.id);
+           savedIds.add(key);
+         }
+-      } else if (!savedIds.contains(key)) {
++      } else if (!locallyChanged && !savedIds.contains(key)) {
+         savedIds.add(key);
+       }
+       if (entry.progress > 0 &&
+@@ -1528,6 +1544,8 @@ class SettingsStore extends ChangeNotifier {
+       savedIds.remove(anime.id);
+       listStatus.remove(key);
+       listStatus.remove(anime.id);
++      pendingPushes.remove(key);
++      await savePendingPushes();
+       // Unsave = out of every list, even with progress — the
+       // derived branch must not resurrect it (same rule as
+       // "Remove from list" in setListStatus below).
+@@ -1539,6 +1557,10 @@ class SettingsStore extends ChangeNotifier {
+       savedIds.remove(anime.id);
+       removedFromLists.remove(key);
+       removedFromLists.remove(anime.id);
++      // Bookmarking here is a change the user made in AniBee, so it
++      // is queued for AniList / MAL too (Plan to Watch).
++      pendingPushes.add(key);
++      await savePendingPushes();
+       // A newly saved title defaults to To Be Watched; an existing
+       // status (under either key shape) migrates forward, unchanged.
+       final String? existing = listStatus[key] ?? listStatus[anime.id];
+@@ -1616,6 +1638,10 @@ class SettingsStore extends ChangeNotifier {
+   Future<void> setListStatus(Anime anime, String? status) async {
+     final String key = keyFor(anime);
+     if (status == null) {
++      // "Remove from list": local only. Nothing is ever deleted on
++      // AniList / MAL — the title just leaves AniBee's lists here.
++      pendingPushes.remove(key);
++      await savePendingPushes();
+       // "Remove from list": clear the explicit status under BOTH
+       // key shapes, drop the saved flag, and record an explicit
+       // removal so the derived progress branch cannot put the
+@@ -1630,6 +1656,10 @@ class SettingsStore extends ChangeNotifier {
+       await _saveRemovedLists();
+     } else {
+       listStatus[key] = status;
++      // Queue it for the outbound half of the sync — this is the ONLY
++      // way a title ends up being written to the user's accounts.
++      pendingPushes.add(key);
++      await savePendingPushes();
+       listStatus.remove(anime.id);
+       removedFromLists.remove(key);
+       removedFromLists.remove(anime.id);
