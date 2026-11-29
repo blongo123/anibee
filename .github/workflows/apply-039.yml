@@ -1,0 +1,38 @@
+name: apply-039
+on:
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Assemble
+        run: |
+          mkdir -p /tmp/p
+          for n in 00 01 02 03 04 05 06 07; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p39_$n" -o "/tmp/p/p39_$n"
+          done
+          cat /tmp/p/p39_00 /tmp/p/p39_01 /tmp/p/p39_02 /tmp/p/p39_03 \
+              /tmp/p/p39_04 /tmp/p/p39_05 /tmp/p/p39_06 /tmp/p/p39_07 > /tmp/v39.gz
+          gzip -t /tmp/v39.gz
+          gzip -dc /tmp/v39.gz > /tmp/v39.patch
+          echo "4fa0217aa7c72c78629eaa980bf8324c4b3c43fea3e955a027600f8c9b6ec341  /tmp/v39.patch" | sha256sum -c -
+          wc -c /tmp/v39.patch
+      - name: Apply
+        run: |
+          git apply --index /tmp/v39.patch
+          git -c user.name=anibee -c user.email=bot@anibee.app commit -m "0.2.39: schedule screen, For You feed, recent releases autoplay, episode comments"
+          git push origin HEAD:main
+      - name: Assert
+        run: |
+          grep -q 'version: 0.2.39+43' pubspec.yaml
+          test -f lib/screens/schedule_screen.dart
+          test -f lib/widgets/recent_releases.dart
+          test -f lib/services/for_you_service.dart
+          test -f lib/services/schedule_service.dart
+          grep -q 'RecentReleasesSection' lib/screens/home_screen.dart
+          echo OK
