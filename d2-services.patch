@@ -1,0 +1,122 @@
+diff --git a/lib/services/app_services.dart b/lib/services/app_services.dart
+index 9e2ad3c..ebd5f89 100644
+--- a/lib/services/app_services.dart
++++ b/lib/services/app_services.dart
+@@ -439,27 +439,30 @@ class AppServices {
+     );
+   }
+ 
+-  /// Sync, PUSH half (0.2.32): send AniBee's own lists to BOTH
+-  /// services, so a title you add or move here (Watching → Dropped,
+-  /// bookmarked, finished, on hold) lands on AniList and MAL as well.
++  /// Sync, PUSH half (0.2.32): send the titles the user changed INSIDE
++  /// AniBee to both services, so a show you add or move here (Watching
++  /// → Dropped, bookmarked, on hold) lands on AniList and MAL as well.
+   ///
+-  /// Only entries whose status differs from what that service last
+-  /// reported are sent — [SettingsStore.remoteStatusFor] is filled by
+-  /// the pulls and by every successful push — so a library that is
+-  /// already in step costs no requests at all. A round stops after
+-  /// [maxPerRun] writes and the rest continue on the next sync.
++  /// Only [SettingsStore.pendingPushes] is sent — the queue filled by
++  /// setListStatus / toggleSaved, i.e. things the user did here. An
++  /// entry that came from MAL or AniList and was never touched in the
++  /// app is never rewritten, so a sync cannot move titles around on
++  /// the user's real lists. A round stops after [maxPerRun] writes and
++  /// the rest continue on the next sync.
+   ///
+   /// A title is only sent to a service that knows its id: an
+   /// AniList-sourced show goes to both (its MAL id comes from AniList),
+-  /// a MAL-only show goes to MAL. Nothing is ever removed remotely.
+-  /// Best-effort — per-title failures are skipped, never thrown.
++  /// a MAL-only show goes to MAL. Nothing is ever removed remotely —
++  /// this only ever writes a list status.
++  /// Best-effort — per-title failures stay queued, never thrown.
+   Future<int> pushLocalLists({
+     required SettingsStore store,
+     int maxPerRun = kMaxListPushPerRun,
+   }) async {
+     final bool toAnilist = store.anilistConnected;
+     final bool toMal = store.malConnected;
+-    if (!toAnilist && !toMal) return 0;
++    final List<String> pending = store.pendingPushes.toList();
++    if (pending.isEmpty || (!toAnilist && !toMal)) return 0;
+     final String? anilistToken = store.anilistToken;
+     // Resolve the ids of every local key once, from the catalogue + the
+     // synced library (a title seen only in a store key is still pushed
+@@ -471,20 +474,23 @@ class AppServices {
+     ]) {
+       byKey[SettingsStore.keyFor(a)] = a;
+     }
+-    int pushed = 0;
+-    for (final MapEntry<String, String> entry in store.listStatus.entries
+-        .toList()) {
+-      if (pushed >= maxPerRun) break;
+-      final String key = entry.key;
+-      final String status = entry.value;
+-      if (!_localStatuses.contains(status)) continue;
++    int sent = 0;
++    bool changed = false;
++    for (final String key in pending) {
++      if (sent >= maxPerRun) break;
++      final String? status = store.listStatus[key];
++      if (status == null || !_localStatuses.contains(status)) {
++        // Left the list here — nothing to send, and nothing is ever
++        // deleted on the services.
++        store.pendingPushes.remove(key);
++        changed = true;
++        continue;
++      }
+       final Anime? anime = byKey[key];
+       final int? anilistId = anime?.anilistId ?? _anilistIdFromKey(key);
+       final int? malId = anime?.malId;
+-      if (toAnilist &&
+-          anilistToken != null &&
+-          anilistId != null &&
+-          store.remoteStatusFor('anilist', key) != status) {
++      bool stayQueued = false;
++      if (toAnilist && anilistToken != null && anilistId != null) {
+         final bool ok = await anilist.saveListEntry(
+           anilistToken,
+           anilistId,
+@@ -492,13 +498,12 @@ class AppServices {
+         );
+         if (ok) {
+           store.markRemoteStatus('anilist', key, status);
+-          pushed++;
++          sent++;
++        } else {
++          stayQueued = true;
+         }
+       }
+-      if (pushed >= maxPerRun) break;
+-      if (toMal &&
+-          malId != null &&
+-          store.remoteStatusFor('mal', key) != status) {
++      if (toMal && malId != null) {
+         final bool ok = await _malWithRefresh(store, (String token) async {
+           await oauth.malSaveListStatus(
+             token,
+@@ -508,12 +513,19 @@ class AppServices {
+         });
+         if (ok) {
+           store.markRemoteStatus('mal', key, status);
+-          pushed++;
++          sent++;
++        } else {
++          stayQueued = true;
+         }
+       }
++      if (!stayQueued) {
++        store.pendingPushes.remove(key);
++        changed = true;
++      }
+     }
+-    if (pushed > 0) await store.saveRemoteStatus();
+-    return pushed;
++    if (changed) await store.savePendingPushes();
++    if (sent > 0) await store.saveRemoteStatus();
++    return sent;
+   }
+ 
+   /// Run a MAL call with a fresh token (refresh when expired).
