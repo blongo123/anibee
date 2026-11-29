@@ -119,8 +119,8 @@ void main() {
     playerState(tester).showAutoplayForTest();
     await tester.pump();
     expect(playerState(tester).autoplayVisibleForTest, isTrue);
-    expect(find.text('Cancel'), findsOneWidget);
-    expect(find.text('Play now'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
+    expect(find.text('Play next'), findsOneWidget);
     expect(find.text('Up next: Episode 2'), findsOneWidget);
   }
 
@@ -133,17 +133,17 @@ void main() {
 
     // The tap fires only after the double-tap window expires
     // (the full-screen gesture layer has onDoubleTap).
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.text('Close'));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
-    expect(find.text('Cancel'), findsNothing);
-    expect(find.text('Play now'), findsNothing);
+    expect(find.text('Close'), findsNothing);
+    expect(find.text('Play next'), findsNothing);
     expect(playerState(tester).autoplayVisibleForTest, isFalse);
     // Past the whole countdown: still on episode 1, no switch.
     await tester.pump(const Duration(seconds: 6));
     expect(playerState(tester).currentEpisodeForTest, 1);
-    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
   });
 
   testWidgets('Play now switches to the next episode', (
@@ -152,11 +152,11 @@ void main() {
     await pumpPlayer(tester);
     await showOverlay(tester);
 
-    await tester.tap(find.text('Play now'));
+    await tester.tap(find.text('Play next'));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
 
-    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
     expect(playerState(tester).autoplayVisibleForTest, isFalse);
     expect(playerState(tester).currentEpisodeForTest, 2);
   });
@@ -184,13 +184,13 @@ void main() {
     // tap recognizer is in the path.)
     await pumpPlayer(tester);
     await showOverlay(tester);
-    final Offset center = tester.getCenter(find.text('Cancel'));
+    final Offset center = tester.getCenter(find.text('Close'));
     final TestGesture gesture = await tester.startGesture(center);
     await tester.pump(const Duration(milliseconds: 500));
     await gesture.up();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
     expect(playerState(tester).autoplayVisibleForTest, isFalse);
     await tester.pump(const Duration(seconds: 6));
     expect(playerState(tester).currentEpisodeForTest, 1);
@@ -206,10 +206,10 @@ void main() {
     await showOverlay(tester);
     await tester.pump(const Duration(milliseconds: 1500));
     expect(find.text('Playing in 4 s'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.text('Close'));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
     expect(playerState(tester).autoplayVisibleForTest, isFalse);
     await tester.pump(const Duration(seconds: 6));
     expect(playerState(tester).currentEpisodeForTest, 1);
@@ -227,7 +227,7 @@ void main() {
     await tester.tap(find.text('Playing in 5 s'));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
     expect(playerState(tester).autoplayVisibleForTest, isFalse);
     await tester.pump(const Duration(seconds: 6));
     expect(playerState(tester).currentEpisodeForTest, 1);
@@ -238,13 +238,13 @@ void main() {
   ) async {
     await pumpPlayer(tester);
     await showOverlay(tester);
-    final Offset center = tester.getCenter(find.text('Cancel'));
+    final Offset center = tester.getCenter(find.text('Close'));
     final TestGesture gesture = await tester.startGesture(center);
     await gesture.moveBy(const Offset(5, 0));
     await gesture.up();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
     expect(playerState(tester).autoplayVisibleForTest, isFalse);
   });
 
@@ -256,13 +256,13 @@ void main() {
     // runs its course (no accidental episode switch either way).
     await pumpPlayer(tester);
     await showOverlay(tester);
-    final Offset center = tester.getCenter(find.text('Cancel'));
+    final Offset center = tester.getCenter(find.text('Close'));
     final TestGesture gesture = await tester.startGesture(center);
     await gesture.moveBy(const Offset(25, 0));
     await gesture.up();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
-    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
     expect(playerState(tester).autoplayVisibleForTest, isTrue);
     await tester.pump(const Duration(seconds: 6));
     expect(playerState(tester).currentEpisodeForTest, 2);

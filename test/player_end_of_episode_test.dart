@@ -103,7 +103,7 @@ void main() {
       expect(playerState(tester).currentEpisodeForTest, 1);
       await endEpisode(tester);
       expect(find.text('Up next: Episode 2'), findsOneWidget);
-      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text('Close'), findsOneWidget);
       expect(find.textContaining('Playing in'), findsOneWidget);
       // 5 s countdown elapses -> advances, does NOT restart EP 1.
       await tester.pump(const Duration(seconds: 6));
@@ -117,7 +117,7 @@ void main() {
       await pumpPlayer(tester);
       await endEpisode(tester);
       expect(find.text('Up next: Episode 2'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.text('Close'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
       expect(find.text('Up next: Episode 2'), findsNothing);
@@ -135,13 +135,13 @@ void main() {
       await tester.pump();
       await endEpisode(tester);
       expect(find.text('Up next: Episode 2'), findsOneWidget);
-      expect(find.text('Paused — tap Play now or Cancel'), findsOneWidget);
+      expect(find.text('Paused at the end'), findsOneWidget);
       expect(find.textContaining('Playing in'), findsNothing);
       // Waits for the user: no auto-advance.
       await tester.pump(const Duration(seconds: 6));
       expect(playerState(tester).currentEpisodeForTest, 1);
       expect(find.text('Up next: Episode 2'), findsOneWidget);
-      await tester.tap(find.text('Play now'));
+      await tester.tap(find.text('Play next'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
       expect(playerState(tester).currentEpisodeForTest, 2);

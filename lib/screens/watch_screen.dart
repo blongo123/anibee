@@ -109,6 +109,13 @@ class _WatchScreenState extends State<WatchScreen> {
   bool _ascending = true;
   int _tab = 0;
 
+  /// 0.2.52: the end-of-episode offer on the phone watch page (the
+  /// full screen has its own card). Shown when an episode finishes
+  /// with autoplay OFF; Close puts the page back and the episode list
+  /// is right there.
+  StreamSubscription<bool>? _completedSub;
+  bool _endCard = false;
+
   final ViewerStore _viewer = ViewerStore.instance;
 
   @override
@@ -119,6 +126,9 @@ class _WatchScreenState extends State<WatchScreen> {
     _stream = widget.stream;
     _bindAirPlay();
     _watchProgress();
+    _completedSub = widget.trailer.player.stream.completed.listen(
+      _onCompleted,
+    );
     unawaited(_viewer.load());
     unawaited(_openInline(useExisting: true));
   }
@@ -259,6 +269,7 @@ class _WatchScreenState extends State<WatchScreen> {
       _stream = null;
       _resolving = true;
       _error = null;
+      _endCard = false;
     });
     widget.onEpisodeChanged?.call(episode);
     await _openInline();
@@ -353,6 +364,7 @@ class _WatchScreenState extends State<WatchScreen> {
   @override
   void dispose() {
     _progressSub?.cancel();
+    _completedSub?.cancel();
     // Last save: whatever the user was at when they left.
     _saveSpot(
       widget.trailer.player.state.position,
@@ -535,6 +547,7 @@ class _WatchScreenState extends State<WatchScreen> {
                       padding: const EdgeInsets.only(bottom: 28),
                       children: <Widget>[
                         _buildVideo(primaryText),
+                        if (_endCard) _buildNextUpCard(isDark, primaryText),
                         _buildSeriesRow(primaryText),
                         const SizedBox(height: 14),
                         _buildActionRow(isDark, primaryText),
@@ -744,6 +757,134 @@ class _WatchScreenState extends State<WatchScreen> {
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 0.2.52: an episode finished. With autoplay off the page offers
+  /// the next one (YouTube's card) instead of silently stopping.
+  /// Autoplay on stays the full player's job.
+  void _onCompleted(bool done) {
+    if (!done || !mounted) return;
+    if (widget.store.autoplayNext) return;
+    if (_nextEpisode() == null) return;
+    setState(() => _endCard = true);
+  }
+
+  Widget _buildNextUpCard(bool isDark, Color primaryText) {
+    final Episode? next = _nextEpisode();
+    if (next == null) return const SizedBox.shrink();
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: card,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Text(
+                  'Up next',
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => setState(() => _endCard = false),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: secondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: SizedBox(
+                    width: 116,
+                    height: 65,
+                    child: NetImage(
+                      url: next.thumbnailUrl ?? widget.anime.posterUrl,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Episode ${next.number}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: primaryText,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        next.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: secondary,
+                          fontSize: 12.5,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: _NextCardButton(
+                    label: 'Close',
+                    filled: false,
+                    isDark: isDark,
+                    onTap: () => setState(() => _endCard = false),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _NextCardButton(
+                    label: 'Play next',
+                    filled: true,
+                    isDark: isDark,
+                    onTap: () {
+                      setState(() => _endCard = false);
+                      unawaited(_selectEpisode(next));
+                    },
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1307,6 +1448,52 @@ class _IconAction extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 0.2.52: the two pill buttons under the watch page's "Up next" card.
+class _NextCardButton extends StatelessWidget {
+  const _NextCardButton({
+    required this.label,
+    required this.filled,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool filled;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color bg = filled
+        ? (isDark ? Colors.white : AppTheme.textPrimaryLight)
+        : (isDark ? AppTheme.cardDark2 : const Color(0xFFE6E6EB));
+    final Color fg = filled
+        ? (isDark ? Colors.black : Colors.white)
+        : (isDark ? Colors.white : Colors.black);
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(21),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(21),
+        onTap: onTap,
+        child: SizedBox(
+          height: 42,
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ),
       ),
     );

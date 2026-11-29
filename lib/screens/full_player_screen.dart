@@ -28,6 +28,7 @@ import '../widgets/poster.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/subtitle_overlay.dart';
 import '../widgets/top_notification.dart';
+import '../widgets/ui_kit.dart';
 
 /// Right-side slide-over panel kind (0.2.4, Zeus style).
 enum _PanelKind { sources, audio, subtitles, quality, sleep }
@@ -313,6 +314,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// end-of-playback handler must NOT re-show it — Cancel means
   /// "stay on this episode", not "ask me again at EOF".
   bool _autoplayCancelled = false;
+
+  /// 0.2.52: the "More episodes" carousel opened by the pill in the
+  /// bottom-left of the full-screen controls — the full-screen way to
+  /// browse and switch episodes without leaving the video.
+  bool _episodesPanelOpen = false;
+  ScrollController? _episodeScroll;
 
   // PiP (software-rendered player + native window).
   Player? _pipPlayer;
@@ -666,6 +673,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _hideTimer?.cancel();
     _holdTimer?.cancel();
     _autoplayTimer?.cancel();
+    _episodeScroll?.dispose();
     _sleepTimer?.cancel();
     _seekFlashTimer?.cancel();
     _hudHideTimer?.cancel();
@@ -3689,6 +3697,42 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       ? 'Fill'
       : 'Stretch';
 
+  /// 0.2.52: how wide one episode card is in the full-screen carousel.
+  double get _episodeCardWidth {
+    final double w = MediaQuery.of(context).size.width;
+    return (w * 0.34).clamp(170.0, 300.0);
+  }
+
+  /// Open the "More episodes" carousel, already scrolled to the
+  /// episode that is playing, with the end card and any countdown
+  /// cleared.
+  void _openEpisodesPanel() {
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    final int index = widget.episodes.indexWhere(
+      (Episode e) => e.number == _currentEpisode.number,
+    );
+    final double cardWidth = _episodeCardWidth;
+    final double start = index <= 0
+        ? 0
+        : (index * (cardWidth + 12)) - (cardWidth * 0.55);
+    _episodeScroll?.dispose();
+    _episodeScroll = ScrollController(
+      initialScrollOffset: start < 0 ? 0 : start,
+    );
+    setState(() {
+      _episodesPanelOpen = true;
+      _autoplayVisible = false;
+      _autoplayCancelled = true;
+    });
+  }
+
+  void _closeEpisodesPanel() {
+    _episodeScroll?.dispose();
+    _episodeScroll = null;
+    setState(() => _episodesPanelOpen = false);
+  }
+
   Future<void> _showEpisodeSheet() async {
     final Color accent = Theme.of(context).colorScheme.primary;
     // 0.2.10: CONTENT-DRIVEN height, capped at 0.55. The 0.2.9 sheet
@@ -3922,6 +3966,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
               if (!hasError) _buildPinchListener(child: _buildGestures()),
               if (!hasError && _controlsVisible && !_controlsLocked)
                 _buildControls(accent),
+              // 0.2.52: the full-screen "More episodes" carousel.
+              if (!hasError && _episodesPanelOpen)
+                _EpisodesCarouselOverlay(
+                  anime: widget.anime,
+                  episodes: widget.episodes,
+                  currentNumber: _currentEpisode.number,
+                  cardWidth: _episodeCardWidth,
+                  controller: _episodeScroll,
+                  onClose: _closeEpisodesPanel,
+                  onPick: (Episode ep) {
+                    _closeEpisodesPanel();
+                    _selectEpisode(ep);
+                  },
+                ),
               // 0.2.47: drag this handle down to shrink the episode into
               // the floating mini player (YouTube's swipe-down).
               if (!hasError && !_controlsLocked && !_casting)
@@ -4009,11 +4067,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   ),
                 ),
               if (_autoplayVisible)
-                _AutoplayOverlay(
+                _NextEpisodeOverlay(
                   countdown: _autoplayTimer != null ? _autoplayCountdown : null,
                   next: _nextEpisode,
+                  animeTitle: widget.anime.title,
+                  posterUrl: widget.anime.posterUrl,
                   accent: accent,
-                  onPlayNow: () {
+                  onPlayNext: () {
                     _autoplayTimer?.cancel();
                     _autoplayTimer = null;
                     _autoplayVisible = false;
@@ -4021,16 +4081,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     if (next != null) _selectEpisode(next);
                     setState(() {});
                   },
-                  onCancel: () {
-                    // 0.2.10: Cancel means "stay on this episode" —
-                    // hide the card AND remember it, so the EOF
-                    // handler does not re-show it. The player stays
-                    // paused on the finished episode.
+                  onClose: () {
+                    // 0.2.52: Close means "stay on this episode" AND
+                    // open the episode carousel, so the user picks
+                    // what plays next instead of being told.
                     _autoplayTimer?.cancel();
                     _autoplayTimer = null;
                     _autoplayVisible = false;
                     _autoplayCancelled = true;
                     setState(() {});
+                    _openEpisodesPanel();
                   },
                 ),
             ],
@@ -4713,6 +4773,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// corner. Nothing here changed what the buttons DO.
   Widget _buildBottomBar(Color accent) {
     final bool subtitlesOn = _player.state.track.subtitle.id != 'no';
+    // The "More episodes" pill needs room beside the other buttons; a
+    // narrow (portrait) full screen keeps the old row untouched.
+    final bool showMorePill = MediaQuery.of(context).size.width >= 520;
     final String rateLabel =
         '${_rate.toStringAsFixed(_rate.truncateToDouble() == _rate ? 0 : 2)}x';
     return Container(
@@ -4818,6 +4881,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
               const SizedBox(height: 2),
               Row(
                 children: <Widget>[
+                  if (showMorePill) ...<Widget>[
+                    _MoreEpisodesPill(
+                      thumbUrl:
+                          (_nextEpisode ?? _currentEpisode).thumbnailUrl ??
+                          widget.anime.posterUrl,
+                      onTap: _openEpisodesPanel,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   _RoundButton(
                     icon: Icons.closed_caption_rounded,
                     size: 38,
@@ -5409,98 +5481,453 @@ class _ErrorState extends StatelessWidget {
   }
 }
 
-class _AutoplayOverlay extends StatelessWidget {
-  const _AutoplayOverlay({
+/// 0.2.52: YouTube's end-of-video card, full screen. Autoplay OFF
+/// waits here with Close / Play next; autoplay ON runs the countdown
+/// under the episode name. Close opens the "More episodes" carousel,
+/// so the user chooses what plays next instead of being told.
+class _NextEpisodeOverlay extends StatelessWidget {
+  const _NextEpisodeOverlay({
     required this.countdown,
     required this.next,
+    required this.animeTitle,
+    required this.posterUrl,
     required this.accent,
-    required this.onPlayNow,
-    required this.onCancel,
+    required this.onPlayNext,
+    required this.onClose,
   });
 
-  /// Seconds left on the autoplay countdown, or null when the
-  /// player is paused at EOF with autoplay OFF — the card waits for
-  /// the user instead of counting down (0.2.10).
+  /// Seconds left on the autoplay countdown, or null when the player
+  /// is paused at the end with autoplay OFF — the card then waits for
+  /// the user instead of counting down.
   final int? countdown;
   final Episode? next;
+  final String animeTitle;
+  final String? posterUrl;
   final Color accent;
-  final VoidCallback onPlayNow;
-  final VoidCallback onCancel;
+  final VoidCallback onPlayNext;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    return Positioned(
-      right: 16,
-      bottom: 150,
-      // 0.2.9: the card itself is tappable to cancel. Before this,
-      // only the two buttons responded: the Container has a
-      // decoration so it IS hit-testable, but it carried no
-      // recognizer, and the Stack stops hit-testing at the overlay —
-      // so a tap on the title, the countdown text, the padding, or
-      // the gap between the buttons was swallowed completely (not
-      // even the controls toggle fired). A finger aiming at the
-      // small grey Cancel text easily lands a few px off it. Any tap
-      // on the card now dismisses it; the buttons still fire their
-      // own handlers too (both recognizers winning is harmless —
-      // onCancel is idempotent, and onPlayNow still switches).
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onCancel,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xE617171F),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: accent.withValues(alpha: 0.5)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                'Up next: Episode ${next?.number ?? ''}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                countdown != null
-                    ? 'Playing in $countdown s'
-                    : 'Paused — tap Play now or Cancel',
-                style: const TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  ElevatedButton(
-                    onPressed: onPlayNow,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: accent,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Play now'),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: onCancel,
-                    // 0.2.9: a proper finger-sized target — the bare
-                    // text was ~36pt tall and easy to miss.
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(64, 44),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
+    final String? thumb = next?.thumbnailUrl ?? posterUrl;
+    final double width = MediaQuery.of(context).size.width;
+    final double thumbWidth = (width * 0.42).clamp(150.0, 420.0);
+    return Positioned.fill(
+      child: ColoredBox(
+        color: const Color(0xF2000000),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const Text(
+                      'Up next',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                    child: const Text(
-                      'Cancel',
-                      style: TextStyle(color: Colors.white70),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: onClose,
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                // Tapping the episode block closes the card too (the
+                // 0.2.9 rule: a near-miss on a small target must not
+                // swallow the tap).
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onClose,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: thumbWidth,
+                          child: AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: NetImage(url: thumb),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              'Up next: Episode ${next?.number ?? ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              next?.title ?? animeTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              animeTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              countdown != null
+                                  ? 'Playing in $countdown s'
+                                  : 'Paused at the end',
+                              style: TextStyle(
+                                color: countdown != null ? accent : Colors.white70,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _EndCardButton(
+                        label: 'Close',
+                        filled: false,
+                        onTap: onClose,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _EndCardButton(
+                        label: 'Play next',
+                        filled: true,
+                        onTap: onPlayNext,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-width pill button under the end card (YouTube's Close / Play).
+class _EndCardButton extends StatelessWidget {
+  const _EndCardButton({
+    required this.label,
+    required this.filled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool filled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: filled ? Colors.white : const Color(0xFF2A2A32),
+      borderRadius: BorderRadius.circular(26),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(26),
+        onTap: onTap,
+        child: SizedBox(
+          height: 50,
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: filled ? Colors.black : Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The "More episodes" pill in the bottom-left of the full-screen
+/// controls: label + the upcoming episode's thumbnail, like YouTube's
+/// "More videos". Opens [_EpisodesCarouselOverlay].
+class _MoreEpisodesPill extends StatelessWidget {
+  const _MoreEpisodesPill({required this.thumbUrl, required this.onTap});
+
+  final String? thumbUrl;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.16),
+      borderRadius: BorderRadius.circular(19),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(19),
+        onTap: onTap,
+        child: SizedBox(
+          height: 38,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const SizedBox(width: 13),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: const Text(
+                  'More episodes',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 7),
+              Padding(
+                padding: const EdgeInsets.all(4),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: SizedBox(
+                    width: 50,
+                    height: 28,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        NetImage(url: thumbUrl),
+                        Center(
+                          child: Icon(
+                            Icons.play_arrow_rounded,
+                            color: Colors.white.withValues(alpha: 0.92),
+                            size: 17,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 0.2.52: the full-screen episode browser — a horizontal carousel of
+/// episode cards, opened from the "More episodes" pill or the end
+/// card's Close. Full screen only; the watch page keeps its list.
+class _EpisodesCarouselOverlay extends StatelessWidget {
+  const _EpisodesCarouselOverlay({
+    required this.anime,
+    required this.episodes,
+    required this.currentNumber,
+    required this.cardWidth,
+    required this.controller,
+    required this.onClose,
+    required this.onPick,
+  });
+
+  final Anime anime;
+  final List<Episode> episodes;
+  final int currentNumber;
+  final double cardWidth;
+  final ScrollController? controller;
+  final VoidCallback onClose;
+  final ValueChanged<Episode> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: ColoredBox(
+        color: const Color(0xF5000000),
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 6, 0),
+                child: Row(
+                  children: <Widget>[
+                    const Text(
+                      'More episodes',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        anime.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: onClose,
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: controller,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+                  itemCount: episodes.length,
+                  separatorBuilder: (BuildContext context, int _) =>
+                      const SizedBox(width: 12),
+                  itemBuilder: (BuildContext context, int i) {
+                    final Episode ep = episodes[i];
+                    final bool current = ep.number == currentNumber;
+                    return SizedBox(
+                      width: cardWidth,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => onPick(ep),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: AspectRatio(
+                                aspectRatio: 16 / 9,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: <Widget>[
+                                    NetImage(
+                                      url:
+                                          ep.thumbnailUrl ?? anime.posterUrl,
+                                    ),
+                                    if (current)
+                                      ColoredBox(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.45,
+                                        ),
+                                      ),
+                                    Positioned(
+                                      left: 8,
+                                      bottom: 8,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: current
+                                              ? const Color(0xFFF06292)
+                                              : Colors.black.withValues(
+                                                  alpha: 0.7,
+                                                ),
+                                          borderRadius: BorderRadius.circular(
+                                            5,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'EP ${ep.number}',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (current)
+                                      const Center(
+                                        child: Icon(
+                                          Icons.play_circle_fill_rounded,
+                                          color: Colors.white,
+                                          size: 32,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              ep.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                height: 1.25,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              current ? 'Now playing' : anime.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: current
+                                    ? const Color(0xFFF06292)
+                                    : Colors.white54,
+                                fontSize: 11.5,
+                                fontWeight: current
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
             ],
           ),
