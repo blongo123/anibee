@@ -5781,162 +5781,214 @@ class _EpisodesCarouselOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 0.2.54 — YouTube's phone "More videos" sheet. The episode keeps
+    // playing: the picture stays visible behind a dim scrim, and the
+    // episodes sit in a sheet at the bottom, so the anime shows above
+    // and behind it. There is no chip/filter row on purpose — this
+    // only ever lists this anime's own episodes.
+    final double rowHeight = (cardWidth * 9 / 16) + 66;
     return Positioned.fill(
-      child: ColoredBox(
-        color: const Color(0xF5000000),
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 6, 0),
-                child: Row(
-                  children: <Widget>[
-                    const Text(
-                      'More episodes',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        anime.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white54,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Close',
-                      onPressed: onClose,
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        color: Colors.white,
-                        size: 26,
-                      ),
-                    ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          // Dim, never hide, the live picture. A tap on the video above
+          // the sheet closes the browser, like YouTube.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onClose,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const <double>[0.0, 0.5, 1.0],
+                  colors: <Color>[
+                    Colors.black.withValues(alpha: 0.32),
+                    Colors.black.withValues(alpha: 0.58),
+                    Colors.black.withValues(alpha: 0.84),
                   ],
                 ),
               ),
-              Expanded(
-                child: ListView.separated(
-                  controller: controller,
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-                  itemCount: episodes.length,
-                  separatorBuilder: (BuildContext context, int _) =>
-                      const SizedBox(width: 12),
-                  itemBuilder: (BuildContext context, int i) {
-                    final Episode ep = episodes[i];
-                    final bool current = ep.number == currentNumber;
-                    return SizedBox(
-                      width: cardWidth,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => onPick(ep),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+          ),
+          // The sheet: title row + the horizontal episode row, anchored
+          // at the bottom so the playing picture is not covered.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.55),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(20),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 10, 0, 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 6, 0),
+                        child: Row(
                           children: <Widget>[
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: AspectRatio(
-                                aspectRatio: 16 / 9,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: <Widget>[
-                                    NetImage(
-                                      url:
-                                          ep.thumbnailUrl ?? anime.posterUrl,
-                                    ),
-                                    if (current)
-                                      ColoredBox(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.45,
-                                        ),
-                                      ),
-                                    Positioned(
-                                      left: 8,
-                                      bottom: 8,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: current
-                                              ? const Color(0xFFF06292)
-                                              : Colors.black.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                          borderRadius: BorderRadius.circular(
-                                            5,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          'EP ${ep.number}',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    if (current)
-                                      const Center(
-                                        child: Icon(
-                                          Icons.play_circle_fill_rounded,
-                                          color: Colors.white,
-                                          size: 32,
-                                        ),
-                                      ),
-                                  ],
+                            const Text(
+                              'More episodes',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                anime.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 13,
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              ep.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                            IconButton(
+                              tooltip: 'Close',
+                              onPressed: onClose,
+                              icon: const Icon(
+                                Icons.close_rounded,
                                 color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                height: 1.25,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              current ? 'Now playing' : anime.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: current
-                                    ? const Color(0xFFF06292)
-                                    : Colors.white54,
-                                fontSize: 11.5,
-                                fontWeight: current
-                                    ? FontWeight.w700
-                                    : FontWeight.w400,
+                                size: 26,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    );
-                  },
+                      const SizedBox(height: 2),
+                      SizedBox(
+                        height: rowHeight,
+                        child: ListView.separated(
+                          controller: controller,
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(20, 6, 20, 4),
+                          itemCount: episodes.length,
+                          separatorBuilder: (BuildContext context, int _) =>
+                              const SizedBox(width: 12),
+                          itemBuilder: (BuildContext context, int i) {
+                            final Episode ep = episodes[i];
+                            final bool current = ep.number == currentNumber;
+                            return SizedBox(
+                              width: cardWidth,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => onPick(ep),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: AspectRatio(
+                                        aspectRatio: 16 / 9,
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: <Widget>[
+                                            NetImage(
+                                              url: ep.thumbnailUrl ??
+                                                  anime.posterUrl,
+                                            ),
+                                            if (current)
+                                              ColoredBox(
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.45,
+                                                ),
+                                              ),
+                                            Positioned(
+                                              left: 8,
+                                              bottom: 8,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 6,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: current
+                                                      ? const Color(0xFFF06292)
+                                                      : Colors.black
+                                                          .withValues(
+                                                          alpha: 0.7,
+                                                        ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  'EP ${ep.number}',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            if (current)
+                                              const Center(
+                                                child: Icon(
+                                                  Icons
+                                                      .play_circle_fill_rounded,
+                                                  color: Colors.white,
+                                                  size: 32,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      ep.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        height: 1.25,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      current ? 'Now playing' : anime.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: current
+                                            ? const Color(0xFFF06292)
+                                            : Colors.white54,
+                                        fontSize: 11.5,
+                                        fontWeight: current
+                                            ? FontWeight.w700
+                                            : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
