@@ -220,6 +220,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// play over each other.
   final AirPlayService _airplay = AirPlayService();
   bool _airplayActive = false;
+  StreamSubscription<void>? _airplayStartedSub;
+  StreamSubscription<void>? _airplayClosedSub;
+  StreamSubscription<String>? _airplayFailedSub;
 
   /// 0.2.47: true while the episode is being handed to the mini
   /// player — the route is closing but playback must survive it.
@@ -383,6 +386,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// 0.2.47: where the swipe began, so a downward fling from the top
   /// edge reads as "shrink to the mini player", not volume.
   double _dragStartY = 0;
+
+  /// 0.2.50: a downward swipe that began in the middle of the video —
+  /// the "shrink back to the watch page" gesture (YouTube).
+  bool _dragCentre = false;
 
   // Pinch zoom is tracked with a raw Listener (pointer events), NOT
   // with a ScaleGestureRecognizer: the scale recognizer competes with
@@ -589,9 +596,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // of ANOTHER session must not keep playing behind it.
     unawaited(MiniPlayerController.instance.closeIfOther(widget.trailer));
     WidgetsBinding.instance.addObserver(this);
-    // 0.2.45: the native TV player tells us when it closes so mpv can
-    // resume instead of staying paused.
-    _airplay.onClosed = _onAirPlayClosed;
+    // 0.2.50: the native side reports through SHARED streams (the
+    // watch page owns the same channel while the player sits on top).
+    _airplayStartedSub = AirPlayService.started.listen(
+      (void _) => _onAirPlayStarted(),
+    );
+    _airplayClosedSub = AirPlayService.closed.listen(
+      (void _) => _onAirPlayClosed(),
+    );
+    _airplayFailedSub = AirPlayService.failed.listen(_onAirPlayFailed);
     _currentEpisode = widget.initialEpisode;
     _rate = _player.state.rate;
     _fallbackResolver = MiruroResolver();
@@ -647,6 +660,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _completedSub?.cancel();
     _castConnectionSub?.cancel();
     _castMediaSub?.cancel();
+    _airplayStartedSub?.cancel();
+    _airplayClosedSub?.cancel();
+    _airplayFailedSub?.cancel();
     _hideTimer?.cancel();
     _holdTimer?.cancel();
     _autoplayTimer?.cancel();
@@ -1394,7 +1410,14 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // an active AirPlay session follows the new episode/stream.
     unawaited(_applyDubSubtitles());
     if (_airplayActive) {
-      unawaited(_pushAirPlay(stream));
+      // The TV follows the new episode/stream.
+      unawaited(
+        _airplay.prepare(
+          url: stream.url,
+          headers: stream.headers,
+          language: 'en',
+        ),
+      );
     } else {
       // 0.2.49: every loaded episode is AirPlay-ready, so choosing the
       // TV from Now Playing goes straight to the TV.
@@ -1465,34 +1488,40 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _snack('Nothing to send to the TV yet');
       return;
     }
-    await _player.pause();
+    // 0.2.50: the button only asks WHICH TV. Picking one hands the
+    // episode over automatically — the app keeps its own screen.
+    unawaited(_airplay.prepare(
+      url: stream.url,
+      headers: stream.headers,
+      language: 'en',
+    ));
+    final bool shown = await _airplay.showPicker();
     if (!mounted) return;
-    final bool ok = await _pushAirPlay(stream);
-    if (!mounted) return;
-    if (!ok) {
-      unawaited(_player.play());
-      _snack('AirPlay is not available on this device');
-      return;
-    }
-    setState(() => _airplayActive = true);
-    _snack('Tap the AirPlay icon in the player to send it to your TV');
+    if (!shown) _snack('AirPlay is not available on this device');
   }
 
-  /// The native TV player was dismissed (Done, swipe, or Stop): come
+  /// The TV started playing the episode: pause the local picture (the
+  /// audio would double otherwise) and mark the button active.
+  void _onAirPlayStarted() {
+    if (!mounted) return;
+    unawaited(_player.pause());
+    setState(() => _airplayActive = true);
+    _snack('Playing on your TV');
+  }
+
+  void _onAirPlayFailed(String message) {
+    if (!mounted) return;
+    setState(() => _airplayActive = false);
+    unawaited(_player.play());
+    _snack(message);
+  }
+
+  /// The TV stopped (route lost, or the user stopped AirPlay): come
   /// back to the in-app player instead of leaving it paused forever.
   void _onAirPlayClosed() {
     if (!mounted) return;
     setState(() => _airplayActive = false);
     unawaited(_player.play());
-  }
-
-  /// Send one stream to the active AirPlay route, captions included.
-  Future<bool> _pushAirPlay(ResolvedStream stream) {
-    return _airplay.play(
-      url: stream.url,
-      headers: stream.headers,
-      language: 'en',
-    );
   }
 
   /// 0.2.27 — the pause + background repro (user, 2026-11-25
@@ -4200,9 +4229,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         // A drag starting means the finger moved: never a hold.
         _cancelHold();
         _disengageHold2x();
-        if (!_store.gestures || _pinching) return;
         final double w = MediaQuery.of(context).size.width;
-        _dragVerticalRight = details.globalPosition.dx > w / 2;
+        final double dx = details.globalPosition.dx;
+        _dragCentre = dx > w * 0.3 && dx < w * 0.7;
+        if (!_store.gestures || _pinching) return;
+        _dragVerticalRight = dx > w / 2;
         _dragStartY = details.globalPosition.dy;
         _dragAccumDy = 0;
         // 0.2.19: while casting, the drag starts from the TV volume.
@@ -4213,13 +4244,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       },
       onVerticalDragUpdate: (DragUpdateDetails details) {
         if (_controlsLocked) return;
+        // 0.2.50: accumulated before the gesture guards — the swipe
+        // DOWN (back to the watch page) must work even when the
+        // volume/brightness swipes are switched off.
+        _dragAccumDy += details.delta.dy;
         if (!_store.gestures || _pinching) return;
         // ROOT CAUSE (0.2.1): the old code subtracted only the
         // per-frame `details.delta.dy` from the start value, so the
         // value oscillated around where the swipe began and never
         // accumulated — the swipe visibly did nothing. The distance
         // must be accumulated across frames (like _dragAccumDx).
-        _dragAccumDy += details.delta.dy;
         if (_dragVerticalRight) {
           // Right half = volume. Swipe up raises it; ~200 px spans
           // the full 0..100 range.
@@ -4253,6 +4287,14 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         // "shrink to mini player" gesture, not a volume/brightness
         // swipe.
         final double screenHeight = MediaQuery.of(context).size.height;
+        // 0.2.50: the YouTube swipe — drag DOWN on the video and the
+        // player shrinks back onto the watch page, still playing. No
+        // velocity needed and no top-edge aim: 90 pt of travel is
+        // enough, anywhere in the middle column.
+        if (_dragCentre && _dragAccumDy > 90) {
+          _minimise();
+          return;
+        }
         if (_dragAccumDy > 60 &&
             _dragStartY < screenHeight * 0.32 &&
             (details.primaryVelocity ?? 0) > 250) {
@@ -4534,7 +4576,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   color: Colors.white,
                   size: 26,
                 ),
-                onPressed: () => Navigator.of(context).pop(),
+                // 0.2.50: the back arrow returns to the watch page
+                // still playing, exactly like the swipe down.
+                onPressed: _minimise,
               ),
               Expanded(
                 child: GestureDetector(

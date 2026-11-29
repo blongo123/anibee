@@ -352,6 +352,7 @@ class TrailerPlayer extends ChangeNotifier {
     ResolvedStream stream, {
     bool muted = false,
     String subtitleLanguage = 'auto',
+    Duration startAt = Duration.zero,
   }) async {
     // 0.2.47: a close handed over by the full player may still be
     // stopping. Waiting for it here means the open() below can never be
@@ -412,6 +413,13 @@ class TrailerPlayer extends ChangeNotifier {
       // loops the current media forever (the EP 2 restart bug).
       await _player.setPlaylistMode(PlaylistMode.none);
       if (generation != _loadGeneration) return;
+      // 0.2.50: every load can start where the user left off — the
+      // watch page and Continue Watching used to start at 00:00 because
+      // only the full player had resume logic.
+      if (startAt > Duration.zero) {
+        await _player.seek(startAt);
+        if (generation != _loadGeneration) return;
+      }
       await _player.play();
       _loaded = true;
       _loadError = null;

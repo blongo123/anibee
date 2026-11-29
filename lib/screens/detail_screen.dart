@@ -457,6 +457,11 @@ class _DetailScreenState extends State<DetailScreen> {
   bool get _trailerHandedOff =>
       identical(MiniPlayerController.instance.player, _trailer);
 
+  /// 0.2.50: the Continue Watching route replaces this page, so the
+  /// watch page takes the player over — disposing it here would kill
+  /// the video that page is about to play.
+  bool _playerGivenAway = false;
+
   /// The Continue Watching splash: the album art, the episode it is
   /// about to resume, and a spinner. Nothing else — the anime page is
   /// never rendered on this path.
@@ -510,7 +515,7 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void dispose() {
     _connectTimer?.cancel();
-    if (!_trailerHandedOff) _trailer.dispose();
+    if (!_trailerHandedOff && !_playerGivenAway) _trailer.dispose();
     super.dispose();
   }
 
@@ -719,6 +724,7 @@ class _DetailScreenState extends State<DetailScreen> {
   }) async {
     final Route<void> route = SmoothPageRoute<void>(
         builder: (BuildContext context) => WatchScreen(
+          ownsPlayer: widget.resumeDirectly,
           store: _store,
           services: _services,
           anime: _anime,
@@ -739,6 +745,7 @@ class _DetailScreenState extends State<DetailScreen> {
     // 0.2.49: the resume path REPLACES this page — the user lands on
     // the episode, and Back from it never re-shows the anime page.
     if (widget.resumeDirectly) {
+      _playerGivenAway = true;
       await Navigator.of(context).pushReplacement(route);
       return;
     }

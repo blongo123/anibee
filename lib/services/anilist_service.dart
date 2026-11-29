@@ -1600,8 +1600,13 @@ class AniListService {
   ///    retries.
   /// Identical queries already in flight are shared ([_inFlight]), so
   /// opening a title twice costs one request, not two.
-  static const Duration _minGap = Duration(milliseconds: 220);
-  Future<void> _queue = Future<void>.value();
+  static const Duration _minGap = Duration(milliseconds: 90);
+
+  /// 0.2.50: two requests may be in flight. One lane made a detail page
+  /// wait ~7 s for its six blocks; the shared cooldown (below) still
+  /// prevents a burst from turning into a 429 storm.
+  static const int _maxConcurrent = 2;
+  int _active = 0;
   DateTime? _cooldownUntil;
   final Map<String, Future<Map<String, dynamic>?>> _inFlight =
       <String, Future<Map<String, dynamic>?>>{};
@@ -1614,23 +1619,23 @@ class AniListService {
   String _cacheKey(String query, Map<String, Object?> variables) =>
       '$query|${jsonEncode(variables)}';
 
-  /// Run [task] once the queue is free, obeying the shared cooldown.
-  Future<T> _enqueue<T>(Future<T> Function() task) {
-    final Completer<T> done = Completer<T>();
-    _queue = _queue.then((_) async {
+  /// Run [task] once a slot is free, obeying the shared cooldown.
+  Future<T> _enqueue<T>(Future<T> Function() task) async {
+    while (_active >= _maxConcurrent) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    _active++;
+    try {
       final DateTime? until = _cooldownUntil;
       if (until != null) {
         final Duration wait = until.difference(DateTime.now());
         if (wait > Duration.zero) await Future<void>.delayed(wait);
       }
-      try {
-        done.complete(await task());
-      } catch (e, st) {
-        if (!done.isCompleted) done.completeError(e, st);
-      }
+      return await task();
+    } finally {
+      _active--;
       await Future<void>.delayed(_minGap);
-    });
-    return done.future;
+    }
   }
 
   /// Drop everything this instance cached (tests / a forced refresh).
@@ -1661,7 +1666,10 @@ class AniListService {
       () => _postNow(query, variables),
     );
     _inFlight[key] = future;
-    future.whenComplete(() => _inFlight.remove(key));
+    // `ignore()` so a failed request can never surface as an unhandled
+    // async error (a crash on some iOS builds) — the caller still sees
+    // the error through the returned future.
+    future.whenComplete(() => _inFlight.remove(key)).ignore();
     return future;
   }
 

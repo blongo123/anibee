@@ -400,9 +400,23 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
                                 return ValueListenableBuilder<Rect?>(
                                   valueListenable: notifier.rect,
                                   builder: (context, rect, _) {
+                                    // 0.2.50: paint whenever the
+                                    // texture has a real frame, not
+                                    // only when the width/height
+                                    // STREAM has fired for THIS widget.
+                                    // A widget created after playback
+                                    // started (the mini window, or the
+                                    // inline video after leaving full
+                                    // screen) never got that event and
+                                    // stayed black.
+                                    final bool hasFrame =
+                                        _visible ||
+                                        (rect != null &&
+                                            rect.width > 1.0 &&
+                                            rect.height > 1.0);
                                     if (id != null &&
                                         rect != null &&
-                                        _visible) {
+                                        hasFrame) {
                                       return SizedBox(
                                         // Apply aspect ratio if provided.
                                         width:

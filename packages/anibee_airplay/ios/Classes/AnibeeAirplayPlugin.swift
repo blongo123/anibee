@@ -3,31 +3,35 @@ import AVKit
 import Flutter
 import UIKit
 
-/// AirPlay for the mpv player (0.2.45).
+/// AirPlay for the mpv player (0.2.50).
 ///
 /// mpv renders into a Flutter texture, which iOS cannot hand to a TV.
-/// The 0.2.35 bridge created a bare `AVPlayer`; with no video surface of
-/// its own iOS routed only its *audio*, so the phone kept showing the
-/// picture while the TV played sound.
 ///
-/// This version plays the same stream through an `AVPlayerViewController`
-/// inside a small container: a real video surface, owned by the system,
-/// with `allowsExternalPlayback` on. When the AirPlay route is picked,
-/// iOS moves the whole player — picture, sound and the stream's caption
-/// renditions — to the receiver, which is the only arrangement that puts
-/// subtitles on the TV too.
+/// 0.2.45 played the stream in a presented `AVPlayerViewController`.
+/// That is what the user saw as "a different anime screen": the phone
+/// switched to Apple's full-screen player and the episode often never
+/// started there (a black screen, a 0-length scrubber, nothing on the
+/// TV) because the stream needs the app's playback session and headers
+/// and the presentation raced the route change.
 ///
-/// Flutter pauses mpv while this is up and gets a `closed` callback when
-/// it goes away, so the in-app player resumes where the user left off.
+/// 0.2.50 keeps ONE screen — the app's own. The stream is registered by
+/// Flutter ([prepare]), the audio route is watched, and when a TV /
+/// AirPlay receiver is selected the stream is played by an `AVPlayer`
+/// with `allowsExternalPlayback` on, bound to a hidden 2x2 layer inside
+/// the app's own view. iOS then puts the PICTURE, the sound and the
+/// stream's caption renditions on the receiver while the app keeps its
+/// normal UI. `started` / `failed` / `closed` tell Flutter when to
+/// pause or resume the local player.
 public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private var player: AVPlayer?
-  private var container: AirPlayPlayerContainer?
+  private var surface: UIView?
+  private var playerLayer: AVPlayerLayer?
+  private var statusObservation: NSKeyValueObservation?
   private var channel: FlutterMethodChannel?
 
   /// 0.2.49 — the stream the app is playing right now. Registered by
   /// Flutter on every load; when the user picks a TV/AirPlay receiver
-  /// (Control Center's Now Playing card, or any route picker) this is
-  /// what gets handed to it, with no in-app button in between.
+  /// this is what gets handed to it, with no in-app button in between.
   private var preparedURL: URL?
   private var preparedHeaders: [String: String] = [:]
   private var preparedLanguage: String?
@@ -44,7 +48,34 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     instance.observeRoutes()
   }
 
-  // MARK: - Auto hand-off (0.2.49)
+  deinit {
+    if let observer = routeObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    statusObservation?.invalidate()
+  }
+
+  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "play":
+      play(call: call, result: result)
+    case "prepare":
+      prepare(call: call, result: result)
+    case "stop":
+      stopExternal(notify: true)
+      result(nil)
+    case "isActive":
+      result(isAirPlayRouteActive())
+    case "isExternalPlaybackActive":
+      result(player?.isExternalPlaybackActive ?? false)
+    case "showPicker":
+      showPicker(result: result)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  // MARK: - Auto hand-off
 
   /// Watch the audio route: picking a TV is the ONLY signal iOS gives
   /// an app, so that is what starts the hand-off.
@@ -64,7 +95,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       // A receiver is selected and nothing is playing on it yet: send
       // the registered stream to the TV automatically.
       if player == nil, let url = preparedURL {
-        _ = startPlayback(
+        _ = startExternal(
           url: url,
           headers: preparedHeaders,
           language: preparedLanguage
@@ -73,40 +104,11 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     } else if player != nil {
       // The TV route went away (or the user switched back to the
       // phone): drop the remote player and let the app resume.
-      dismissPlayer(notify: true)
+      stopExternal(notify: true)
     }
   }
 
-  deinit {
-    if let observer = routeObserver {
-      NotificationCenter.default.removeObserver(observer)
-    }
-  }
-
-  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "play":
-      play(call: call, result: result)
-    case "prepare":
-      prepare(call: call, result: result)
-    case "stop":
-      dismissPlayer(notify: true)
-      result(nil)
-    case "isActive":
-      result(isAirPlayRouteActive())
-    case "isExternalPlaybackActive":
-      result(player?.isExternalPlaybackActive ?? false)
-    case "showPicker":
-      showPicker(result: result)
-    default:
-      result(FlutterMethodNotImplemented)
-    }
-  }
-
-  // MARK: - Playback
-
-  /// Remember what is playing, without showing anything. See
-  /// [routeChanged] for how it is used.
+  /// Remember what is playing, without showing anything.
   private func prepare(
     call: FlutterMethodCall,
     result: @escaping FlutterResult
@@ -134,33 +136,43 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       let urlString = args["url"] as? String,
       let url = URL(string: urlString)
     else {
-      result(
-        FlutterError(
-          code: "bad_args",
-          message: "A stream URL is required.",
-          details: nil
-        )
-      )
+      result(false)
       return
     }
     let headers = args["headers"] as? [String: String] ?? [:]
     let language = args["language"] as? String
-    result(startPlayback(url: url, headers: headers, language: language))
+    // No TV route: nothing to hand over. The app shows its route
+    // picker instead, and the hand-off starts the moment one is picked.
+    guard isAirPlayRouteActive() else {
+      prepare(url: url, headers: headers, language: language)
+      result(false)
+      return
+    }
+    result(startExternal(url: url, headers: headers, language: language))
   }
 
-  /// The one place a stream is handed to the system player. Returns
-  /// false when there is no view controller to present on.
+  private func prepare(
+    url: URL,
+    headers: [String: String],
+    language: String?
+  ) {
+    preparedURL = url
+    preparedHeaders = headers
+    preparedLanguage = language
+  }
+
+  // MARK: - Playback
+
+  /// Hand [url] to the active TV route and keep the app's own screen.
+  /// Returns false when there is no window to attach the hidden layer
+  /// to.
   @discardableResult
-  private func startPlayback(
+  private func startExternal(
     url: URL,
     headers: [String: String],
     language: String?
   ) -> Bool {
-    // Keep the registration current: a re-selection reuses it.
-    preparedURL = url
-    preparedHeaders = headers
-    preparedLanguage = language
-
+    prepare(url: url, headers: headers, language: language)
     configureAudioSession()
 
     var options: [String: Any] = [:]
@@ -168,58 +180,73 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       options["AVURLAssetHTTPHeaderFieldsKey"] = headers
     }
     let asset = AVURLAsset(url: url, options: options)
-    let newItem = AVPlayerItem(asset: asset)
-    newItem.preferredForwardBufferDuration = 5
+    let item = AVPlayerItem(asset: asset)
+    item.preferredForwardBufferDuration = 5
 
-    let newPlayer = AVPlayer(playerItem: newItem)
-    // The flags that make iOS hand a player to a TV, and keep it there:
-    // external playback on, no falling back to the device while an
-    // external screen is attached.
+    let newPlayer = AVPlayer(playerItem: item)
     newPlayer.allowsExternalPlayback = true
     newPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
     newPlayer.preventsDisplaySleepDuringVideoPlayback = true
 
-    guard let host = topViewController() else {
-      return false
-    }
+    guard let host = topViewController() else { return false }
 
-    let box = AirPlayPlayerContainer()
-    box.mainController.player = newPlayer
-    box.mainController.allowsPictureInPicturePlayback = true
-    // mpv owns the lock screen / Now Playing entry; two owners fight.
-    box.mainController.updatesNowPlayingInfoCenter = false
-    box.onClose = { [weak self] in
-      self?.player?.pause()
-      self?.player = nil
-      self?.container = nil
-      self?.channel?.invokeMethod("closed", arguments: nil)
-    }
+    // A 2x2, invisible, non-interactive video surface inside the app's
+    // own view. iOS needs SOME video layer before it will hand a
+    // player to a TV; this one can never be seen on the phone.
+    let box = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+    box.isUserInteractionEnabled = false
+    box.alpha = 0.01
+    box.backgroundColor = .clear
+    let layer = AVPlayerLayer(player: newPlayer)
+    layer.frame = box.bounds
+    layer.videoGravity = .resizeAspect
+    box.layer.addSublayer(layer)
+    host.view.addSubview(box)
+    host.view.sendSubviewToBack(box)
 
-    selectSubtitles(item: newItem, asset: asset, language: language)
+    selectSubtitles(item: item, asset: asset, language: language)
 
-    player?.pause()
+    stopExternal(notify: false)
     player = newPlayer
-    container = box
+    surface = box
+    playerLayer = layer
 
-    box.modalPresentationStyle = .fullScreen
-    host.present(box, animated: true) {
-      newPlayer.play()
+    // A stream the system player cannot open must not leave the app
+    // paused forever: report it and let the in-app player resume.
+    statusObservation?.invalidate()
+    statusObservation = item.observe(\.status, options: [.new]) {
+      [weak self] observed, _ in
+      guard observed.status == .failed else { return }
+      DispatchQueue.main.async {
+        self?.channel?.invokeMethod(
+          "failed",
+          arguments: [
+            "message": observed.error?.localizedDescription
+              ?? "AirPlay could not play this episode."
+          ]
+        )
+        self?.stopExternal(notify: true)
+      }
     }
+
+    newPlayer.play()
+    channel?.invokeMethod("started", arguments: nil)
     return true
   }
 
-  private func dismissPlayer(notify: Bool) {
-    let box = container
-    container = nil
+  private func stopExternal(notify: Bool) {
+    let hadPlayer = player != nil
+    statusObservation?.invalidate()
+    statusObservation = nil
     player?.pause()
     player = nil
-    guard let box = box else { return }
-    if notify {
-      box.reportClosed()
-    } else {
-      box.onClose = nil
+    playerLayer?.removeFromSuperlayer()
+    playerLayer = nil
+    surface?.removeFromSuperview()
+    surface = nil
+    if notify && hadPlayer {
+      channel?.invokeMethod("closed", arguments: nil)
     }
-    box.dismiss(animated: true)
   }
 
   private func configureAudioSession() {
@@ -272,8 +299,8 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Route helpers
 
-  /// Kept for the in-app "Choose a device" sheet: the system picker is
-  /// the only way to list receivers, since iOS does not expose them.
+  /// The in-app "Choose a device" button: the system picker is the only
+  /// way to list receivers, since iOS does not expose them.
   private func showPicker(result: @escaping FlutterResult) {
     guard let host = topViewController() else {
       result(false)
@@ -345,69 +372,5 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       top = presented
     }
     return top
-  }
-}
-
-/// A plain controller that hosts an `AVPlayerViewController` (Apple does
-/// not support subclassing that one) and adds the only thing the system
-/// player lacks here: a way back to AniBee.
-final class AirPlayPlayerContainer: UIViewController {
-  let mainController = AVPlayerViewController()
-  var onClose: (() -> Void)?
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    view.backgroundColor = .black
-    addChild(mainController)
-    mainController.view.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(mainController.view)
-    NSLayoutConstraint.activate([
-      mainController.view.topAnchor.constraint(equalTo: view.topAnchor),
-      mainController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      mainController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      mainController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-    ])
-    mainController.didMove(toParent: self)
-
-    let done = UIButton(type: .system)
-    done.setTitle("Done", for: .normal)
-    done.setTitleColor(.white, for: .normal)
-    done.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-    done.backgroundColor = UIColor(white: 0, alpha: 0.5)
-    done.layer.cornerRadius = 16
-    done.translatesAutoresizingMaskIntoConstraints = false
-    done.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-    view.addSubview(done)
-    NSLayoutConstraint.activate([
-      done.topAnchor.constraint(
-        equalTo: view.safeAreaLayoutGuide.topAnchor,
-        constant: 10
-      ),
-      done.trailingAnchor.constraint(
-        equalTo: view.safeAreaLayoutGuide.trailingAnchor,
-        constant: -16
-      ),
-      done.widthAnchor.constraint(equalToConstant: 74),
-      done.heightAnchor.constraint(equalToConstant: 34),
-    ])
-  }
-
-  @objc private func closeTapped() {
-    reportClosed()
-    dismiss(animated: true)
-  }
-
-  /// Tells Flutter once that the TV player is gone.
-  func reportClosed() {
-    let callback = onClose
-    onClose = nil
-    callback?()
-  }
-
-  override func viewDidDisappear(_ animated: Bool) {
-    super.viewDidDisappear(animated)
-    if isBeingDismissed || presentingViewController == nil {
-      reportClosed()
-    }
   }
 }

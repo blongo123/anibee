@@ -39,6 +39,7 @@ class WatchScreen extends StatefulWidget {
     required this.services,
     required this.anime,
     required this.episodes,
+    this.ownsPlayer = false,
     required this.initialEpisode,
     required this.trailer,
     required this.stream,
@@ -58,6 +59,13 @@ class WatchScreen extends StatefulWidget {
   final List<Episode> episodes;
   final Episode initialEpisode;
   final TrailerPlayer trailer;
+
+  /// 0.2.50: true only on the Continue Watching route, where this page
+  /// REPLACES the anime page. That page is disposed while this one is
+  /// still alive, so ownership of the player passes here — otherwise the
+  /// anime page's dispose killed the player the video was using, which
+  /// is why Continue Watching showed a black, silent episode.
+  final bool ownsPlayer;
 
   /// Already-resolved stream for [initialEpisode] (Detail resolved it
   /// before opening this page — no second lookup, no blank player).
@@ -85,6 +93,12 @@ class WatchScreen extends StatefulWidget {
 
 class _WatchScreenState extends State<WatchScreen> {
   final AirPlayService _airplay = AirPlayService();
+  StreamSubscription<void>? _airplayStartedSub;
+  StreamSubscription<void>? _airplayClosedSub;
+  StreamSubscription<String>? _airplayFailedSub;
+  bool _tvPlaying = false;
+  StreamSubscription<Duration>? _progressSub;
+  DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   late Episode _episode;
   ResolvedStream? _stream;
   late String _subDub;
@@ -103,6 +117,8 @@ class _WatchScreenState extends State<WatchScreen> {
     _episode = widget.initialEpisode;
     _subDub = widget.subDub;
     _stream = widget.stream;
+    _bindAirPlay();
+    _watchProgress();
     unawaited(_viewer.load());
     unawaited(_openInline(useExisting: true));
   }
@@ -152,6 +168,14 @@ class _WatchScreenState extends State<WatchScreen> {
       stream = fresh;
     }
     _stream = stream;
+    // 0.2.50: continue where the user stopped. The inline page used to
+    // start every episode at 00:00 (only the full player resumed), which
+    // is why Continue Watching looked like it "went back to the
+    // beginning". A player that is already running keeps its spot.
+    final Duration running = widget.trailer.player.state.position;
+    final Duration startAt = running > const Duration(seconds: 1)
+        ? running
+        : _savedResume;
     // 0.2.49: AirPlay-ready as soon as the episode is up, even before
     // the user ever opens it full screen.
     unawaited(
@@ -165,12 +189,61 @@ class _WatchScreenState extends State<WatchScreen> {
       stream,
       muted: false,
       subtitleLanguage: _storeSubtitleLanguage,
+      startAt: startAt,
     );
     if (!mounted) return;
     setState(() {
       _resolving = false;
       _error = null;
     });
+  }
+
+  /// 0.2.50: the watch page records progress too. Before this only the
+  /// full player saved a position, so watching inline (or leaving the
+  /// page) lost the spot and every episode restarted at 00:00.
+  void _watchProgress() {
+    _progressSub?.cancel();
+    _progressSub = widget.trailer.positionStream.listen((Duration pos) {
+      if (!mounted || pos <= Duration.zero) return;
+      final Duration dur = widget.trailer.player.state.duration;
+      if (dur <= Duration.zero) return;
+      final DateTime now = DateTime.now();
+      if (now.difference(_lastProgressSave) <
+          const Duration(seconds: 10)) {
+        return;
+      }
+      _lastProgressSave = now;
+      _saveSpot(pos, dur);
+    });
+  }
+
+  void _saveSpot(Duration pos, Duration dur) {
+    if (pos <= Duration.zero || dur <= Duration.zero) return;
+    final String key = widget.store.resumeKeyFor(
+      widget.anime,
+      _episode.number,
+    );
+    final double seconds = pos.inSeconds.toDouble();
+    unawaited(widget.store.setResumeSeconds(key, seconds));
+    unawaited(widget.store.setResumeDuration(key, dur.inSeconds.toDouble()));
+    unawaited(
+      widget.store.recordWatch(
+        anime: widget.anime,
+        episode: _episode.number,
+        positionSeconds: seconds,
+        durationSeconds: dur.inSeconds.toDouble(),
+      ),
+    );
+  }
+
+  /// Saved resume spot for this episode (0 = start from the top).
+  Duration get _savedResume {
+    final double? saved = widget.store.resumePositionFor(
+      widget.anime,
+      _episode.number,
+    );
+    if (saved == null || saved < 10) return Duration.zero;
+    return Duration(seconds: saved.round());
   }
 
   /// The player's own language setting ('auto' = English), passed
@@ -279,14 +352,58 @@ class _WatchScreenState extends State<WatchScreen> {
   /// is what made the window black and silent before).
   @override
   void dispose() {
+    _progressSub?.cancel();
+    // Last save: whatever the user was at when they left.
+    _saveSpot(
+      widget.trailer.player.state.position,
+      widget.trailer.player.state.duration,
+    );
+    _airplayStartedSub?.cancel();
+    _airplayClosedSub?.cancel();
+    _airplayFailedSub?.cancel();
+    // The TV session belongs to this page: leaving it ends the
+    // hand-off rather than leaving a TV playing behind a mini window.
+    unawaited(_airplay.stop());
     _handOffToMini();
+    // Nobody else is left to clean up the player on this route.
+    if (widget.ownsPlayer &&
+        !identical(MiniPlayerController.instance.player, widget.trailer) &&
+        !widget.trailer.isDisposed) {
+      widget.trailer.dispose();
+    }
     super.dispose();
+  }
+
+  /// 0.2.50: while a TV plays this episode the inline picture pauses
+  /// (otherwise the sound would double), and it resumes when the TV
+  /// stops — same episode, same second.
+  void _bindAirPlay() {
+    _airplayStartedSub = AirPlayService.started.listen((void _) {
+      if (!mounted) return;
+      _tvPlaying = true;
+      unawaited(widget.trailer.player.pause());
+      setState(() {});
+    });
+    _airplayClosedSub = AirPlayService.closed.listen((void _) {
+      if (!mounted || !_tvPlaying) return;
+      _tvPlaying = false;
+      unawaited(widget.trailer.player.play());
+      setState(() {});
+    });
+    _airplayFailedSub = AirPlayService.failed.listen((String message) {
+      if (!mounted) return;
+      _tvPlaying = false;
+      unawaited(widget.trailer.player.play());
+      setState(() {});
+      TopNotification.show(context, message);
+    });
   }
 
   void _handOffToMini() {
     final TrailerPlayer t = widget.trailer;
     if (t.isDisposed || !t.loaded) return;
-    if (!t.player.state.playing) return;
+    // 0.2.50: paused-in-the-box is normal YouTube behaviour too — the
+    // window appears whenever an episode is loaded and has started.
     if (t.player.state.position <= Duration.zero) return;
     final MiniPlayerController mini = MiniPlayerController.instance;
     if (identical(mini.player, t)) return;
