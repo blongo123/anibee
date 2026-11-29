@@ -1,0 +1,47 @@
+diff --git a/lib/services/app_services.dart b/lib/services/app_services.dart
+index 9c1a823..9e2ad3c 100644
+--- a/lib/services/app_services.dart
++++ b/lib/services/app_services.dart
+@@ -15,6 +15,12 @@ import 'miruro_resolver.dart';
+ import 'oauth_service.dart';
+ import 'provider_config.dart';
+ 
++/// How many list entries one push round may send (0.2.32). The sync
++/// runs both ways on every Collection open; a library that is out of
++/// step is uploaded in capped batches so a first sync cannot stall the
++/// app or burn an AniList / MAL rate limit in one go.
++const int kMaxListPushPerRun = 40;
++
+ /// All M2 services, created once in main() and passed down through
+ /// AppShell so screens never construct their own clients.
+ class AppServices {
+@@ -211,19 +217,20 @@ class AppServices {
+     int? progress,
+   }) async {
+     if (store.anilistConnected && anime.anilistId != null) {
+-      final String anilistStatus = switch (status) {
+-        'finished' => 'COMPLETED',
+-        'plan' => 'PLANNING',
+-        'dropped' => 'DROPPED',
+-        'paused' => 'PAUSED',
+-        _ => 'CURRENT',
+-      };
+-      await anilist.saveListEntry(
++      final bool ok = await anilist.saveListEntry(
+         store.anilistToken!,
+         anime.anilistId!,
+-        anilistStatus,
++        anilistListStatus(status),
+         progress: progress,
+       );
++      if (ok) {
++        store.markRemoteStatus(
++          'anilist',
++          SettingsStore.keyFor(anime),
++          status,
++        );
++        await store.saveRemoteStatus();
++      }
+     }
+     if (store.malConnected) {
+       int? malId = anime.malId;
