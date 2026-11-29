@@ -416,8 +416,10 @@ class _ServerSheetBodyState extends State<ServerSheetBody> {
                       : GridView.builder(
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
+                              // 0.2.34: 2 cards per row on a phone, more
+                              // on a tablet sheet.
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 200,
                                 mainAxisSpacing: 10,
                                 crossAxisSpacing: 10,
                                 childAspectRatio: 2.1,

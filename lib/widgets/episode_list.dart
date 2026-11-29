@@ -600,8 +600,10 @@ class _EpisodeSectionState extends State<EpisodeSection> {
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 5,
+      // 0.2.34: 5 boxes per row on a phone, more on a tablet — driven
+      // by the box width, so nothing gets stretched.
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 80,
         mainAxisSpacing: 8,
         crossAxisSpacing: 8,
         childAspectRatio: 1.6,

@@ -11,6 +11,7 @@ import '../services/kitsu_episodes.dart';
 import '../services/miruro_resolver.dart';
 import '../settings_store.dart';
 import '../theme.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/episode_list.dart';
 import '../widgets/page_route.dart';
 import '../widgets/poster.dart';
@@ -642,7 +643,13 @@ class _DetailScreenState extends State<DetailScreen> {
           // 0.2.18: pinned header REVERTED — the whole page scrolls
           // again (0.2.16 behavior): banner/title/PLAY/synopsis/
           // server picker scroll away with the episode list.
-          return ListView(
+          // 0.2.34: on a tablet the whole page sits in a centred
+          // reading column — a synopsis or an episode row stretched
+          // across the full iPad width is unreadable. Phones are
+          // untouched (the frame only applies above 860 pt).
+          return ContentFrame(
+            maxWidth: 860,
+            child: ListView(
             padding: const EdgeInsets.only(bottom: 110),
             children: <Widget>[
               _PosterHero(
@@ -1066,6 +1073,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 onToggleDownload: _toggleDownload,
               ),
             ],
+            ),
           );
         },
       ),
@@ -1091,8 +1099,10 @@ class _PosterHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 0.2.34: a taller banner on a tablet, so the poster does not look
+    // stretched across a 860 pt column.
     return SizedBox(
-      height: 300,
+      height: isWideScreen(context) ? 400 : 300,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[

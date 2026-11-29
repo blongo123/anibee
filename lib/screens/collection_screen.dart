@@ -245,9 +245,12 @@ class _CollectionScreenState extends State<CollectionScreen> {
                       child: GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
+                        // 0.2.34: the poster WIDTH drives the column
+                        // count — a phone keeps 3, an iPad gets 5–7,
+                        // instead of three giant posters per row.
                         gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 132,
                               mainAxisSpacing: 16,
                               crossAxisSpacing: 12,
                               childAspectRatio: 0.62,

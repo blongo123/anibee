@@ -18,6 +18,7 @@ import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
+import 'widgets/adaptive.dart';
 import 'widgets/glass_nav.dart';
 import 'widgets/page_route.dart';
 
@@ -226,10 +227,7 @@ class _AppShellState extends State<AppShell> {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color accent = Theme.of(context).colorScheme.primary;
 
-    return Scaffold(
-      body: Stack(
-        children: <Widget>[
-          IndexedStack(
+    final Widget tabs = IndexedStack(
             index: _tab,
             children: <Widget>[
               _TabFade(
@@ -280,7 +278,35 @@ class _AppShellState extends State<AppShell> {
                 ),
               ),
             ],
-          ),
+          );
+
+    // 0.2.34: tablet / wide-screen layout — the five destinations move
+    // to a side rail on the left and the tab content sits centred in a
+    // readable column, instead of the phone's bottom pill with content
+    // running edge to edge. Portrait AND landscape use the same rule
+    // (it is driven by width, so a phone held sideways keeps the pill).
+    if (isWideScreen(context)) {
+      return Scaffold(
+        body: Row(
+          children: <Widget>[
+            SideNavRail(
+              currentIndex: _tab,
+              onTap: (int i) => setState(() => _tab = i),
+              accent: accent,
+              isDark: isDark,
+            ),
+            Expanded(
+              child: ContentFrame(maxWidth: 1000, child: tabs),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      body: Stack(
+        children: <Widget>[
+          tabs,
           // 0.2.16: hide the nav pill entirely while the keyboard is
           // open. The Scaffold resizes for the keyboard, so the
           // bottom-Positioned pill used to ride up and sit ON TOP of

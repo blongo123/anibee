@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:liquid_glass_bottom_nav/liquid_glass_bottom_nav.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
 
+import 'app_logo.dart';
 import 'reicon_icon.dart';
 
 /// The bottom navigation pill — the ONLY liquid-glass surface in the app.
@@ -277,6 +278,123 @@ class GlassNavBar extends StatelessWidget {
       child: BackdropFilter(
         filter: filter,
         child: pill,
+      ),
+    );
+  }
+}
+
+/// The tablet / wide-screen navigation (0.2.34): the same five
+/// destinations as the bottom pill, as a vertical rail down the left
+/// edge — the shape an iPad expects, instead of a phone pill stretched
+/// across 1000 pt. Active destination = accent-tinted rounded tile.
+class SideNavRail extends StatelessWidget {
+  const SideNavRail({
+    super.key,
+    required this.currentIndex,
+    required this.onTap,
+    required this.accent,
+    required this.isDark,
+  });
+
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+  final Color accent;
+  final bool isDark;
+
+  /// Width of the rail; the tab area takes everything else.
+  static const double width = 96;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color surface = isDark ? const Color(0xFF12121A) : Colors.white;
+    return Container(
+      width: width,
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border(
+          right: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.07)
+                : Colors.black.withValues(alpha: 0.07),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        right: false,
+        child: Column(
+          children: <Widget>[
+            const SizedBox(height: 22),
+            AppLogo(size: 36, borderRadius: 10),
+            const SizedBox(height: 20),
+            for (int i = 0; i < GlassNavBar._items.length; i++)
+              _RailButton(
+                item: GlassNavBar._items[i],
+                selected: i == currentIndex,
+                accent: accent,
+                isDark: isDark,
+                onTap: () => onTap(i),
+              ),
+            const Spacer(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One destination in the side rail: icon over a small label, on an
+/// accent-tinted tile when it is the current tab.
+class _RailButton extends StatelessWidget {
+  const _RailButton({
+    required this.item,
+    required this.selected,
+    required this.accent,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  final _NavItem item;
+  final bool selected;
+  final Color accent;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color = selected
+        ? accent
+        : (isDark ? const Color(0xFFC7C7D1) : const Color(0xFF6E6E80));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? accent.withValues(alpha: isDark ? 0.18 : 0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ReiconIcon(item.icon, size: 22, color: color),
+              const SizedBox(height: 4),
+              Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 10,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

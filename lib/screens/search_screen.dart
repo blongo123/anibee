@@ -526,8 +526,10 @@ class _SearchScreenState extends State<SearchScreen> {
           child: GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
+            // 0.2.34: width-driven columns (3 on a phone, more on a
+            // tablet) — same poster size everywhere.
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 132,
               mainAxisSpacing: 16,
               crossAxisSpacing: 12,
               childAspectRatio: 0.62,
