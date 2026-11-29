@@ -844,9 +844,8 @@ class AniListService {
 
   /// Extra facts for the detail page's overview (0.2.35) — banner art,
   /// status, format, duration, studios, favourite / member counts.
-  /// AniList has no likes/dislikes, so the numbers the stats card
-  /// shows come from MAL (see MalStatsService); this is the part of
-  /// the reference sites' layout that AniList does have. Null on any
+  /// Alongside [statsFor] (the likes / dislikes / views card) this is
+  /// everything AniList can tell the page about one entry. Null on any
   /// failure — the page simply shows fewer facts.
   Future<MediaDetails?> mediaDetails(int anilistId) async {
     final String q =
@@ -860,6 +859,25 @@ class AniListService {
     );
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
     return media == null ? null : MediaDetails.fromMedia(media);
+  }
+
+  /// The stats block on the detail page (0.2.36): AniList's own
+  /// numbers — favourites, popularity and the full score
+  /// distribution — instead of a second service. One public GraphQL
+  /// query, no key. Null on any failure, so the card simply hides.
+  Future<AnimeStats?> statsFor(int anilistId) async {
+    final String q =
+        '{Media(id:$anilistId,type:ANIME){favourites popularity'
+        ' averageScore meanScore trending'
+        ' stats{scoreDistribution{score amount}'
+        ' statusDistribution{status amount}}}}';
+    final Map<String, dynamic>? data = await _postSafe(
+      q,
+      const <String, Object?>{
+      },
+    );
+    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    return media == null ? null : AnimeStats.fromMedia(media);
   }
 
   /// "More like this" (0.2.35): AniList's own recommendations for one
@@ -1507,6 +1525,115 @@ class MediaDetails {
           if (node is Map<String, dynamic> && node['name'] is String)
             node['name'] as String,
       ],
+    );
+  }
+}
+
+/// The detail page's stats block, from AniList (0.2.36).
+///
+/// AniList has no like/dislike counter, so the split comes from its own
+/// score distribution — ratings of 70–100 count as a like, 10–30 as a
+/// dislike — while favourites and popularity are reported as-is:
+/// [favourites] is the number of users who favourited the title and
+/// [popularity] the number with it on a list. [score] is AniList's
+/// average score scaled to 0–10, so it reads the same as before.
+class AnimeStats {
+  const AnimeStats({
+    this.favourites = 0,
+    this.popularity = 0,
+    this.score = 0,
+    this.meanScore = 0,
+    this.trending = 0,
+    this.likes = 0,
+    this.dislikes = 0,
+    this.votes = 0,
+    this.watching = 0,
+    this.completed = 0,
+    this.dropped = 0,
+    this.planToWatch = 0,
+    this.onHold = 0,
+  });
+
+  /// AniList users who favourited the title.
+  final int favourites;
+
+  /// AniList users who have the title on a list.
+  final int popularity;
+
+  /// AniList average score, 0–10 (0 = not enough ratings yet).
+  final double score;
+  final double meanScore;
+
+  /// Users watching it right now (AniList trending).
+  final int trending;
+
+  /// Ratings of 70–100 (likes), 10–30 (dislikes), and every rating cast.
+  final int likes;
+  final int dislikes;
+  final int votes;
+
+  final int watching;
+  final int completed;
+  final int dropped;
+  final int planToWatch;
+  final int onHold;
+
+  /// People watching or finished — the "views" number on the card.
+  int get views => watching + completed;
+
+  /// Share of the ratings that are likes, 0 when nobody rated yet.
+  double get likeRatio => votes <= 0 ? 0 : likes / votes;
+
+  /// Build from one AniList media node (`statsFor`'s query). Tolerates
+  /// missing fields and unknown distribution keys. Pure.
+  static AnimeStats fromMedia(Map<String, dynamic> m) {
+    final Map<String, dynamic>? stats =
+        m['stats'] as Map<String, dynamic>?;
+    int likes = 0;
+    int dislikes = 0;
+    int votes = 0;
+    final List<dynamic> scores =
+        (stats?['scoreDistribution'] as List<dynamic>?) ?? <dynamic>[];
+    for (final dynamic raw in scores) {
+      if (raw is! Map<String, dynamic>) continue;
+      final int score = (raw['score'] as num?)?.toInt() ?? 0;
+      final int amount = (raw['amount'] as num?)?.toInt() ?? 0;
+      if (score <= 0 || amount <= 0) continue;
+      votes += amount;
+      if (score >= 70) {
+        likes += amount;
+      } else if (score <= 30) {
+        dislikes += amount;
+      }
+    }
+    int byStatus(String status) {
+      final List<dynamic> list =
+          (stats?['statusDistribution'] as List<dynamic>?) ?? <dynamic>[];
+      for (final dynamic raw in list) {
+        if (raw is! Map<String, dynamic>) continue;
+        if (raw['status'] == status) {
+          return (raw['amount'] as num?)?.toInt() ?? 0;
+        }
+      }
+      return 0;
+    }
+
+    final int average = (m['averageScore'] as num?)?.toInt() ?? 0;
+    final int mean = (m['meanScore'] as num?)?.toInt() ?? 0;
+    return AnimeStats(
+      favourites: (m['favourites'] as num?)?.toInt() ?? 0,
+      popularity: (m['popularity'] as num?)?.toInt() ?? 0,
+      score: average > 0 ? average / 10 : 0,
+      meanScore: mean > 0 ? mean / 10 : 0,
+      trending: (m['trending'] as num?)?.toInt() ?? 0,
+      likes: likes,
+      dislikes: dislikes,
+      votes: votes,
+      watching: byStatus('CURRENT'),
+      completed: byStatus('COMPLETED'),
+      dropped: byStatus('DROPPED'),
+      planToWatch: byStatus('PLANNING'),
+      onHold: byStatus('PAUSED'),
     );
   }
 }

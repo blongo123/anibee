@@ -1,6 +1,5 @@
 import 'package:anibee/models.dart';
 import 'package:anibee/services/anilist_service.dart';
-import 'package:anibee/services/mal_stats_service.dart';
 import 'package:anibee/widgets/detail_sections.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,16 +46,16 @@ void main() {
     });
   });
 
-  testWidgets('stats card shows likes, dislikes and views from MAL', (
+  testWidgets('stats card shows likes, dislikes and views from AniList', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
       _host(
-        MalStatsCard(
+        StatsCard(
           accent: const Color(0xFF7C5CFF),
-          stats: const MalStats(
-            members: 2500000,
-            favorites: 42000,
+          stats: const AnimeStats(
+            popularity: 2500000,
+            favourites: 42000,
             watching: 120000,
             completed: 800000,
             likes: 800000,
@@ -78,7 +77,7 @@ void main() {
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
-      _host(const MalStatsCard(stats: null, accent: Colors.purple)),
+      _host(const StatsCard(stats: null, accent: Colors.purple)),
     );
     expect(find.text('LIKES'), findsNothing);
   });

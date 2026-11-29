@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/anilist_service.dart';
-import '../services/mal_stats_service.dart';
 import '../theme.dart';
 import 'poster.dart';
 
@@ -10,7 +9,7 @@ import 'poster.dart';
 /// streaming reference sites (animetsu) show above and below the
 /// episode list:
 ///
-///  * [MalStatsCard] — likes / dislikes / views, from MyAnimeList.
+///  * [StatsCard] — likes / dislikes / views, from AniList.
 ///  * [OverviewMeta] — status · format · episodes · duration · studio ·
 ///    source, as one quiet chip line under the overview.
 ///  * [RelatedSection] — the whole title family in RELEASE order
@@ -79,17 +78,18 @@ String statusLabel(String? status) {
 }
 
 /// Likes / dislikes / views, animetsu-style: one card, a split bar and
-/// three numbers. [stats] null = still loading (or MAL had nothing),
+/// three numbers. [stats] null = still loading (or AniList had nothing),
 /// which renders a quiet placeholder instead of a broken layout.
-class MalStatsCard extends StatelessWidget {
-  const MalStatsCard({
+class StatsCard extends StatelessWidget {
+  const StatsCard({
     super.key,
     required this.stats,
     required this.accent,
     this.loading = false,
   });
 
-  final MalStats? stats;
+  /// AniList stats, null while loading (or when AniList had none).
+  final AnimeStats? stats;
   final Color accent;
   final bool loading;
 
@@ -100,7 +100,7 @@ class MalStatsCard extends StatelessWidget {
         isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     final Color secondary =
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
-    final MalStats? s = stats;
+    final AnimeStats? s = stats;
     if (s == null) {
       if (!loading) return const SizedBox.shrink();
       return Container(
@@ -184,8 +184,9 @@ class MalStatsCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'From MyAnimeList · ${compactCount(s.members)} members · '
-            '${compactCount(s.votes)} ratings'
+            'From AniList · ${compactCount(s.popularity)} members · '
+            '${compactCount(s.votes)} ratings · '
+            '${compactCount(s.favourites)} favourites'
             '${s.score > 0 ? ' · score ${s.score.toStringAsFixed(2)}' : ''}',
             style: TextStyle(color: secondary, fontSize: 11),
           ),

@@ -8,7 +8,6 @@ import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
 import '../services/app_services.dart';
 import '../services/kitsu_episodes.dart';
-import '../services/mal_stats_service.dart';
 import '../services/miruro_resolver.dart';
 import '../settings_store.dart';
 import '../theme.dart';
@@ -76,10 +75,10 @@ class _DetailScreenState extends State<DetailScreen> {
   /// best-effort and independent: a failure leaves the page with the
   /// blocks it already had, never an error state.
   ///
-  ///  * [MalStats] — likes / dislikes / views from MyAnimeList.
+  ///  * [AnimeStats] — likes / dislikes / views from AniList.
   ///  * [MediaDetails] — banner, studio, duration, source (AniList).
   ///  * [_similar] — "More like this" (AniList recommendations).
-  MalStats? _stats;
+  AnimeStats? _stats;
   bool _statsLoading = false;
   MediaDetails? _details;
   List<Anime> _similar = const <Anime>[];
@@ -269,10 +268,10 @@ class _DetailScreenState extends State<DetailScreen> {
     });
   }
 
-  /// MAL stats + overview facts + "more like this" (0.2.35).
+  /// AniList stats + overview facts + "more like this" (0.2.35).
   ///
   /// The detail page shows what the streaming reference sites show:
-  /// likes / dislikes / views (MAL), an overview block (AniList), a
+  /// likes / dislikes / views (AniList), an overview block (AniList), a
   /// release-ordered RELATED list (already fetched by _loadSeasons)
   /// and a MORE LIKE THIS row. Each piece is independent and
   /// best-effort — a dead Jikan or AniList call leaves the page
@@ -288,27 +287,15 @@ class _DetailScreenState extends State<DetailScreen> {
     if (!mounted || _anime.anilistId != anilistId) return;
     if (details != null) setState(() => _details = details);
 
-    // MAL needs a MAL id; search / catalogue entries often carry none.
-    int? malId = _anime.malId;
-    if (malId == null) {
-      final Anime? full = await _services.anilist.mediaById(anilistId);
-      malId = full?.malId;
-      if (malId != null && mounted && _anime.anilistId == anilistId) {
-        setState(() => _anime = _anime.copyWith(malId: malId));
-      }
-    }
-    if (malId != null) {
-      if (mounted) setState(() => _statsLoading = true);
-      final MalStats? stats = await _services.malStats.forMalId(malId);
-      // The guard is the entry id, never the object: resolving the
-      // MAL id above replaces _anime via copyWith, so an identity
-      // check would silently drop the stats it just fetched.
-      if (mounted && _anime.anilistId == anilistId) {
-        setState(() {
-          _stats = stats;
-          _statsLoading = false;
-        });
-      }
+    // 0.2.36: the stats come from AniList itself — one query on the
+    // id we already have, no MAL account, no second service.
+    if (mounted) setState(() => _statsLoading = true);
+    final AnimeStats? stats = await _services.anilist.statsFor(anilistId);
+    if (mounted && _anime.anilistId == anilistId) {
+      setState(() {
+        _stats = stats;
+        _statsLoading = false;
+      });
     }
 
     if (mounted) setState(() => _similarLoading = true);
@@ -355,7 +342,7 @@ class _DetailScreenState extends State<DetailScreen> {
       );
       _episodes = mockEpisodes(next);
       _selectingSeason = false;
-      // 0.2.35: a new entry has its own MAL stats, overview and
+      // 0.2.35: a new entry has its own AniList stats, overview and
       // recommendations — drop the old ones instead of showing the
       // previous season's numbers.
       _stats = null;
@@ -625,8 +612,8 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  /// The big score next to the title: MAL's 0–10 mean when the stats
-  /// arrived, else AniList's 0–5 stars scaled to it.
+  /// The big score next to the title: AniList's average score when
+  /// the stats arrived, else the 0–5 stars scaled to 10.
   String _scoreLabel() {
     final double mal = _stats?.score ?? 0;
     if (mal > 0) return '${mal.toStringAsFixed(2)} / 10';
@@ -806,7 +793,7 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
               // 0.2.35: likes / dislikes / views (MyAnimeList), the
               // block the reference sites put right under the title.
-              MalStatsCard(
+              StatsCard(
                 stats: _stats,
                 accent: accent,
                 loading: _statsLoading,
