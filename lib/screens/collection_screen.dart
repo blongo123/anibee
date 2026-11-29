@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
 
@@ -101,6 +103,12 @@ class _CollectionScreenState extends State<CollectionScreen> {
       if (store.malConnected) {
         await services.pullMalList(store: store, force: force);
       }
+      // Push half (0.2.32): everything AniBee itself holds — a title
+      // added here, a move to Dropped, a finished episode — goes back
+      // out to AniList and MAL. Runs in the background so the grid is
+      // never held up by it; a round is capped in the service and the
+      // rest continue on the next sync.
+      unawaited(services.pushLocalLists(store: store));
     } catch (_) {
       // Best-effort: never surface a sync error on the Collection tab.
     } finally {

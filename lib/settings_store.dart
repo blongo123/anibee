@@ -443,6 +443,13 @@ class SettingsStore extends ChangeNotifier {
   /// pull. 0 = never synced.
   int lastMalSyncAt = 0;
 
+  /// Last status each service reported, keyed `service:canonical-key`
+  /// (0.2.32). The PUSH half of the sync compares AniBee's
+  /// status against this to decide what still has to be sent, so a
+  /// steady state costs no requests and a full library is never
+  /// re-uploaded on every open.
+  Map<String, String> remoteStatus = <String, String>{};
+
   /// AniList-synced library (0.2.11): titles pulled from the user's
   /// AniList list that are not in the bundled catalogue, keyed by
   /// anime id. Collection merges these with the catalogue.
@@ -604,6 +611,16 @@ class SettingsStore extends ChangeNotifier {
     }
     lastAnilistSyncAt = _prefs.getInt('anilist_last_sync') ?? 0;
     lastMalSyncAt = _prefs.getInt('mal_last_sync') ?? 0;
+    final String? remoteJson = _prefs.getString('remote_status');
+    if (remoteJson != null && remoteJson.isNotEmpty) {
+      try {
+        remoteStatus = (jsonDecode(remoteJson) as Map<String, dynamic>).map(
+          (String k, dynamic v) => MapEntry(k, v.toString()),
+        );
+      } catch (_) {
+        remoteStatus = <String, String>{};
+      }
+    }
     final String? syncedJson = _prefs.getString('synced_anime');
     if (syncedJson != null) {
       try {
@@ -1019,6 +1036,21 @@ class SettingsStore extends ChangeNotifier {
     await _save('mal_last_sync', millis);
   }
 
+  /// What a service last reported for one title (0.2.32).
+  String? remoteStatusFor(String service, String key) {
+    return remoteStatus['$service:$key'];
+  }
+
+  /// Record what a service reports / has accepted for one title.
+  void markRemoteStatus(String service, String key, String status) {
+    remoteStatus['$service:$key'] = status;
+  }
+
+  /// Persist [remoteStatus] after a push round.
+  Future<void> saveRemoteStatus() async {
+    await _prefs.setString('remote_status', jsonEncode(remoteStatus));
+  }
+
   /// Keep the metadata of a title the user just listed.
   ///
   /// Collection renders the bundled catalogue merged with
@@ -1055,6 +1087,7 @@ class SettingsStore extends ChangeNotifier {
   Future<int> applyPulledList(
     Iterable<PulledListEntry> entries, {
     bool overwriteStatus = true,
+    String? remote,
   }) async {
     final Set<String> catalogueKeys = <String>{
       for (final Anime a in mockCatalogue()) keyFor(a),
@@ -1083,6 +1116,9 @@ class SettingsStore extends ChangeNotifier {
       if (!catalogueKeys.contains(key)) {
         syncedAnime[anime.id] = anime;
       }
+      // Remember what the service itself said, so the push half knows
+      // this title is already in step and does not re-upload it.
+      if (remote != null) remoteStatus['$remote:$key'] = entry.status;
       applied++;
     }
     await _saveListStatus();
@@ -1097,6 +1133,7 @@ class SettingsStore extends ChangeNotifier {
         ),
       ),
     );
+    await saveRemoteStatus();
     notifyListeners();
     return applied;
   }

@@ -15,6 +15,12 @@ import 'miruro_resolver.dart';
 import 'oauth_service.dart';
 import 'provider_config.dart';
 
+/// How many list entries one push round may send (0.2.32). The sync
+/// runs both ways on every Collection open; a library that is out of
+/// step is uploaded in capped batches so a first sync cannot stall the
+/// app or burn an AniList / MAL rate limit in one go.
+const int kMaxListPushPerRun = 40;
+
 /// All M2 services, created once in main() and passed down through
 /// AppShell so screens never construct their own clients.
 class AppServices {
@@ -211,19 +217,20 @@ class AppServices {
     int? progress,
   }) async {
     if (store.anilistConnected && anime.anilistId != null) {
-      final String anilistStatus = switch (status) {
-        'finished' => 'COMPLETED',
-        'plan' => 'PLANNING',
-        'dropped' => 'DROPPED',
-        'paused' => 'PAUSED',
-        _ => 'CURRENT',
-      };
-      await anilist.saveListEntry(
+      final bool ok = await anilist.saveListEntry(
         store.anilistToken!,
         anime.anilistId!,
-        anilistStatus,
+        anilistListStatus(status),
         progress: progress,
       );
+      if (ok) {
+        store.markRemoteStatus(
+          'anilist',
+          SettingsStore.keyFor(anime),
+          status,
+        );
+        await store.saveRemoteStatus();
+      }
     }
     if (store.malConnected) {
       int? malId = anime.malId;
@@ -236,16 +243,17 @@ class AppServices {
         }
       }
       if (malId != null) {
-        final String malStatus = switch (status) {
-          'finished' => 'completed',
-          'plan' => 'plan_to_watch',
-          'dropped' => 'dropped',
-          'paused' => 'on_hold',
-          _ => 'watching',
-        };
-        await _malWithRefresh(store, (String token) async {
-          await oauth.malSaveListStatus(token, malId!, malStatus);
+        final bool ok = await _malWithRefresh(store, (String token) async {
+          await oauth.malSaveListStatus(
+            token,
+            malId!,
+            malListStatus(status),
+          );
         });
+        if (ok) {
+          store.markRemoteStatus('mal', SettingsStore.keyFor(anime), status);
+          await store.saveRemoteStatus();
+        }
       }
     }
   }
@@ -294,7 +302,7 @@ class AppServices {
           status: anilistStatusToList(entry.status),
           progress: entry.progress,
         ),
-    ]);
+    ], remote: 'anilist');
     await store.setLastAnilistSyncAt(
       DateTime.now().millisecondsSinceEpoch,
     );
@@ -321,6 +329,47 @@ class AppServices {
       'on_hold' => 'paused',
       _ => 'watching',
     };
+  }
+
+  /// Local Collection status → AniList list status (push half).
+  static String anilistListStatus(String status) {
+    return switch (status) {
+      'finished' => 'COMPLETED',
+      'plan' => 'PLANNING',
+      'dropped' => 'DROPPED',
+      'paused' => 'PAUSED',
+      _ => 'CURRENT',
+    };
+  }
+
+  /// Local Collection status → MAL list status (push half).
+  static String malListStatus(String status) {
+    return switch (status) {
+      'finished' => 'completed',
+      'plan' => 'plan_to_watch',
+      'dropped' => 'dropped',
+      'paused' => 'on_hold',
+      _ => 'watching',
+    };
+  }
+
+  /// The statuses AniBee can hold. Anything else in the map (a stale
+  /// pre-0.2.18 key, a junk value) is never pushed.
+  static const Set<String> _localStatuses = <String>{
+    'watching',
+    'finished',
+    'plan',
+    'dropped',
+    'paused',
+  };
+
+  /// AniList id from a canonical list key ('al:918'). Legacy
+  /// 'anilist-918' keys are read the same way; anything else is null.
+  static int? _anilistIdFromKey(String key) {
+    if (key.startsWith('al:')) return int.tryParse(key.substring(3));
+    final RegExpMatch? m = RegExp(r'^anilist-(\d+)$').firstMatch(key);
+    if (m != null) return int.tryParse(m.group(1)!);
+    return null;
   }
 
   /// MAL sync, PULL half (0.2.32): fetch the user's MAL list and fill
@@ -367,7 +416,7 @@ class AppServices {
           status: malStatusToList(e.status),
           progress: e.progress,
         ),
-    ], overwriteStatus: false);
+    ], overwriteStatus: false, remote: 'mal');
     await store.setLastMalSyncAt(DateTime.now().millisecondsSinceEpoch);
     return merged;
   }
@@ -388,6 +437,83 @@ class AppServices {
       posterUrl: e.posterUrl,
       gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
     );
+  }
+
+  /// Sync, PUSH half (0.2.32): send AniBee's own lists to BOTH
+  /// services, so a title you add or move here (Watching → Dropped,
+  /// bookmarked, finished, on hold) lands on AniList and MAL as well.
+  ///
+  /// Only entries whose status differs from what that service last
+  /// reported are sent — [SettingsStore.remoteStatusFor] is filled by
+  /// the pulls and by every successful push — so a library that is
+  /// already in step costs no requests at all. A round stops after
+  /// [maxPerRun] writes and the rest continue on the next sync.
+  ///
+  /// A title is only sent to a service that knows its id: an
+  /// AniList-sourced show goes to both (its MAL id comes from AniList),
+  /// a MAL-only show goes to MAL. Nothing is ever removed remotely.
+  /// Best-effort — per-title failures are skipped, never thrown.
+  Future<int> pushLocalLists({
+    required SettingsStore store,
+    int maxPerRun = kMaxListPushPerRun,
+  }) async {
+    final bool toAnilist = store.anilistConnected;
+    final bool toMal = store.malConnected;
+    if (!toAnilist && !toMal) return 0;
+    final String? anilistToken = store.anilistToken;
+    // Resolve the ids of every local key once, from the catalogue + the
+    // synced library (a title seen only in a store key is still pushed
+    // to AniList, whose id the key itself carries).
+    final Map<String, Anime> byKey = <String, Anime>{};
+    for (final Anime a in <Anime>[
+      ...mockCatalogue(),
+      ...store.syncedAnimeList,
+    ]) {
+      byKey[SettingsStore.keyFor(a)] = a;
+    }
+    int pushed = 0;
+    for (final MapEntry<String, String> entry in store.listStatus.entries
+        .toList()) {
+      if (pushed >= maxPerRun) break;
+      final String key = entry.key;
+      final String status = entry.value;
+      if (!_localStatuses.contains(status)) continue;
+      final Anime? anime = byKey[key];
+      final int? anilistId = anime?.anilistId ?? _anilistIdFromKey(key);
+      final int? malId = anime?.malId;
+      if (toAnilist &&
+          anilistToken != null &&
+          anilistId != null &&
+          store.remoteStatusFor('anilist', key) != status) {
+        final bool ok = await anilist.saveListEntry(
+          anilistToken,
+          anilistId,
+          anilistListStatus(status),
+        );
+        if (ok) {
+          store.markRemoteStatus('anilist', key, status);
+          pushed++;
+        }
+      }
+      if (pushed >= maxPerRun) break;
+      if (toMal &&
+          malId != null &&
+          store.remoteStatusFor('mal', key) != status) {
+        final bool ok = await _malWithRefresh(store, (String token) async {
+          await oauth.malSaveListStatus(
+            token,
+            malId,
+            malListStatus(status),
+          );
+        });
+        if (ok) {
+          store.markRemoteStatus('mal', key, status);
+          pushed++;
+        }
+      }
+    }
+    if (pushed > 0) await store.saveRemoteStatus();
+    return pushed;
   }
 
   /// Run a MAL call with a fresh token (refresh when expired).
