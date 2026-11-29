@@ -1,0 +1,36 @@
+name: apply-047
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Assemble patch
+        run: |
+          set -euo pipefail
+          : > /tmp/p47.gz
+          for i in 00 01 02 03 04 05 06 07 08; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p47c_$i" >> /tmp/p47.gz
+          done
+          gzip -t /tmp/p47.gz
+          gzip -dc /tmp/p47.gz > /tmp/p47.patch
+          echo "2dad12731ab65d8ce714f512db8e57c4c83033d72e911c4e752a6827456ab03d  /tmp/p47.patch" | sha256sum -c -
+
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "anibee-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git apply --index --whitespace=nowarn /tmp/p47.patch
+          git commit -m "Release 0.2.47: YouTube-style mini player, drag-down hand-off, restartable episode"
+          git push origin HEAD:main
