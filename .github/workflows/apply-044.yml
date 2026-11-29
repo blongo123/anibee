@@ -1,0 +1,38 @@
+name: Apply 0.2.44
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/blongo123/anibee/lists-import
+          rm -f /tmp/p44.gz /tmp/p44.patch
+          for f in p44c_00 p44c_01 p44c_02 p44c_03 p44c_04 p44c_05 p44c_06 p44c_07 p44c_08 p44c_09 p44c_10 p44c_11 p44c_12; do
+            curl -fsSL "$base/$f" >> /tmp/p44.gz
+          done
+          gzip -t /tmp/p44.gz
+          gzip -dc /tmp/p44.gz > /tmp/p44.patch
+          echo "422a25c4125f3e9c45d7d648717882401c68bc9862bd5e1f7bffe85327aa234d  /tmp/p44.patch" | sha256sum -c -
+          wc -c /tmp/p44.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p44.patch
+          git commit -m "0.2.44: one document per family branch, honest failure state, all formats in Related"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
