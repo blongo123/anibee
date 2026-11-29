@@ -1,21 +1,23 @@
 name: Apply list import (one-shot)
 
-# 0.2.33 — five user-requested fixes, applied to main as ONE verified
+# 0.2.34 — tablet / wide-screen layout, applied to main as ONE verified
 # patch and then built by the iOS workflow:
-#   * Collection list cards: thumbnail + name only (no "Ep N · Mmin
-#     left" — that stays on Continue Watching), and the artwork is a
-#     real still from the episode the user is on.
-#   * SEASONS row: every entry of the family — seasons, MOVIE, OVA,
-#     SPECIAL, ONA — in RELEASE order, as thumbnail cards.
-#   * Synopsis: HTML/entities/source-credit lines stripped, five lines
-#     with "•••" to read the rest and a tap below to fold it back.
-#   * SUB / DUB switches immediately, on the same server.
+#   * Poster grids are width-driven: 3 columns on a phone, 6 in iPad
+#     portrait, 8 in iPad landscape — the cards stay phone-sized
+#     instead of growing.
+#   * Side navigation rail on wide screens (portrait AND landscape)
+#     instead of the phone's bottom pill; the pill is untouched on
+#     phones.
+#   * Text-heavy pages (Detail, and every tab) sit in a centred column
+#     capped at a readable width instead of running edge to edge.
+#   * A taller Detail banner on tablets.
+# Plus test/tablet_layout_test.dart, which pins the column counts, the
+# rail width and the width cap.
 #
-# The patch travels as four gzip chunks (c00..c03, binary) on this
-# helper branch: this hub only accepts small text payloads. The run
-# reassembles them, checks the SHA-256 of the result, applies it to
-# main and commits. A corrupt or partial chunk fails before main is
-# touched.
+# The patch travels as two gzip chunks (t00, t01, binary) on this helper
+# branch: this hub only accepts small text payloads. The run reassembles
+# them, checks the SHA-256, applies to main and commits. A corrupt or
+# partial chunk fails before main is touched.
 
 on:
   push:
@@ -40,11 +42,11 @@ jobs:
       - name: Reassemble and verify the patch
         run: |
           : > all.patch.gz
-          for f in c00 c01 c02 c03; do
+          for f in t00 t01; do
             git show "origin/lists-import:$f" >> all.patch.gz
           done
           gunzip -c all.patch.gz > all.patch
-          echo "581d7b6b3671a518fd9c803860a22066ba792cb01bea810ae6b36bb20c3e2f28  all.patch" | sha256sum -c
+          echo "cf19c9c39c9031ae67bcadd82f467c819ea6ca2a2ba381164558135b01111b42  all.patch" | sha256sum -c
           wc -c all.patch
 
       - name: Apply the patch
@@ -56,6 +58,6 @@ jobs:
         run: |
           git config user.name "AniBee patch bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add lib pubspec.yaml
-          git commit -m "Lists, seasons, synopsis, audio: episode stills in list cards, full seasons row in release order, clean synopsis with expand, instant SUB/DUB (0.2.33)"
+          git add lib test pubspec.yaml
+          git commit -m "Tablet layout: side nav rail, width-driven poster grids, readable content width (0.2.34)"
           git push origin HEAD:main
