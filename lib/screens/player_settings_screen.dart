@@ -99,6 +99,19 @@ class PlayerSettingsScreen extends StatelessWidget {
                     onTap: () => _pickSubtitleLanguage(context),
                   ),
                   const SettingsDivider(),
+                  // 0.2.35: dub playback keeps its captions when this is
+                  // on (an English caption track is selected for the
+                  // dub); off = no subtitles on a dub, as before.
+                  SettingsTile(
+                    title: 'Subtitles on dub',
+                    subtitle: 'Keep captions while the audio is English',
+                    trailing: Switch(
+                      value: store.subsOnDub,
+                      activeThumbColor: Theme.of(context).colorScheme.primary,
+                      onChanged: (bool value) => store.setSubsOnDub(value),
+                    ),
+                  ),
+                  const SettingsDivider(),
                   SettingsTile(
                     title: 'Font',
                     trailing: Text(

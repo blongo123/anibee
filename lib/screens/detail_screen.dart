@@ -8,10 +8,12 @@ import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
 import '../services/app_services.dart';
 import '../services/kitsu_episodes.dart';
+import '../services/mal_stats_service.dart';
 import '../services/miruro_resolver.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/adaptive.dart';
+import '../widgets/detail_sections.dart';
 import '../widgets/episode_list.dart';
 import '../widgets/page_route.dart';
 import '../widgets/poster.dart';
@@ -70,6 +72,19 @@ class _DetailScreenState extends State<DetailScreen> {
   List<SeasonInfo> _seasons = <SeasonInfo>[];
   bool _selectingSeason = false;
 
+  /// 0.2.35 — the overhauled page's extra data. All three are
+  /// best-effort and independent: a failure leaves the page with the
+  /// blocks it already had, never an error state.
+  ///
+  ///  * [MalStats] — likes / dislikes / views from MyAnimeList.
+  ///  * [MediaDetails] — banner, studio, duration, source (AniList).
+  ///  * [_similar] — "More like this" (AniList recommendations).
+  MalStats? _stats;
+  bool _statsLoading = false;
+  MediaDetails? _details;
+  List<Anime> _similar = const <Anime>[];
+  bool _similarLoading = false;
+
   /// In-flight season-chain load (0.2.30): autoPlay waits for it
   /// so the season number is attached before resolving.
   Future<void>? _seasonsFuture;
@@ -92,6 +107,7 @@ class _DetailScreenState extends State<DetailScreen> {
     _episodes = mockEpisodes(_anime);
     unawaited(_loadDetails());
     _seasonsFuture = _loadSeasons();
+    unawaited(_loadExtras());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
     if (widget.autoPlay) {
@@ -253,6 +269,63 @@ class _DetailScreenState extends State<DetailScreen> {
     });
   }
 
+  /// MAL stats + overview facts + "more like this" (0.2.35).
+  ///
+  /// The detail page shows what the streaming reference sites show:
+  /// likes / dislikes / views (MAL), an overview block (AniList), a
+  /// release-ordered RELATED list (already fetched by _loadSeasons)
+  /// and a MORE LIKE THIS row. Each piece is independent and
+  /// best-effort — a dead Jikan or AniList call leaves the page
+  /// readable, never broken. Runs once per opened entry (and again
+  /// when the season selector switches entries).
+  Future<void> _loadExtras() async {
+    final int? anilistId =
+        _anime.anilistId ?? await _services.anilist.resolveId(_anime.title);
+    if (anilistId == null || !mounted) return;
+    final MediaDetails? details = await _services.anilist.mediaDetails(
+      anilistId,
+    );
+    if (!mounted || _anime.anilistId != anilistId) return;
+    if (details != null) setState(() => _details = details);
+
+    // MAL needs a MAL id; search / catalogue entries often carry none.
+    int? malId = _anime.malId;
+    if (malId == null) {
+      final Anime? full = await _services.anilist.mediaById(anilistId);
+      malId = full?.malId;
+      if (malId != null && mounted && _anime.anilistId == anilistId) {
+        setState(() => _anime = _anime.copyWith(malId: malId));
+      }
+    }
+    if (malId != null) {
+      if (mounted) setState(() => _statsLoading = true);
+      final MalStats? stats = await _services.malStats.forMalId(malId);
+      // The guard is the entry id, never the object: resolving the
+      // MAL id above replaces _anime via copyWith, so an identity
+      // check would silently drop the stats it just fetched.
+      if (mounted && _anime.anilistId == anilistId) {
+        setState(() {
+          _stats = stats;
+          _statsLoading = false;
+        });
+      }
+    }
+
+    if (mounted) setState(() => _similarLoading = true);
+    List<Anime> recs = await _services.anilist.recommendationsFor(anilistId);
+    if (recs.isEmpty) {
+      recs = await _services.anilist.similarByGenre(
+        _anime.genres,
+        excludeId: anilistId,
+      );
+    }
+    if (!mounted || _anime.anilistId != anilistId) return;
+    setState(() {
+      _similar = recs;
+      _similarLoading = false;
+    });
+  }
+
   /// Switch the episode list to another season: load that season's
   /// own AniList entry and rebuild the episodes through the existing
   /// path (mockEpisodes + the same resolver). The banner, title,
@@ -282,9 +355,16 @@ class _DetailScreenState extends State<DetailScreen> {
       );
       _episodes = mockEpisodes(next);
       _selectingSeason = false;
+      // 0.2.35: a new entry has its own MAL stats, overview and
+      // recommendations — drop the old ones instead of showing the
+      // previous season's numbers.
+      _stats = null;
+      _details = null;
+      _similar = const <Anime>[];
     });
     // The new season has its own episode thumbnails (0.2.9) and
     // its own real episode metadata from Kitsu (0.2.31).
+    unawaited(_loadExtras());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
   }
@@ -545,6 +625,31 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  /// The big score next to the title: MAL's 0–10 mean when the stats
+  /// arrived, else AniList's 0–5 stars scaled to it.
+  String _scoreLabel() {
+    final double mal = _stats?.score ?? 0;
+    if (mal > 0) return '${mal.toStringAsFixed(2)} / 10';
+    if (_anime.rating > 0) {
+      return '${(_anime.rating * 2).toStringAsFixed(1)} / 10';
+    }
+    return '—';
+  }
+
+  /// Status · format · year · episodes · runtime, as one thin line.
+  String _metaLine() {
+    final List<String> parts = <String>[
+      if (statusLabel(_details?.status).isNotEmpty)
+        statusLabel(_details?.status),
+      if (formatLabel(_details?.format ?? '').isNotEmpty)
+        formatLabel(_details?.format ?? ''),
+      if (_anime.year > 0) '${_anime.year}',
+      if (_anime.episodeCount > 0) '${_anime.episodeCount} eps',
+      if ((_details?.duration ?? 0) > 0) '${_details!.duration}m',
+    ];
+    return parts.isEmpty ? 'Anime' : parts.join(' • ');
+  }
+
   String _statusLabel(String? status) {
     switch (status) {
       case 'watching':
@@ -654,6 +759,7 @@ class _DetailScreenState extends State<DetailScreen> {
             children: <Widget>[
               _PosterHero(
                 anime: _anime,
+                bannerUrl: _details?.bannerUrl,
                 onBack: () => Navigator.of(context).pop(),
                 onToggleSaved: () => _store.toggleSaved(_anime),
                 saved: saved,
@@ -673,26 +779,23 @@ class _DetailScreenState extends State<DetailScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 child: Row(
                   children: <Widget>[
-                    Row(
-                      children: List<Widget>.generate(
-                        5,
-                        (int i) => Icon(
-                          Icons.star_rounded,
-                          size: 18,
-                          color: i < 4
-                              ? const Color(0xFFFFC531)
-                              : const Color(0xFF3A3A48),
-                        ),
+                    Icon(Icons.star_rounded, size: 18, color: accent),
+                    const SizedBox(width: 4),
+                    Text(
+                      _scoreLabel(),
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     // 0.2.17: the meta text is NOT fixed-width — on a
                     // narrow screen (and in the wide test font) the
                     // bare Text overflowed the row. Ellipsize it.
                     Flexible(
                       child: Text(
-                        '${_anime.rating} • ${_anime.year} • '
-                        '${_anime.episodeCount} eps • TV-13',
+                        _metaLine(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: secondaryText, fontSize: 12),
@@ -700,6 +803,13 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   ],
                 ),
+              ),
+              // 0.2.35: likes / dislikes / views (MyAnimeList), the
+              // block the reference sites put right under the title.
+              MalStatsCard(
+                stats: _stats,
+                accent: accent,
+                loading: _statsLoading,
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
@@ -826,9 +936,9 @@ class _DetailScreenState extends State<DetailScreen> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 22, 16, 8),
                 child: Text(
-                  'SYNOPSIS',
+                  'OVERVIEW',
                   style: TextStyle(
                     color: secondaryText,
                     fontSize: 12,
@@ -845,6 +955,12 @@ class _DetailScreenState extends State<DetailScreen> {
                   text: _anime.synopsis,
                   color: primaryText,
                 ),
+              ),
+              // 0.2.35: status / format / runtime / studio / source.
+              OverviewMeta(
+                details: _details,
+                anime: _anime,
+                accent: accent,
               ),
               // Server row (Anilili style, above the episodes list):
               // compact dropdown + SUB/DUB pill + connection status.
@@ -995,65 +1111,6 @@ class _DetailScreenState extends State<DetailScreen> {
                   ],
                 ),
               ),
-              // Season selector (0.2.8): only when the anime has
-              // more than one season (AniList SEQUEL/PREQUEL chain).
-              // Switching loads that season's own entry and its
-              // episodes through the existing path.
-              if (_seasons.length > 1)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Text(
-                            'SEASONS',
-                            style: TextStyle(
-                              color: secondaryText,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          if (_selectingSeason) ...<Widget>[
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 12,
-                              height: 12,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: accent,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      // 0.2.33: the whole family in RELEASE order —
-                      // seasons, movies, OVAs, specials, ONAs — as
-                      // thumbnail cards, the way the streaming sites
-                      // list them (Bakemonogatari: Movie, Movie, …).
-                      SizedBox(
-                        height: 92,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _seasons.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 8),
-                          itemBuilder: (BuildContext context, int i) {
-                            final SeasonInfo s = _seasons[i];
-                            return _SeasonTile(
-                              info: s,
-                              current: s.id == _anime.anilistId,
-                              accent: accent,
-                              onTap: () => _selectSeason(s),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               EpisodeSection(
                 // A new season is a new anime: reset the episode
                 // section's state (grid mode, range, highlight).
@@ -1071,6 +1128,36 @@ class _DetailScreenState extends State<DetailScreen> {
                   _openFullPlayer(episode: ep);
                 },
                 onToggleDownload: _toggleDownload,
+              ),
+              // 0.2.35: RELATED — the whole title family in RELEASE
+              // order (gotaku-style), not just the TV seasons: movies,
+              // OVAs, specials and ONAs sit where they came out, with
+              // their own titles, and tapping one opens it here.
+              RelatedSection(
+                entries: _seasons,
+                currentId: _anime.anilistId,
+                accent: accent,
+                busy: _selectingSeason,
+                onSelect: (SeasonInfo s) => unawaited(_selectSeason(s)),
+              ),
+              // 0.2.35: AniList recommendations, poster row.
+              MoreLikeThisSection(
+                items: _similar,
+                accent: accent,
+                loading: _similarLoading,
+                onOpen: (Anime a) {
+                  unawaited(
+                    Navigator.of(context).push(
+                      SmoothPageRoute<void>(
+                        builder: (BuildContext context) => DetailScreen(
+                          anime: a,
+                          store: _store,
+                          services: _services,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ],
             ),
@@ -1090,9 +1177,14 @@ class _PosterHero extends StatelessWidget {
     required this.onBack,
     required this.onToggleSaved,
     required this.saved,
+    this.bannerUrl,
   });
 
   final Anime anime;
+
+  /// 0.2.35: wide banner art when AniList has it (the reference sites
+  /// open on a landscape banner, not a stretched poster).
+  final String? bannerUrl;
   final VoidCallback onBack;
   final VoidCallback onToggleSaved;
   final bool saved;
@@ -1102,11 +1194,27 @@ class _PosterHero extends StatelessWidget {
     // 0.2.34: a taller banner on a tablet, so the poster does not look
     // stretched across a 860 pt column.
     return SizedBox(
-      height: isWideScreen(context) ? 400 : 300,
+      height: isWideScreen(context) ? 400 : 320,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          PosterArt(anime: anime, borderRadius: 0, showTitle: false),
+          if (bannerUrl != null)
+            Image.network(
+              bannerUrl!,
+              fit: BoxFit.cover,
+              errorBuilder:
+                  (
+                    BuildContext context,
+                    Object error,
+                    StackTrace? stackTrace,
+                  ) => PosterArt(
+                    anime: anime,
+                    borderRadius: 0,
+                    showTitle: false,
+                  ),
+            )
+          else
+            PosterArt(anime: anime, borderRadius: 0, showTitle: false),
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -1144,124 +1252,6 @@ class _PosterHero extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// One card of the SEASONS row (0.2.33): the entry's own cover art with
-/// its label — "Season 2", "Movie", "OVA", "Special" — and year, so a
-/// movie or an OVA between two seasons is visible at a glance instead
-/// of hiding behind a pill that only ever said "Season N".
-class _SeasonTile extends StatelessWidget {
-  const _SeasonTile({
-    required this.info,
-    required this.current,
-    required this.accent,
-    required this.onTap,
-  });
-
-  final SeasonInfo info;
-  final bool current;
-  final Color accent;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: SizedBox(
-        width: 140,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              Container(color: AppTheme.cardDark),
-              if (info.coverUrl != null)
-                Image.network(
-                  info.coverUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder:
-                      (
-                        BuildContext context,
-                        Object error,
-                        StackTrace? stackTrace,
-                      ) {
-                        return const SizedBox.shrink();
-                      },
-                ),
-              Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: <Color>[
-                      Colors.black.withValues(alpha: 0.05),
-                      Colors.black.withValues(alpha: 0.78),
-                    ],
-                  ),
-                  border: current
-                      ? Border.all(color: accent, width: 2)
-                      : null,
-                ),
-              ),
-              Positioned(
-                left: 8,
-                right: 8,
-                bottom: 6,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      info.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if ((info.year ?? 0) > 0)
-                      Text(
-                        '${info.year}',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (current)
-                Positioned(
-                  top: 6,
-                  left: 6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: const Text(
-                      'CURRENT',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 8,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }

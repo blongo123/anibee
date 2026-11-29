@@ -469,6 +469,13 @@ class SettingsStore extends ChangeNotifier {
   /// remembered here.
   String audioPreference = 'auto';
 
+  /// 0.2.35: keep subtitles while the audio is a dub. The player
+  /// applies this on every load and on every SUB/DUB switch: on = a
+  /// caption track is selected for dub playback too (used by people
+  /// who watch dubs with captions), off = dub plays with no
+  /// subtitles, which is what the app did before this option.
+  bool subsOnDub = true;
+
   /// AniList-synced library (0.2.11): titles pulled from the user's
   /// AniList list that are not in the bundled catalogue, keyed by
   /// anime id. Collection merges these with the catalogue.
@@ -633,6 +640,7 @@ class SettingsStore extends ChangeNotifier {
     final String? remoteJson = _prefs.getString('remote_status');
     pendingPushes = (_prefs.getStringList('pending_pushes') ?? <String>[]).toSet();
     audioPreference = _prefs.getString('audio_preference') ?? 'auto';
+    subsOnDub = _prefs.getBool('subs_on_dub') ?? true;
     final String? stillsJson = _prefs.getString('episode_stills');
     if (stillsJson != null && stillsJson.isNotEmpty) {
       try {
@@ -1097,6 +1105,13 @@ class SettingsStore extends ChangeNotifier {
     audioPreference = value == 'sub' || value == 'dub' ? value : 'auto';
     notifyListeners();
     await _prefs.setString('audio_preference', audioPreference);
+  }
+
+  /// Keep / drop subtitles while the audio is a dub (0.2.35).
+  Future<void> setSubsOnDub(bool value) async {
+    subsOnDub = value;
+    notifyListeners();
+    await _prefs.setBool('subs_on_dub', value);
   }
 
   /// Store the stills of one show (episode number → URL) and repaint

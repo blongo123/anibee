@@ -1,0 +1,18 @@
+name: anibee_airplay
+description: "AniBee AirPlay bridge — system route picker + AVPlayer hand-off."
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.5
+  flutter: ">=3.10.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: AnibeeAirplayPlugin

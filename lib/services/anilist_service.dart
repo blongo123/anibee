@@ -842,6 +842,106 @@ class AniListService {
     return animeFromMedia(media);
   }
 
+  /// Extra facts for the detail page's overview (0.2.35) — banner art,
+  /// status, format, duration, studios, favourite / member counts.
+  /// AniList has no likes/dislikes, so the numbers the stats card
+  /// shows come from MAL (see MalStatsService); this is the part of
+  /// the reference sites' layout that AniList does have. Null on any
+  /// failure — the page simply shows fewer facts.
+  Future<MediaDetails?> mediaDetails(int anilistId) async {
+    final String q =
+        '{Media(id:$anilistId,type:ANIME){bannerImage status format source'
+        ' duration favourites popularity'
+        ' studios(isMain:true){nodes{name}} genres seasonYear averageScore}}';
+    final Map<String, dynamic>? data = await _postSafe(
+      q,
+      const <String, Object?>{
+      },
+    );
+    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    return media == null ? null : MediaDetails.fromMedia(media);
+  }
+
+  /// "More like this" (0.2.35): AniList's own recommendations for one
+  /// entry, best-rated first, without the entry itself and without
+  /// duplicates. Empty on failure — the section then falls back to
+  /// [similarByGenre], and stays hidden if that is empty too.
+  Future<List<Anime>> recommendationsFor(
+    int anilistId, {
+    int limit = 12,
+  }) async {
+    final String q =
+        '{Media(id:$anilistId,type:ANIME){'
+        'recommendations(sort:RATING_DESC,perPage:$limit){nodes{rating '
+        'mediaRecommendation{id idMal title{romaji english native}'
+        ' coverImage{large extraLarge} bannerImage description status'
+        ' episodes seasonYear format averageScore genres'
+        ' nextAiringEpisode{episode airingAt}}}}}}';
+    final Map<String, dynamic>? data = await _postSafe(
+      q,
+      const <String, Object?>{
+      },
+    );
+    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    final List<dynamic> nodes =
+        ((media?['recommendations'] as Map<String, dynamic>?)?['nodes']
+                as List<dynamic>?) ??
+            <dynamic>[];
+    final Set<int> seen = <int>{anilistId};
+    final List<Anime> out = <Anime>[];
+    for (final dynamic raw in nodes) {
+      if (raw is! Map<String, dynamic>) continue;
+      // MAL / AniList downvotes arrive as -1 — never recommend those.
+      final int rating = (raw['rating'] as num?)?.toInt() ?? 0;
+      if (rating < 0) continue;
+      final Map<String, dynamic>? rec =
+          raw['mediaRecommendation'] as Map<String, dynamic>?;
+      if (rec == null) continue;
+      final int? id = (rec['id'] as num?)?.toInt();
+      if (id == null || !seen.add(id)) continue;
+      final Anime? mapped = animeFromMedia(rec);
+      if (mapped == null) continue;
+      out.add(mapped);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /// Genre fallback for "More like this" when AniList has no
+  /// recommendations for an entry: the most popular anime in the same
+  /// genres, minus the entry itself. Empty on failure.
+  Future<List<Anime>> similarByGenre(
+    List<String> genres, {
+    int excludeId = 0,
+    int limit = 12,
+  }) async {
+    if (genres.isEmpty) return <Anime>[];
+    const String q =
+        r'query($genres:[String],$perPage:Int){Page(page:1,perPage:$perPage){'
+        r'media(genre_in:$genres,type:ANIME,isAdult:false,'
+        r'sort:POPULARITY_DESC){id idMal title{romaji english native}'
+        r' coverImage{large extraLarge} bannerImage description status'
+        r' episodes seasonYear format averageScore genres'
+        r' nextAiringEpisode{episode airingAt}}}}';
+    final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{
+      'genres': genres.take(3).toList(),
+      'perPage': limit + 1,
+    });
+    final List<dynamic> media =
+        ((data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>?) ??
+        <dynamic>[];
+    final List<Anime> out = <Anime>[];
+    for (final dynamic raw in media) {
+      if (raw is! Map<String, dynamic>) continue;
+      if ((raw['id'] as num?)?.toInt() == excludeId) continue;
+      final Anime? mapped = animeFromMedia(raw);
+      if (mapped == null) continue;
+      out.add(mapped);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   /// Title variants + year + format for one AniList id (0.2.12):
   /// the title matchers need romaji/english/native together
   /// (animeFromMedia keeps only the preferred title) plus the year
@@ -1360,6 +1460,57 @@ class AniListService {
 /// One season in a season chain (0.2.8): a separate AniList entry
 /// linked by SEQUEL/PREQUEL relations. The label is positional
 /// ("Season 1", "Season 2"…) — AniList has no season number field.
+/// Extra facts for the detail page's overview (0.2.35) — the fields
+/// `Anime` does not carry (banner art, studio, duration, source).
+class MediaDetails {
+  const MediaDetails({
+    this.bannerUrl,
+    this.status,
+    this.format,
+    this.source,
+    this.duration = 0,
+    this.favourites = 0,
+    this.popularity = 0,
+    this.studios = const <String>[],
+  });
+
+  final String? bannerUrl;
+  final String? status;
+  final String? format;
+  final String? source;
+
+  /// Episode length in minutes (0 = unknown).
+  final int duration;
+
+  /// AniList users who favourited the title.
+  final int favourites;
+
+  /// AniList users who have the title on a list.
+  final int popularity;
+
+  final List<String> studios;
+
+  static MediaDetails fromMedia(Map<String, dynamic> m) {
+    final List<dynamic> studioNodes =
+        ((m['studios'] as Map<String, dynamic>?)?['nodes'] as List<dynamic>?) ??
+        <dynamic>[];
+    return MediaDetails(
+      bannerUrl: m['bannerImage'] as String?,
+      status: m['status'] as String?,
+      format: m['format'] as String?,
+      source: m['source'] as String?,
+      duration: (m['duration'] as num?)?.toInt() ?? 0,
+      favourites: (m['favourites'] as num?)?.toInt() ?? 0,
+      popularity: (m['popularity'] as num?)?.toInt() ?? 0,
+      studios: <String>[
+        for (final dynamic node in studioNodes)
+          if (node is Map<String, dynamic> && node['name'] is String)
+            node['name'] as String,
+      ],
+    );
+  }
+}
+
 class SeasonInfo {
   const SeasonInfo({
     required this.id,

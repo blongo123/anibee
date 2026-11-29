@@ -14,6 +14,7 @@ import '../models.dart';
 import '../player/subtitle_style.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
+import '../services/airplay_service.dart';
 import '../services/aniskip_service.dart';
 import '../services/cast_relay.dart';
 import '../services/cast_service.dart';
@@ -212,6 +213,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// Initialised from Detail's pick; changed by the SUB / DUB pills in
   /// the Sources panel, which reload in place.
   late String _audioLang = widget.subDub == 'Dub' ? 'Dub' : 'Sub';
+
+  /// 0.2.35 — AirPlay. The picture leaves mpv and goes to the TV
+  /// through the native AVPlayer bridge; mpv pauses so the two never
+  /// play over each other.
+  final AirPlayService _airplay = AirPlayService();
+  bool _airplayActive = false;
 
   /// 0.2.27: true while a reconnect (re-resolve after pause +
   /// background, or a manual Retry) is in flight — the resolving
@@ -618,6 +625,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   @override
   void dispose() {
+    unawaited(_airplay.stop());
     WidgetsBinding.instance.removeObserver(this);
     _positionSub?.cancel();
     _durationSub?.cancel();
@@ -1326,6 +1334,96 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
     _englishFetchTried = false;
     unawaited(_maybeFetchEnglishSubtitles(stream));
+    // 0.2.35: a dub keeps (or drops) its captions per the setting, and
+    // an active AirPlay session follows the new episode/stream.
+    unawaited(_applyDubSubtitles());
+    if (_airplayActive) unawaited(_pushAirPlay(stream));
+  }
+
+  /// 0.2.35 — "Subtitles on dub". Honours the Settings switch whenever
+  /// the audio is a dub: on = an English caption track is selected (or
+  /// the current one kept), off = captions go away on dub playback.
+  /// Runs after every load, so a SUB -> DUB switch applies it too.
+  Future<void> _applyDubSubtitles() async {
+    if (_audioLang != 'Dub') return;
+    try {
+      if (!_store.subsOnDub) {
+        await _player.setSubtitleTrack(SubtitleTrack.no());
+        if (mounted) setState(() {});
+        return;
+      }
+      final SubtitleTrack current = _player.state.track.subtitle;
+      if (current.id != 'no' && current.id != 'auto') return;
+      final List<SubtitleTrack> candidates = <SubtitleTrack>[
+        ..._player.state.tracks.subtitle.where(
+          (SubtitleTrack t) => t.id != 'no' && t.id != 'auto',
+        ),
+        ...widget.trailer.streamSubtitles,
+      ];
+      SubtitleTrack? english;
+      for (final SubtitleTrack t in candidates) {
+        if (MiruroResolver.isEnglishLabel('${t.title} ${t.language}')) {
+          english = t;
+          break;
+        }
+      }
+      if (english == null) return;
+      await _player.setSubtitleTrack(english);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Captions are best-effort; playback continues without them.
+    }
+  }
+
+  /// 0.2.35 — AirPlay. Tapping the button opens the system device
+  /// picker, waits for a receiver, pauses mpv and hands the same URL
+  /// to the native AVPlayer (the only player iOS will send to a TV).
+  /// Tapping again stops the remote player and resumes mpv here.
+  Future<void> _onAirPlayTap() async {
+    if (_airplayActive) {
+      await _airplay.stop();
+      if (!mounted) return;
+      setState(() => _airplayActive = false);
+      unawaited(_player.play());
+      _snack('AirPlay stopped');
+      return;
+    }
+    final bool shown = await _airplay.showPicker();
+    if (!mounted) return;
+    if (!shown) {
+      _snack('AirPlay is not available');
+      return;
+    }
+    // The picker is modal: wait for the user to choose a receiver.
+    bool active = false;
+    for (int i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+      if (await _airplay.isActive()) {
+        active = true;
+        break;
+      }
+    }
+    if (!mounted || !active) return;
+    final ResolvedStream? stream = _currentStream;
+    if (stream == null) return;
+    await _player.pause();
+    if (!mounted) return;
+    final bool ok = await _pushAirPlay(stream);
+    if (!mounted) return;
+    setState(() => _airplayActive = ok);
+    _snack(
+      ok ? 'Playing on your TV' : 'Could not hand this stream to AirPlay',
+    );
+  }
+
+  /// Send one stream to the active AirPlay route, captions included.
+  Future<bool> _pushAirPlay(ResolvedStream stream) {
+    return _airplay.play(
+      url: stream.url,
+      headers: stream.headers,
+      language: 'en',
+    );
   }
 
   /// 0.2.27 — the pause + background repro (user, 2026-11-25
@@ -2727,6 +2825,25 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              // 0.2.35: captions on dub, right where the tracks are.
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                value: _store.subsOnDub,
+                activeThumbColor: accent,
+                title: const Text(
+                  'Subtitles on dub',
+                  style: TextStyle(color: Colors.white, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  'Keep captions while the audio is English',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+                onChanged: (bool value) async {
+                  await _store.setSubsOnDub(value);
+                  await _applyDubSubtitles();
+                  if (mounted) setState(() {});
+                },
+              ),
               _panelSectionHeader('TRACKS'),
               _panelTrackRow(
                 label: 'Off',
@@ -4401,6 +4518,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   ? 'Stop casting${_castDeviceName == null ? '' : ' — ${_castDeviceName!}'}'
                   : 'Cast to TV',
               onTap: _onCastButton,
+            ),
+            const SizedBox(width: 8),
+            // 0.2.35: AirPlay — the system route picker, then the
+            // AVPlayer hand-off (same 40pt round button).
+            _RoundButton(
+              icon: Icons.airplay,
+              size: 40,
+              iconSize: 22,
+              accent: accent,
+              active: _airplayActive,
+              tooltip: _airplayActive
+                  ? 'Stop AirPlay'
+                  : 'AirPlay to a TV',
+              onTap: _onAirPlayTap,
             ),
             const SizedBox(width: 8),
           ],

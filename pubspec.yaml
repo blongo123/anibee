@@ -1,7 +1,7 @@
 name: anibee
 description: "aniBee — personal iOS anime app. Miruro-linked, AniList-powered."
 publish_to: 'none'
-version: 0.2.34+38
+version: 0.2.35+39
 
 environment:
   sdk: ^3.13.5
@@ -21,6 +21,13 @@ dependencies:
   # forked media_kit_video frame tap + native sample-buffer plugin).
   anibee_mpv_pip:
     path: packages/anibee_mpv_pip
+
+  # 0.2.35: AirPlay. mpv renders into a Flutter texture, which iOS
+  # cannot hand to a TV, so this plugin shows the system route picker
+  # and plays the resolved HLS URL in an AVPlayer with external
+  # playback on (see lib/services/airplay_service.dart).
+  anibee_airplay:
+    path: packages/anibee_airplay
 
   # Reicon icons (reicon.dev, MIT) for the Settings screen.
   flutter_svg: ^2.2.3

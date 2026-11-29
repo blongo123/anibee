@@ -11,6 +11,7 @@ import 'anisuge_resolver.dart';
 import 'debrid_service.dart';
 import 'download_service.dart';
 import 'kitsu_episodes.dart';
+import 'mal_stats_service.dart';
 import 'miruro_resolver.dart';
 import 'oauth_service.dart';
 import 'provider_config.dart';
@@ -37,9 +38,11 @@ class AppServices {
     required this.airingNotifications,
     this.configService,
     KitsuEpisodes? kitsuEpisodes,
+    MalStatsService? malStats,
   })  : anisuge = anisuge ?? AnisugeResolver(anilist: anilist),
         anikage = anikage ?? AnikageResolver(anilist: anilist),
         kitsuEpisodes = kitsuEpisodes ?? KitsuEpisodes(),
+        malStats = malStats ?? MalStatsService(),
         animesama = animesama ??
             AnimeSamaResolver(
               anilist: anilist,
@@ -100,6 +103,10 @@ class AppServices {
   /// Real per-season episode metadata from Kitsu (0.2.31): titles,
   /// synopses, air dates, thumbnails, lengths for the episode list.
   final KitsuEpisodes kitsuEpisodes;
+
+  /// MyAnimeList statistics for the detail page (0.2.35): likes /
+  /// dislikes / views. Cached per MAL id, never throws.
+  final MalStatsService malStats;
 
   final DebridService debrid;
   final OAuthService oauth;
