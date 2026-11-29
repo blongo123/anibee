@@ -1,0 +1,59 @@
+name: Apply AniBee patch 0.2.36 (one-shot)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Fetch chunk branch
+        run: git fetch --no-tags origin lists-import:refs/remotes/origin/lists-import
+
+      - name: Reassemble and verify patch
+        run: |
+          python3 - <<'PY'
+          import base64, gzip, hashlib, pathlib, subprocess, sys
+          parts = []
+          for i in range(5):
+              name = "p36_%02d" % i
+              raw = subprocess.run(
+                  ["git", "show", "origin/lists-import:" + name],
+                  check=True, capture_output=True).stdout
+              print(name, len(raw))
+              parts.append(raw)
+          data = b"".join(parts)
+          if data[:2] == b"\x1f\x8b":
+              patch = gzip.decompress(data)
+          else:
+              patch = gzip.decompress(base64.b64decode(data))
+          digest = hashlib.sha256(patch).hexdigest()
+          print("sha256", digest, "bytes", len(patch))
+          expected = "dedd59e646e53eeb8821f7e31c5006a3df6430117f0f77400cb485c6e0c3f597"
+          if digest != expected:
+              sys.exit("checksum mismatch")
+          pathlib.Path("/tmp/anibee036.patch").write_bytes(patch)
+          PY
+
+      - name: Apply and push
+        run: |
+          git apply --check /tmp/anibee036.patch
+          git apply /tmp/anibee036.patch
+          grep -q '^version: 0.2.36+40' pubspec.yaml
+          test -f test/anilist_stats_test.dart
+          test ! -f lib/services/mal_stats_service.dart
+          test ! -f test/mal_stats_test.dart
+          git config user.name "AniBee fix"
+          git config user.email "fix@users.noreply.github.com"
+          git add -A
+          git commit -m "0.2.36: detail stats now come from AniList (favourites, ratings, popularity)"
+          git push origin HEAD:main
