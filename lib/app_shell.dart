@@ -19,6 +19,7 @@ import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/watch_screen.dart';
 import 'widgets/adaptive.dart';
 import 'widgets/glass_nav.dart';
 import 'widgets/page_route.dart';
@@ -54,6 +55,9 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    // 0.2.55: tapping the small box brings the watch page back around
+    // the very player it is showing, so the episode never restarts.
+    MiniPlayerController.instance.onExpand = _expandMini;
     // 0.2.17: update check on cold start — fire-and-forget after
     // the first frame, never blocking launch. Any failure is
     // silent inside the service (offline / private repo).
@@ -123,6 +127,43 @@ class _AppShellState extends State<AppShell> {
     } else {
       await widget.store.skipUpdateVersion(update.tag);
     }
+  }
+
+  /// 0.2.55: the small box was tapped. Rebuild the watch page around
+  /// the running player — same episode, same second — so the user is
+  /// back on YouTube's "video + episodes + likes" page.
+  void _expandMini() {
+    final MiniPlayerController c = MiniPlayerController.instance;
+    final TrailerPlayer? player = c.player;
+    final Anime? anime = c.anime;
+    final Episode? episode = c.episode;
+    if (player == null || anime == null || episode == null || !mounted) {
+      return;
+    }
+    final List<Episode> episodes =
+        c.episodes.isNotEmpty ? c.episodes : mockEpisodes(anime);
+    final Episode initial = episodes.firstWhere(
+      (Episode e) => e.number == episode.number,
+      orElse: () => episode,
+    );
+    c.hide();
+    Navigator.of(context).push(
+      SmoothPageRoute<void>(
+        builder: (BuildContext context) => WatchScreen(
+          store: widget.store,
+          services: widget.services,
+          anime: anime,
+          episodes: episodes,
+          initialEpisode: initial,
+          trailer: player,
+          stream: c.stream,
+          subDub: c.subDub,
+          alreadyPlaying: true,
+          onEpisodeChanged: (Episode ep) =>
+              widget.store.markProgress(anime, ep.number),
+        ),
+      ),
+    );
   }
 
   void _openAnime(Anime anime, {bool autoPlay = false}) {
@@ -229,12 +270,21 @@ class _AppShellState extends State<AppShell> {
         )
         .then((PlayerExit? exit) {
           // 0.2.47: dragged down — keep playing in the mini window.
-          if (exit == PlayerExit.mini) {
+          // 0.2.55: a downward swipe now returns "inline", and offline
+          // playback has no page underneath, so both land in the box.
+          if (exit == PlayerExit.mini || exit == PlayerExit.inline) {
             MiniPlayerController.instance.attach(
               trailer,
               title: anime.title,
               subtitle: 'Episode ${initial.number}',
               owned: true,
+              store: widget.store,
+              anime: anime,
+              episode: initial.number,
+              services: widget.services,
+              episodes: episodes,
+              stream: local,
+              subDub: 'Sub',
             );
             return;
           }

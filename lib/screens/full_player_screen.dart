@@ -386,17 +386,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   Duration? _dragHintTarget;
   double _dragAccumDx = 0;
   double _dragAccumDy = 0;
-  double _dragStartVolume = 100;
-  double _dragStartBrightnessLevel = 100;
-  bool _dragVerticalRight = true;
-
-  /// 0.2.47: where the swipe began, so a downward fling from the top
-  /// edge reads as "shrink to the mini player", not volume.
-  double _dragStartY = 0;
-
-  /// 0.2.50: a downward swipe that began in the middle of the video —
-  /// the "shrink back to the watch page" gesture (YouTube).
-  bool _dragCentre = false;
 
   // Pinch zoom is tracked with a raw Listener (pointer events), NOT
   // with a ScaleGestureRecognizer: the scale recognizer competes with
@@ -4294,79 +4283,27 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         // A drag starting means the finger moved: never a hold.
         _cancelHold();
         _disengageHold2x();
-        final double w = MediaQuery.of(context).size.width;
-        final double dx = details.globalPosition.dx;
-        _dragCentre = dx > w * 0.3 && dx < w * 0.7;
-        if (!_store.gestures || _pinching) return;
-        _dragVerticalRight = dx > w / 2;
-        _dragStartY = details.globalPosition.dy;
         _dragAccumDy = 0;
-        // 0.2.19: while casting, the drag starts from the TV volume.
-        _dragStartVolume = _casting
-            ? _castState.volume * 100
-            : _player.state.volume;
-        _dragStartBrightnessLevel = _brightnessLevel.value;
       },
       onVerticalDragUpdate: (DragUpdateDetails details) {
         if (_controlsLocked) return;
-        // 0.2.50: accumulated before the gesture guards — the swipe
-        // DOWN (back to the watch page) must work even when the
-        // volume/brightness swipes are switched off.
+        // 0.2.55: vertical swipes no longer change the volume or the
+        // brightness at all (the user asked for that to be gone) —
+        // they are ONLY the "go back to the page" gesture below.
         _dragAccumDy += details.delta.dy;
-        if (!_store.gestures || _pinching) return;
-        // ROOT CAUSE (0.2.1): the old code subtracted only the
-        // per-frame `details.delta.dy` from the start value, so the
-        // value oscillated around where the swipe began and never
-        // accumulated — the swipe visibly did nothing. The distance
-        // must be accumulated across frames (like _dragAccumDx).
-        if (_dragVerticalRight) {
-          // Right half = volume. Swipe up raises it; ~200 px spans
-          // the full 0..100 range.
-          final double v = (_dragStartVolume - _dragAccumDy * 0.5).clamp(
-            0,
-            100,
-          );
-          // 0.2.19: while casting, the swipe sets the TV volume.
-          _setVolumeBoth(v);
-          _showHud(
-            _HudState.volume(value: v / 100, label: 'Volume ${v.round()}%'),
-          );
-        } else {
-          // Left half = brightness (overlay dim layer — mpv's
-          // `brightness` property is a no-op under hwdec on iOS).
-          // Swipe up brightens; ~250 px spans the full range.
-          final double b = (_dragStartBrightnessLevel - _dragAccumDy * 0.4)
-              .clamp(0, 100);
-          _brightnessLevel.value = b;
-          _showHud(
-            _HudState.brightness(
-              value: b / 100,
-              label: 'Brightness ${b.round()}%',
-            ),
-          );
-        }
       },
       onVerticalDragEnd: (DragEndDetails details) {
         if (_controlsLocked) return;
-        // 0.2.47: a downward fling that began near the top edge is the
-        // "shrink to mini player" gesture, not a volume/brightness
-        // swipe.
-        final double screenHeight = MediaQuery.of(context).size.height;
-        // 0.2.50: the YouTube swipe — drag DOWN on the video and the
-        // player shrinks back onto the watch page, still playing. No
-        // velocity needed and no top-edge aim: 90 pt of travel is
-        // enough, anywhere in the middle column.
-        if (_dragCentre && _dragAccumDy > 90) {
+        // 0.2.55: drag DOWN anywhere on the picture and the player
+        // returns to the watch page — the episode never stops, it
+        // simply plays inline again with the episodes and likes
+        // underneath, like YouTube.
+        if (_dragAccumDy > 70 || (details.primaryVelocity ?? 0) > 700) {
+          _dragAccumDy = 0;
           _minimise();
           return;
         }
-        if (_dragAccumDy > 60 &&
-            _dragStartY < screenHeight * 0.32 &&
-            (details.primaryVelocity ?? 0) > 250) {
-          _minimise();
-          return;
-        }
-        _hideHudSoon();
+        _dragAccumDy = 0;
       },
       child: const SizedBox.expand(),
     );
@@ -5308,10 +5245,8 @@ enum _HudKind { volume, brightness, seek }
 /// One gesture-HUD state: volume / brightness carry a 0..1 value for
 /// the animated bar; seek carries only a label ("+12 s").
 class _HudState {
-  const _HudState.volume({required this.value, required this.label})
-    : kind = _HudKind.volume;
-  const _HudState.brightness({required this.value, required this.label})
-    : kind = _HudKind.brightness;
+  // 0.2.55: vertical swipes no longer change volume/brightness, so the
+  // HUD is only used for the horizontal seek hint now.
   const _HudState.seek({required this.label})
     : kind = _HudKind.seek,
       value = null;

@@ -722,6 +722,11 @@ class _DetailScreenState extends State<DetailScreen> {
     required ResolvedStream stream,
     required Episode initial,
   }) async {
+    // 0.2.55: the small box now lives until it is closed, so starting
+    // another episode from this page must take the box away first —
+    // otherwise two episodes would play at once.
+    await MiniPlayerController.instance.closeIfOther(_ensureTrailer());
+    if (!mounted) return;
     final Route<void> route = SmoothPageRoute<void>(
         builder: (BuildContext context) => WatchScreen(
           ownsPlayer: widget.resumeDirectly,
@@ -740,6 +745,9 @@ class _DetailScreenState extends State<DetailScreen> {
           onEpisodeChanged: _onPlayerEpisodeChanged,
           onServerChanged: _onPlayerServerChanged,
           onOpenAnime: _openAnimePage,
+          // 0.2.55: opened from this page, so it sits directly above
+          // it — tapping the title just closes the watch page.
+          animePageBelow: !widget.resumeDirectly,
         ),
       );
     // 0.2.49: the resume path REPLACES this page — the user lands on
@@ -775,6 +783,11 @@ class _DetailScreenState extends State<DetailScreen> {
         store: _store,
         anime: _anime,
         episode: episode,
+        services: _services,
+        episodes: _episodes,
+        stream: stream,
+        subDub: _subDub,
+        debrid: _selectedDebrid,
       );
     } else {
       await _trailer.stop();

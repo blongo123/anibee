@@ -19,6 +19,7 @@ import '../widgets/page_route.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
+import 'detail_screen.dart';
 import 'full_player_screen.dart';
 
 /// The episode page (0.2.41) — the watch screen the phone reference shows:
@@ -48,6 +49,8 @@ class WatchScreen extends StatefulWidget {
     this.related = const <Anime>[],
     this.similar = const <Anime>[],
     this.episodeComments = true,
+    this.alreadyPlaying = false,
+    this.animePageBelow = false,
     this.onEpisodeChanged,
     this.onServerChanged,
     this.onOpenAnime,
@@ -81,6 +84,16 @@ class WatchScreen extends StatefulWidget {
 
   /// Detail's "Episode comments" page option.
   final bool episodeComments;
+
+  /// 0.2.55: the small box was tapped — this page is rebuilding around
+  /// the SAME player that is already running, so it must not load the
+  /// stream again (that would blink the picture and jump to 0).
+  final bool alreadyPlaying;
+
+  /// 0.2.55: the anime's main page is the route directly underneath
+  /// this one (opened from it), so tapping the title just closes this
+  /// page instead of pushing the same page again.
+  final bool animePageBelow;
 
   final ValueChanged<Episode>? onEpisodeChanged;
   final Future<void> Function(String server, String subDub, String? debrid)?
@@ -116,6 +129,15 @@ class _WatchScreenState extends State<WatchScreen> {
   StreamSubscription<bool>? _completedSub;
   bool _endCard = false;
 
+  /// 0.2.55: how far the finger has dragged down on the video (the
+  /// "close this page" gesture).
+  double _videoDragDy = 0;
+
+  /// 0.2.55: the page's own scroll position. The video claims vertical
+  /// drags (drag DOWN closes the page), so an UPWARD drag on the video
+  /// is forwarded here instead of dying on the gesture.
+  final ScrollController _scroll = ScrollController();
+
   final ViewerStore _viewer = ViewerStore.instance;
 
   @override
@@ -130,7 +152,8 @@ class _WatchScreenState extends State<WatchScreen> {
       _onCompleted,
     );
     unawaited(_viewer.load());
-    unawaited(_openInline(useExisting: true));
+    // 0.2.55: expanding the small box reuses the running player.
+    if (!widget.alreadyPlaying) unawaited(_openInline(useExisting: true));
   }
 
   String get _animeKey =>
@@ -366,6 +389,7 @@ class _WatchScreenState extends State<WatchScreen> {
   void dispose() {
     _progressSub?.cancel();
     _completedSub?.cancel();
+    _scroll.dispose();
     // Last save: whatever the user was at when they left.
     _saveSpot(
       widget.trailer.player.state.position,
@@ -420,15 +444,58 @@ class _WatchScreenState extends State<WatchScreen> {
     if (t.player.state.position <= Duration.zero) return;
     final MiniPlayerController mini = MiniPlayerController.instance;
     if (identical(mini.player, t)) return;
-    mini.attach(
-      t,
+    _attachMini();
+  }
+
+  /// 0.2.55: the box gets the whole session, so it can play on by
+  /// itself and grow back into this page when it is tapped.
+  void _attachMini() {
+    MiniPlayerController.instance.attach(
+      widget.trailer,
       title: widget.anime.title,
       subtitle: 'Episode ${_episode.number}',
       owned: true,
       store: widget.store,
       anime: widget.anime,
       episode: _episode.number,
+      services: widget.services,
+      episodes: widget.episodes,
+      stream: _stream,
+      subDub: _subDub,
+      debrid: _debrid,
     );
+  }
+
+  /// 0.2.55: swipe DOWN on the picture — YouTube's "leave this page"
+  /// gesture. The stream is never stopped: [dispose] hands it to the
+  /// small box, which keeps playing.
+  void _dismissToMini() {
+    if (!mounted) return;
+    final NavigatorState nav = Navigator.of(context);
+    if (!nav.canPop()) return;
+    nav.pop();
+  }
+
+  /// 0.2.55: tapping the poster or the anime title opens the anime's
+  /// main page; the episode keeps playing in the small box meanwhile.
+  void _openAnimePage() {
+    if (!mounted) return;
+    final NavigatorState nav = Navigator.of(context);
+    final bool below = widget.animePageBelow;
+    // Closing the page first hands the episode to the small box.
+    nav.pop();
+    if (below) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      nav.push(
+        SmoothPageRoute<void>(
+          builder: (BuildContext context) => DetailScreen(
+            anime: widget.anime,
+            store: widget.store,
+            services: widget.services,
+          ),
+        ),
+      );
+    });
   }
 
   Future<void> _openFullscreen() async {
@@ -480,11 +547,7 @@ class _WatchScreenState extends State<WatchScreen> {
     if (exit == PlayerExit.mini) {
       // 0.2.47: dragged down — the episode never stopped, it is now
       // the floating mini window. Reloading it inline would restart it.
-      MiniPlayerController.instance.attach(
-        widget.trailer,
-        title: widget.anime.title,
-        subtitle: 'Episode ${_episode.number}',
-      );
+      _attachMini();
       return;
     }
     // Back from full screen: the player may have been stopped there.
@@ -545,6 +608,7 @@ class _WatchScreenState extends State<WatchScreen> {
               builder: (BuildContext context, Widget? _) => wide
                   ? _buildWide(isDark, primaryText)
                   : ListView(
+                      controller: _scroll,
                       padding: const EdgeInsets.only(bottom: 28),
                       children: <Widget>[
                         _buildVideo(primaryText),
@@ -583,6 +647,7 @@ class _WatchScreenState extends State<WatchScreen> {
       children: <Widget>[
         Expanded(
           child: ListView(
+            controller: _scroll,
             padding: const EdgeInsets.only(bottom: 28),
             children: <Widget>[
               _buildVideo(primaryText),
@@ -639,7 +704,27 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 
   Widget _buildVideo(Color primaryText) {
-    return AspectRatio(
+    // 0.2.55: the picture itself answers a downward swipe (close this
+    // page, keep playing in the box) — it no longer scrolls the page.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (DragStartDetails _) => _videoDragDy = 0,
+      onVerticalDragUpdate: (DragUpdateDetails details) {
+        _videoDragDy += details.delta.dy;
+        // Dragging UP keeps scrolling the page as before; only a
+        // downward pull is the "close" gesture.
+        if (details.delta.dy < 0 && _scroll.hasClients) {
+          final double target = (_scroll.offset - details.delta.dy)
+              .clamp(0.0, _scroll.position.maxScrollExtent);
+          _scroll.jumpTo(target);
+        }
+      },
+      onVerticalDragEnd: (DragEndDetails details) {
+        final double dy = _videoDragDy;
+        _videoDragDy = 0;
+        if (dy > 70 || (details.primaryVelocity ?? 0) > 700) _dismissToMini();
+      },
+      child: AspectRatio(
       aspectRatio: 16 / 9,
       child: ColoredBox(
         color: Colors.black,
@@ -761,6 +846,7 @@ class _WatchScreenState extends State<WatchScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -899,7 +985,12 @@ class _WatchScreenState extends State<WatchScreen> {
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 12, 0),
-      child: Row(
+      // 0.2.55: the poster and the title open the anime's main page
+      // (the episode moves into the small box and keeps playing).
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _openAnimePage,
+        child: Row(
         children: <Widget>[
           ClipOval(
             child: SizedBox(
@@ -939,6 +1030,7 @@ class _WatchScreenState extends State<WatchScreen> {
             onTap: () => unawaited(_openFullscreen()),
           ),
         ],
+        ),
       ),
     );
   }

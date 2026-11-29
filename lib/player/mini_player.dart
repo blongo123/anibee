@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models.dart';
+import '../services/app_services.dart';
+import '../services/miruro_resolver.dart';
 import '../settings_store.dart';
+import '../widgets/ui_kit.dart';
 import 'trailer_player.dart';
 
 /// How a full-screen player session ended (0.2.47, extended 0.2.49).
@@ -25,12 +28,13 @@ enum PlayerExit {
 
 /// The ONE YouTube-style floating player, shared app-wide (0.2.47).
 ///
-/// It reuses the [TrailerPlayer] the full player was already playing,
-/// so nothing restarts: the picture simply leaves the fullscreen
-/// surface and appears in a small window over the page you landed on.
-/// The window can be dragged to any corner, pinched bigger or smaller,
-/// paused, closed with the X, or dragged down to close — exactly the
-/// YouTube behaviour, on a phone or a tablet.
+/// It reuses the [TrailerPlayer] the watch page was already playing,
+/// so nothing restarts: the picture simply leaves the page and appears
+/// in a small window over whatever the user browses next. 0.2.55 made
+/// it YouTube's box: play/pause top-left, X top-right, a tap brings
+/// the full watch page back with the same second, and the box only
+/// ever goes away when the user closes it — it keeps playing, and it
+/// moves on to the next episode by itself.
 class MiniPlayerController extends ChangeNotifier {
   static final MiniPlayerController instance = MiniPlayerController();
 
@@ -39,11 +43,27 @@ class MiniPlayerController extends ChangeNotifier {
   TrailerPlayer? _player;
   bool _ownsPlayer = false;
   SettingsStore? _store;
+  AppServices? _services;
   Anime? _anime;
-  int? _episode;
+  Episode? _episodeObj;
+  List<Episode> _episodes = const <Episode>[];
+  ResolvedStream? _stream;
+  String _subDub = 'Sub';
+  String? _debrid;
   String _title = '';
   String _subtitle = '';
   bool _visible = false;
+
+  /// Set when an episode finished with autoplay OFF: the window shows
+  /// the next episode instead of the picture (no buttons, like
+  /// YouTube's small box).
+  Episode? _nextUp;
+  bool _advancing = false;
+  StreamSubscription<bool>? _completedSub;
+
+  /// Installed by the app shell: a tap on the box opens the watch page
+  /// for the episode inside it.
+  void Function()? onExpand;
 
   /// Top-left corner of the window inside the free space, as a 0..1
   /// fraction — resolution independent, so a phone and a tablet keep
@@ -59,6 +79,13 @@ class MiniPlayerController extends ChangeNotifier {
   double get x => _x;
   double get y => _y;
   double get scale => _scale;
+  Anime? get anime => _anime;
+  Episode? get episode => _episodeObj;
+  List<Episode> get episodes => _episodes;
+  ResolvedStream? get stream => _stream;
+  String get subDub => _subDub;
+  String? get debrid => _debrid;
+  Episode? get nextUp => _nextUp;
 
   /// Take over a playing session. [owned] means this controller should
   /// dispose the player when the window is closed (the caller has no
@@ -71,19 +98,131 @@ class MiniPlayerController extends ChangeNotifier {
     SettingsStore? store,
     Anime? anime,
     int? episode,
+    AppServices? services,
+    List<Episode>? episodes,
+    ResolvedStream? stream,
+    String subDub = 'Sub',
+    String? debrid,
   }) {
     _player = player;
     _ownsPlayer = owned;
     _store = store;
+    _services = services;
     _anime = anime;
-    _episode = episode;
+    _episodeObj = episode == null
+        ? null
+        : _findEpisode(episodes, episode) ??
+            Episode(
+              number: episode,
+              title: 'Episode $episode',
+              duration: '24:00',
+              synopsis: '',
+              airDate: '',
+              hasDub: true,
+            );
+    _episodes = episodes ?? const <Episode>[];
+    _stream = stream;
+    _subDub = subDub;
+    _debrid = debrid;
     _title = title;
     _subtitle = subtitle;
     _visible = true;
+    _nextUp = null;
     _x = 1;
     _y = 1;
     _scale = 1;
+    _listenForEnd();
     notifyListeners();
+  }
+
+  Episode? _findEpisode(List<Episode>? list, int number) {
+    if (list == null) return null;
+    for (final Episode e in list) {
+      if (e.number == number) return e;
+    }
+    return null;
+  }
+
+  void _listenForEnd() {
+    _completedSub?.cancel();
+    final TrailerPlayer? p = _player;
+    if (p == null) return;
+    _completedSub = p.player.stream.completed.listen((bool done) {
+      if (!done || !_visible || !identical(_player, p)) return;
+      unawaited(_onEpisodeFinished());
+    });
+  }
+
+  /// The next episode in this anime, if the watch page gave us the
+  /// list — that is what lets the box continue on its own.
+  Episode? _nextEpisode() {
+    final Episode? cur = _episodeObj;
+    if (cur == null || _episodes.isEmpty) return null;
+    Episode? best;
+    for (final Episode e in _episodes) {
+      if (e.number <= cur.number) continue;
+      if (best == null || e.number < best.number) best = e;
+    }
+    return best;
+  }
+
+  Future<void> _onEpisodeFinished() async {
+    final Episode? next = _nextEpisode();
+    if (next == null) return;
+    // Autoplay off (or no way to resolve): show the card, stay put.
+    final SettingsStore? store = _store;
+    if (store == null || !store.autoplayNext) {
+      _nextUp = next;
+      notifyListeners();
+      return;
+    }
+    await _advance(next);
+  }
+
+  Future<void> _advance(Episode next) async {
+    final TrailerPlayer? p = _player;
+    final AppServices? services = _services;
+    final Anime? anime = _anime;
+    final SettingsStore? store = _store;
+    if (p == null || services == null || anime == null || store == null) {
+      _nextUp = next;
+      notifyListeners();
+      return;
+    }
+    if (_advancing) return;
+    _advancing = true;
+    try {
+      final ResolvedStream? stream = await services.resolveEpisode(
+        anime: anime,
+        episode: next.number,
+        subDub: _subDub,
+        store: store,
+        debrid: _debrid,
+        server: store.preferredServer,
+      );
+      if (!_visible || !identical(_player, p)) return;
+      if (stream == null) {
+        _nextUp = next;
+        notifyListeners();
+        return;
+      }
+      _stream = stream;
+      _episodeObj = next;
+      _subtitle = 'Episode ${next.number}';
+      _nextUp = null;
+      notifyListeners();
+      await p.loadStream(
+        stream,
+        muted: false,
+        subtitleLanguage: store.subtitleLanguage,
+      );
+    } finally {
+      _advancing = false;
+    }
+  }
+
+  void expand() {
+    onExpand?.call();
   }
 
   void moveTo(double x, double y) {
@@ -97,7 +236,7 @@ class MiniPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Hide the window but keep the stream running (the full player is
+  /// Hide the window but keep the stream running (the watch page is
   /// about to own the surface again).
   void hide() {
     if (!_visible) return;
@@ -105,7 +244,7 @@ class MiniPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Opening the full player for a DIFFERENT session: the mini window
+  /// Opening the watch page for a DIFFERENT session: the mini window
   /// must not keep playing in the background.
   Future<void> closeIfOther(TrailerPlayer player) async {
     if (!_visible) return;
@@ -119,6 +258,11 @@ class MiniPlayerController extends ChangeNotifier {
   Future<void> togglePlay() async {
     final TrailerPlayer? p = _player;
     if (p == null) return;
+    if (p.player.state.completed) {
+      // Finished with autoplay off: play restarts the episode.
+      await p.player.play();
+      return;
+    }
     await p.player.playOrPause();
   }
 
@@ -130,14 +274,21 @@ class MiniPlayerController extends ChangeNotifier {
     final bool owned = _ownsPlayer;
     final SettingsStore? store = _store;
     final Anime? anime = _anime;
-    final int? episode = _episode;
+    final int? episode = _episodeObj?.number;
     final Duration pos = p?.player.state.position ?? Duration.zero;
     final Duration dur = p?.player.state.duration ?? Duration.zero;
+    await _completedSub?.cancel();
+    _completedSub = null;
     _player = null;
     _ownsPlayer = false;
     _store = null;
+    _services = null;
     _anime = null;
-    _episode = null;
+    _episodeObj = null;
+    _episodes = const <Episode>[];
+    _stream = null;
+    _debrid = null;
+    _nextUp = null;
     _visible = false;
     notifyListeners();
     if (p == null) return;
@@ -178,7 +329,6 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
   double _baseScale = 1;
   double _left = 0;
   double _top = 0;
-  double _dragDy = 0;
   bool _pinching = false;
 
   static const double _margin = 12;
@@ -207,15 +357,21 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
         final double left = _margin + _c.x * freeX;
         final double top = safe.top + _margin + _c.y * freeY;
 
+        final Episode? nextUp = _c.nextUp;
+        final Anime? anime = _c.anime;
+
         return Positioned(
           left: left,
           top: top,
           child: GestureDetector(
+            // 0.2.55: a tap on the box brings the watch page back —
+            // same second, same episode, with the episodes and likes
+            // underneath — exactly like YouTube.
+            onTap: _c.expand,
             onScaleStart: (ScaleStartDetails d) {
               _baseScale = _c.scale;
               _left = left;
               _top = top;
-              _dragDy = 0;
               _pinching = d.pointerCount > 1;
             },
             onScaleUpdate: (ScaleUpdateDetails d) {
@@ -226,7 +382,6 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
               }
               _left += d.focalPointDelta.dx;
               _top += d.focalPointDelta.dy;
-              _dragDy += d.focalPointDelta.dy;
               _c.moveTo(
                 freeX == 0 ? _c.x : (_left - _margin) / freeX,
                 freeY == 0 ? _c.y : (_top - safe.top - _margin) / freeY,
@@ -237,12 +392,8 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
                 _pinching = false;
                 return;
               }
-              // Drag it down and let go: closes, like YouTube.
-              if (_dragDy > 110) {
-                unawaited(_c.close());
-                return;
-              }
-              // Otherwise settle against the nearer side.
+              // 0.2.55: dragging the box no longer closes it — only the
+              // X does. It just settles against the nearer side.
               _c.moveTo(_left + width / 2 < screen.width / 2 ? 0 : 1, _c.y);
             },
             child: Material(
@@ -267,23 +418,51 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
                       fit: StackFit.expand,
                       children: <Widget>[
                         const ColoredBox(color: Colors.black),
-                        Video(
-                          controller: player.controller,
-                          controls: NoVideoControls,
-                          fit: BoxFit.contain,
-                        ),
-                        Positioned(
-                          right: 4,
-                          top: 4,
-                          child: _MiniButton(
-                            icon: Icons.close_rounded,
-                            tooltip: 'Close',
-                            onTap: () => unawaited(_c.close()),
+                        if (nextUp != null)
+                          // Autoplay off: the next episode's card, with
+                          // no Close / Play next buttons under it.
+                          NetImage(
+                            url: nextUp.thumbnailUrl ?? anime?.posterUrl,
+                          )
+                        else
+                          Video(
+                            controller: player.controller,
+                            controls: NoVideoControls,
+                            fit: BoxFit.contain,
                           ),
-                        ),
+                        if (nextUp != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(8, 14, 8, 6),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: <Color>[
+                                    Colors.transparent,
+                                    Colors.black.withValues(alpha: 0.85),
+                                  ],
+                                ),
+                              ),
+                              child: Text(
+                                'Up next · Episode ${nextUp.number}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        // Play / pause: top-LEFT, like YouTube's box.
                         Positioned(
                           left: 4,
-                          bottom: 4,
+                          top: 4,
                           child: StreamBuilder<bool>(
                             stream: player.player.stream.playing,
                             initialData: player.player.state.playing,
@@ -301,6 +480,16 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
                                     onTap: () => unawaited(_c.togglePlay()),
                                   );
                                 },
+                          ),
+                        ),
+                        // Close: top-RIGHT.
+                        Positioned(
+                          right: 4,
+                          top: 4,
+                          child: _MiniButton(
+                            icon: Icons.close_rounded,
+                            tooltip: 'Close',
+                            onTap: () => unawaited(_c.close()),
                           ),
                         ),
                       ],
