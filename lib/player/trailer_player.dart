@@ -193,6 +193,16 @@ class TrailerPlayer extends ChangeNotifier {
   VideoController get controller => _controller;
   Player get player => _player;
 
+  /// 0.2.39: the Recent Releases feed watches these — position for the
+  /// "watched far enough" bookkeeping, completion for the end of the
+  /// episode (it ends and stays ended: no auto-next).
+  Stream<Duration> get positionStream => _player.stream.position;
+  Stream<Duration> get durationStream => _player.stream.duration;
+  Stream<bool> get completedStream => _player.stream.completed;
+
+  /// Mute / unmute without touching the volume the full player wants.
+  Future<void> setMuted(bool muted) => _player.setVolume(muted ? 0 : 100);
+
   String? _url;
   bool _inlineActive = true;
   bool _loaded = false;

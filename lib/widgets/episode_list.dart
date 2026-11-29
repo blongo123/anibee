@@ -36,6 +36,8 @@ class EpisodeSection extends StatefulWidget {
     required this.onToggleDownload,
     this.audioFilter,
     this.onAudioFilterChanged,
+    this.onComments,
+    this.commentCountFor,
   });
 
   final Anime anime;
@@ -49,6 +51,10 @@ class EpisodeSection extends StatefulWidget {
   /// via [onAudioFilterChanged].
   final String? audioFilter;
   final ValueChanged<String>? onAudioFilterChanged;
+
+  /// 0.2.39: per-episode comment threads. Null hides the buttons.
+  final ValueChanged<Episode>? onComments;
+  final int Function(Episode episode)? commentCountFor;
 
   @override
   State<EpisodeSection> createState() => _EpisodeSectionState();
@@ -699,6 +705,10 @@ class _EpisodeSectionState extends State<EpisodeSection> {
               store: widget.store,
               onTap: () => widget.onPlay(ep),
               onToggleDownload: () => widget.onToggleDownload(ep),
+              onComments: widget.onComments == null
+                  ? null
+                  : () => widget.onComments!(ep),
+              commentCount: widget.commentCountFor?.call(ep) ?? 0,
             ),
           )
           .toList(),

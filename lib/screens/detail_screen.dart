@@ -876,6 +876,78 @@ class _DetailScreenState extends State<DetailScreen> {
     await _viewer.toggleRating(_key, value);
   }
 
+  /// One comment thread per episode (0.2.39) — "animeKey#epN".
+  String _episodeThreadKey(Episode episode) => '$_key#ep${episode.number}';
+
+  /// The episode's comment sheet: same people/likes rules as before,
+  /// just attached to the episode it belongs to.
+  Future<void> _openEpisodeComments(Episode episode) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext sheetContext) {
+        final UiColors c = UiColors.of(sheetContext);
+        return DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          minChildSize: 0.4,
+          maxChildSize: 0.94,
+          expand: false,
+          builder: (BuildContext context, ScrollController controller) {
+            return Container(
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(22),
+                ),
+              ),
+              child: Column(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 10, 6),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'Episode ${episode.number} comments',
+                            style: TextStyle(
+                              color: c.primary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.close_rounded, color: c.secondary),
+                          onPressed: () =>
+                              Navigator.of(sheetContext).maybePop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: controller,
+                      child: CommentsSection(
+                        animeKey: _episodeThreadKey(episode),
+                        viewer: _viewer,
+                        provider: _viewer.provider,
+                        onLogIn: () {
+                          Navigator.of(sheetContext).maybePop();
+                          unawaited(_logIn());
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   /// Per-title display options (0.2.38) — the "make it yours" sheet.
   void _openCustomiseSheet() {
     showModalBottomSheet<void>(
@@ -940,7 +1012,11 @@ class _DetailScreenState extends State<DetailScreen> {
                   row('banner', 'Banner art', 'The wide image above the poster'),
                   row('people', 'Characters & staff', 'Voice actors and crew'),
                   row('trailer', 'Trailer', 'The YouTube card in Overview'),
-                  row('comments', 'Comments', 'The comment block in Overview'),
+                  row(
+                    'comments',
+                    'Episode comments',
+                    'Comment buttons on the episode cards',
+                  ),
                   row(
                     'compact',
                     'Compact lists',
@@ -1528,13 +1604,6 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ],
-        if (_viewer.options.comments)
-          CommentsSection(
-            animeKey: _key,
-            viewer: _viewer,
-            provider: _viewer.provider,
-            onLogIn: () => unawaited(_logIn()),
-          ),
         if (d == null && people == null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
@@ -1707,6 +1776,12 @@ class _DetailScreenState extends State<DetailScreen> {
             _openFullPlayer(episode: ep);
           },
           onToggleDownload: _toggleDownload,
+          // 0.2.39: comments belong to episodes, not to the series page.
+          onComments: _viewer.options.comments
+              ? (Episode ep) => unawaited(_openEpisodeComments(ep))
+              : null,
+          commentCountFor: (Episode ep) =>
+              _viewer.commentsFor(_episodeThreadKey(ep)).length,
         ),
         // 0.2.38: keep going — the next season / movie / OVA (or the next
         // episode) one tap away, Crunchyroll-style.

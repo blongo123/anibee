@@ -24,6 +24,8 @@ class EpisodeCard extends StatelessWidget {
     required this.store,
     required this.onTap,
     this.onToggleDownload,
+    this.onComments,
+    this.commentCount = 0,
     this.selected = false,
   });
 
@@ -32,6 +34,11 @@ class EpisodeCard extends StatelessWidget {
   final SettingsStore store;
   final VoidCallback onTap;
   final VoidCallback? onToggleDownload;
+
+  /// 0.2.39: comments are per episode — this opens that episode's
+  /// thread. Null hides the button (e.g. the in-player chooser).
+  final VoidCallback? onComments;
+  final int commentCount;
   final bool selected;
 
   @override
@@ -201,6 +208,38 @@ class EpisodeCard extends StatelessWidget {
                                   size: 18,
                                   color: secondaryText,
                                 ),
+                                if (onComments != null) ...<Widget>[
+                                  const SizedBox(width: 10),
+                                  InkWell(
+                                    onTap: onComments,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 2,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Icon(
+                                            Icons.mode_comment_outlined,
+                                            size: 17,
+                                            color: secondaryText,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '$commentCount',
+                                            style: TextStyle(
+                                              color: secondaryText,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 const Spacer(),
                                 // 0.2.31: no fake air date either.
                                 if (episode.airDate.isNotEmpty) ...<Widget>[

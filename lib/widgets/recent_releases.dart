@@ -1,0 +1,566 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../models.dart';
+import '../player/trailer_player.dart';
+import '../services/anilist_service.dart';
+import '../services/miruro_resolver.dart';
+import '../services/schedule_service.dart';
+import '../settings_store.dart';
+import '../theme.dart';
+import '../widgets/ui_kit.dart';
+
+/// RECENT RELEASES (0.2.39) — only the episodes that came out TODAY,
+/// in a shuffled order, each one a video that starts playing by
+/// itself when you come to rest on it (YouTube feed style):
+///
+/// * muted, subtitles picked by default — hence "sub by default";
+/// * it never goes fullscreen, so you can just keep scrolling past;
+/// * when the episode ends it STOPS — no next episode, no loop;
+/// * once you are far enough in, the title appears in Continue
+///   Watching on Home.
+///
+/// Only one card is ever loaded; scrolling to the next one releases
+/// the previous player.
+class RecentReleasesSection extends StatefulWidget {
+  const RecentReleasesSection({
+    super.key,
+    required this.store,
+    required this.anilist,
+    required this.onOpenAnime,
+    this.service,
+    this.resolver,
+  });
+
+  final SettingsStore store;
+  final AniListService anilist;
+  final void Function(Anime anime) onOpenAnime;
+
+  /// Injected in tests.
+  final ScheduleService? service;
+  final MiruroResolver? resolver;
+
+  @override
+  State<RecentReleasesSection> createState() => _RecentReleasesSectionState();
+}
+
+class _RecentReleasesSectionState extends State<RecentReleasesSection> {
+  static const int _maxCards = 8;
+  static const double _playFraction = 0.6;
+  static const double _stopFraction = 0.3;
+
+  late final ScheduleService _service =
+      widget.service ?? ScheduleService(anilist: widget.anilist);
+  late final MiruroResolver _resolver = widget.resolver ?? MiruroResolver();
+
+  List<ScheduleEpisode> _items = <ScheduleEpisode>[];
+  final List<GlobalKey> _cardKeys = <GlobalKey>[];
+  bool _loading = true;
+
+  Timer? _ticker;
+  int? _candidate;
+  int _candidateTicks = 0;
+
+  /// Index of the card that owns the player right now.
+  int? _active;
+  TrailerPlayer? _player;
+  Anime? _activeAnime;
+  bool _resolving = false;
+  String? _error;
+  bool _muted = true;
+  bool _finished = false;
+  bool _recorded = false;
+  double _duration = 0;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration>? _durationSub;
+  StreamSubscription<bool>? _completedSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
+  }
+
+  Future<void> _load() async {
+    final DateTime now = DateTime.now();
+    final List<ScheduleEpisode> all = await _service.fetchAiredToday();
+    if (!mounted) return;
+    final List<ScheduleEpisode> today = releasedToday(all, now: now);
+    final List<ScheduleEpisode> picked =
+        shuffleForDay(today, now).take(_maxCards).toList();
+    setState(() {
+      _items = picked;
+      _cardKeys
+        ..clear()
+        ..addAll(
+          List<GlobalKey>.generate(picked.length, (_) => GlobalKey()),
+        );
+      _loading = false;
+    });
+  }
+
+  // ------------------------------------------------------- visibility
+
+  double _visibleFraction(GlobalKey key) {
+    final RenderBox? box =
+        key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || box.size.height <= 0) return 0;
+    final Offset origin = box.localToGlobal(Offset.zero);
+    final double screenHeight = MediaQuery.of(context).size.height;
+    final double top = origin.dy;
+    final double bottom = origin.dy + box.size.height;
+    final double visible =
+        math.min(bottom, screenHeight) - math.max(top, 0.0);
+    return (visible / box.size.height).clamp(0.0, 1.0);
+  }
+
+  void _tick() {
+    if (!mounted || _items.isEmpty) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      // Another screen is on top: nothing autoplays behind it.
+      if (_active != null) _stop(keepCard: false);
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) {
+      if (_active != null) _stop(keepCard: false);
+      return;
+    }
+    int? best;
+    double bestFraction = 0;
+    for (int i = 0; i < _cardKeys.length; i++) {
+      final double f = _visibleFraction(_cardKeys[i]);
+      if (f > bestFraction) {
+        bestFraction = f;
+        best = i;
+      }
+    }
+    if (best == null) return;
+    if (bestFraction >= _playFraction) {
+      if (_candidate == best) {
+        _candidateTicks++;
+      } else {
+        _candidate = best;
+        _candidateTicks = 1;
+      }
+      // "Stays on it" = two ticks (~1s) at 60% visible.
+      if (_candidateTicks >= 2 && _active != best) {
+        unawaited(_play(best));
+      }
+      return;
+    }
+    _candidate = null;
+    _candidateTicks = 0;
+    final int? active = _active;
+    if (active != null && _visibleFraction(_cardKeys[active]) < _stopFraction) {
+      _stop(keepCard: false);
+    }
+  }
+
+  // ---------------------------------------------------------- playback
+
+  Future<void> _play(int index) async {
+    if (index >= _items.length) return;
+    _stop(keepCard: true);
+    final ScheduleEpisode item = _items[index];
+    final Anime anime = item.asAnime();
+    setState(() {
+      _active = index;
+      _activeAnime = anime;
+      _resolving = true;
+      _error = null;
+      _finished = false;
+      _recorded = false;
+      _duration = 0;
+    });
+    final ResolvedStream? stream = await _resolver.resolve(
+      anime: anime,
+      episodeNumber: item.episode,
+      subDub: 'Sub',
+    );
+    if (!mounted || _active != index) return;
+    if (stream == null) {
+      setState(() {
+        _resolving = false;
+        _error = 'No preview available';
+      });
+      return;
+    }
+    final TrailerPlayer player = TrailerPlayer();
+    _player = player;
+    await player.loadStream(
+      stream,
+      muted: true,
+      subtitleLanguage: 'English',
+    );
+    if (!mounted || _active != index) {
+      await player.stop();
+      player.dispose();
+      return;
+    }
+    _muted = true;
+    _positionSub = player.positionStream.listen(_onPosition);
+    _durationSub = player.durationStream.listen((Duration d) {
+      if (d.inMilliseconds > 0) _duration = d.inMilliseconds / 1000;
+    });
+    _completedSub = player.completedStream.listen((bool done) {
+      if (!done || !mounted) return;
+      setState(() => _finished = true);
+      final Anime? activeAnime = _activeAnime;
+      final int? activeIndex = _active;
+      if (activeAnime != null && activeIndex != null) {
+        unawaited(
+          widget.store.recordWatch(
+            anime: activeAnime,
+            episode: _items[activeIndex].episode,
+            positionSeconds: _duration > 0 ? _duration : 0,
+            durationSeconds: _duration > 0 ? _duration : 0,
+          ),
+        );
+      }
+    });
+    setState(() => _resolving = false);
+  }
+
+  /// "Far enough" — a minute in, or a quarter of the episode once the
+  /// length is known. Then it is a real watch: Continue Watching gets
+  /// the title (the end of the list is not removed on scroll-away).
+  void _onPosition(Duration position) {
+    if (_recorded || !mounted) return;
+    final double seconds = position.inMilliseconds / 1000;
+    final double threshold = _duration > 0
+        ? math.min(90, _duration * 0.25)
+        : 60;
+    if (seconds < threshold) return;
+    final Anime? anime = _activeAnime;
+    final int? index = _active;
+    if (anime == null || index == null) return;
+    _recorded = true;
+    unawaited(
+      widget.store.recordWatch(
+        anime: anime,
+        episode: _items[index].episode,
+        positionSeconds: seconds,
+        durationSeconds: _duration > 0 ? _duration : seconds,
+      ),
+    );
+  }
+
+  void _stop({required bool keepCard}) {
+    final TrailerPlayer? player = _player;
+    _player = null;
+    _positionSub?.cancel();
+    _durationSub?.cancel();
+    _completedSub?.cancel();
+    _positionSub = null;
+    _durationSub = null;
+    _completedSub = null;
+    _player = null;
+    if (player != null) {
+      unawaited(player.stop());
+      player.dispose();
+    }
+    if (!mounted) return;
+    if (!keepCard) {
+      setState(() {
+        _active = null;
+        _activeAnime = null;
+        _resolving = false;
+        _error = null;
+        _finished = false;
+      });
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    final TrailerPlayer? player = _player;
+    if (player == null) return;
+    _muted = !_muted;
+    await player.setMuted(_muted);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _stop(keepCard: true);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading || _items.isEmpty) return const SizedBox.shrink();
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primary =
+        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const SizedBox(height: 28),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 4,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'RECENT RELEASES',
+                style: TextStyle(
+                  color: primary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'out today',
+                  style: TextStyle(color: secondary, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (int i = 0; i < _items.length; i++)
+          _ReleaseCard(
+            key: _cardKeys[i],
+            entry: _items[i],
+            active: _active == i,
+            resolving: _active == i && _resolving,
+            error: _active == i ? _error : null,
+            finished: _active == i && _finished,
+            muted: _muted,
+            player: _active == i ? _player : null,
+            onToggleMute: _toggleMute,
+            onOpen: () => widget.onOpenAnime(_items[i].asAnime()),
+            onTapVideo: () => unawaited(_play(i)),
+          ),
+      ],
+    );
+  }
+}
+
+class _ReleaseCard extends StatelessWidget {
+  const _ReleaseCard({
+    super.key,
+    required this.entry,
+    required this.active,
+    required this.resolving,
+    required this.error,
+    required this.finished,
+    required this.muted,
+    required this.player,
+    required this.onToggleMute,
+    required this.onOpen,
+    required this.onTapVideo,
+  });
+
+  final ScheduleEpisode entry;
+  final bool active;
+  final bool resolving;
+  final String? error;
+  final bool finished;
+  final bool muted;
+  final TrailerPlayer? player;
+  final VoidCallback onToggleMute;
+  final VoidCallback onOpen;
+  final VoidCallback onTapVideo;
+
+  String _ago() {
+    final Duration diff = DateTime.now().difference(entry.airingAt);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
+    final int hours = diff.inHours;
+    return hours == 1 ? '1 hour ago' : '$hours hours ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primary =
+        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final TrailerPlayer? playing = player;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          GestureDetector(
+            onTap: active ? onTapVideo : onOpen,
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    NetImage(url: entry.coverUrl, radius: 14),
+                    if (active && playing != null)
+                      Video(
+                        controller: playing.controller,
+                        controls: NoVideoControls,
+                        fit: BoxFit.cover,
+                      ),
+                    if (!active || resolving)
+                      Container(
+                        color: Colors.black.withValues(alpha: 0.25),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.play_circle_outline_rounded,
+                          color: Colors.white.withValues(alpha: 0.9),
+                          size: 46,
+                        ),
+                      ),
+                    if (resolving)
+                      const Center(
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    if (finished)
+                      Container(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        alignment: Alignment.center,
+                        child: const Text(
+                          'Ended',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    if (error != null)
+                      Container(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        alignment: Alignment.center,
+                        child: Text(
+                          error!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    // Episode badge, like the feed it is modelled on.
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Ep ${entry.episode}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (active && playing != null)
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                            iconSize: 20,
+                            onPressed: onToggleMute,
+                            tooltip: muted ? 'Unmute' : 'Mute',
+                            icon: Icon(
+                              muted
+                                  ? Icons.volume_off_rounded
+                                  : Icons.volume_up_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: onOpen,
+            borderRadius: BorderRadius.circular(10),
+            child: Row(
+              children: <Widget>[
+                ClipOval(
+                  child: SizedBox(
+                    width: 34,
+                    height: 34,
+                    child: NetImage(url: entry.coverUrl),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Episode ${entry.episode}',
+                        style: TextStyle(
+                          color: primary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        entry.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: secondary, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _ago(),
+                        style: TextStyle(
+                          color: secondary.withValues(alpha: 0.8),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

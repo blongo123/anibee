@@ -7,10 +7,14 @@ import '../models.dart';
 import '../services/airing_notifications.dart';
 import '../services/airing_service.dart';
 import '../services/anilist_service.dart';
+import '../services/for_you_service.dart';
+import '../services/viewer_store.dart';
 import '../settings_store.dart';
 import '../theme.dart';
+import '../screens/schedule_screen.dart';
 import '../widgets/poster.dart';
 import '../widgets/premium_picker.dart';
+import '../widgets/recent_releases.dart';
 import '../widgets/reicon_icon.dart';
 import '../widgets/top_notification.dart';
 
@@ -78,6 +82,32 @@ class _HomeScreenState extends State<HomeScreen> {
   /// trending airing). Hidden when empty.
   List<AiringEntry> _airing = <AiringEntry>[];
 
+  /// 0.2.39: "For You" — built from watch history + likes/dislikes.
+  List<Anime> _forYou = <Anime>[];
+  final ViewerStore _viewer = ViewerStore.instance;
+
+  Future<void> _loadForYou() async {
+    final List<Anime> items = await ForYouService(anilist: widget.anilist)
+        .build(
+          history: widget.store.watchHistory,
+          liked: _viewer.likedKeys,
+          disliked: _viewer.dislikedKeys,
+        );
+    if (!mounted) return;
+    setState(() => _forYou = items);
+  }
+
+  void _openSchedule() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => ScheduleScreen(
+          anilist: widget.anilist,
+          onOpenAnime: widget.onOpenAnime,
+        ),
+      ),
+    );
+  }
+
   /// Ticks the countdown text once a minute while airings show.
   Timer? _countdownTimer;
 
@@ -88,6 +118,13 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    // 0.2.39: For You needs the viewer's likes/dislikes (loaded from
+    // disk) before it can rank anything.
+    unawaited(
+      _viewer.load().then((_) {
+        if (mounted) unawaited(_loadForYou());
+      }),
+    );
     unawaited(_loadMovies());
     unawaited(_loadAiring());
     _wasConnected = widget.store.anilistConnected;
@@ -390,6 +427,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 },
               ),
+              // 0.2.39: the schedule lives one tap from here.
+              IconButton(
+                icon: Icon(
+                  Icons.calendar_month_rounded,
+                  size: 23,
+                  color: secondaryText,
+                ),
+                tooltip: 'Schedule',
+                onPressed: _openSchedule,
+              ),
             ],
           ),
         ),
@@ -602,6 +649,56 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 16),
+              // FOR YOU (0.2.39): recommendations from what this viewer
+              // watches, finishes and likes — and never anything that
+              // resembles a dislike.
+              if (_forYou.isNotEmpty) ...<Widget>[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 4,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'FOR YOU',
+                        style: TextStyle(
+                          color: primaryText,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 212,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _forYou.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (BuildContext context, int index) {
+                      final Anime anime = _forYou[index];
+                      return SizedBox(
+                        width: 120,
+                        child: _MovieCard(
+                          anime: anime,
+                          onTap: () => widget.onOpenAnime(anime),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
               // Poster grid with score badges.
               if (gridItems.isEmpty)
                 Padding(
@@ -782,6 +879,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   },
                 ),
+              ),
+              // RECENT RELEASES (0.2.39): today's episodes only, as an
+              // inline auto-playing feed — scroll to a card and it
+              // starts by itself (muted, subbed, never fullscreen).
+              RecentReleasesSection(
+                store: widget.store,
+                anilist: widget.anilist,
+                onOpenAnime: widget.onOpenAnime,
               ),
             ],
           ),

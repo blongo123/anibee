@@ -1,0 +1,226 @@
+import 'dart:ui' show Color;
+
+import '../models.dart';
+import 'anilist_service.dart';
+
+/// One scheduled episode (0.2.39): which anime, which episode, and
+/// exactly when it airs. AniList only knows the NEXT episode of a
+/// releasing show, so a 7-day window is assembled from daily queries.
+class ScheduleEpisode {
+  const ScheduleEpisode({
+    required this.anilistId,
+    required this.title,
+    required this.episode,
+    required this.airingAt,
+    this.coverUrl,
+    this.format = '',
+  });
+
+  /// Parse one `airingSchedules` node. Null for adult entries and
+  /// incomplete nodes.
+  static ScheduleEpisode? fromNode(Map<String, dynamic> node) {
+    final Map<String, dynamic>? media =
+        node['media'] as Map<String, dynamic>?;
+    if (media == null || media['isAdult'] == true) return null;
+    final int? id = (media['id'] as num?)?.toInt();
+    final int? airingAt = (node['airingAt'] as num?)?.toInt();
+    final int? episode = (node['episode'] as num?)?.toInt();
+    if (id == null || airingAt == null || episode == null) return null;
+    final String title = AniListService.preferredTitle(
+      media['title'] as Map<String, dynamic>?,
+    );
+    if (title.isEmpty || title == 'Unknown') return null;
+    return ScheduleEpisode(
+      anilistId: id,
+      title: title,
+      episode: episode,
+      airingAt: DateTime.fromMillisecondsSinceEpoch(
+        airingAt * 1000,
+      ).toLocal(),
+      coverUrl:
+          (media['coverImage'] as Map<String, dynamic>?)?['large'] as String?,
+      format: media['format'] as String? ?? '',
+    );
+  }
+
+  final int anilistId;
+  final String title;
+  final int episode;
+
+  /// Local time the episode airs.
+  final DateTime airingAt;
+  final String? coverUrl;
+  final String format;
+
+  /// "02:30" — the schedule rail label.
+  String get timeLabel {
+    final String h = airingAt.hour.toString().padLeft(2, '0');
+    final String m = airingAt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  /// The same title as an app catalogue entry.
+  Anime asAnime() => Anime(
+    id: 'anilist-$anilistId',
+    anilistId: anilistId,
+    title: title,
+    rating: 0,
+    year: airingAt.year,
+    episodeCount: 0,
+    genres: const <String>[],
+    synopsis: '',
+    gradient: const <Color>[],
+    posterUrl: coverUrl,
+  );
+}
+
+/// Stable "YYYY-MM-DD" key for a local date — pure, unit-tested.
+String scheduleDayKey(DateTime at) {
+  final String m = at.month.toString().padLeft(2, '0');
+  final String d = at.day.toString().padLeft(2, '0');
+  return '${at.year}-$m-$d';
+}
+
+/// Everything airing on [day] (local), soonest first — pure.
+List<ScheduleEpisode> scheduleForDay(
+  List<ScheduleEpisode> all,
+  DateTime day,
+) {
+  final String key = scheduleDayKey(day);
+  final List<ScheduleEpisode> out = all
+      .where((ScheduleEpisode e) => scheduleDayKey(e.airingAt) == key)
+      .toList()
+    ..sort(
+      (ScheduleEpisode a, ScheduleEpisode b) =>
+          a.airingAt.compareTo(b.airingAt),
+    );
+  return out;
+}
+
+/// Episodes that have ALREADY aired today (local), newest first — the
+/// Recent Releases feed. Pure, unit-tested: nothing from another day
+/// ever leaks in, and nothing still in the future.
+List<ScheduleEpisode> releasedToday(
+  List<ScheduleEpisode> all, {
+  required DateTime now,
+}) {
+  final String key = scheduleDayKey(now);
+  final List<ScheduleEpisode> out = all
+      .where(
+        (ScheduleEpisode e) =>
+            scheduleDayKey(e.airingAt) == key &&
+            !e.airingAt.isAfter(now),
+      )
+      .toList()
+    ..sort(
+      (ScheduleEpisode a, ScheduleEpisode b) =>
+          b.airingAt.compareTo(a.airingAt),
+    );
+  return out;
+}
+
+/// Deterministic shuffle so the feed stays put while you scroll but
+/// changes from day to day (YouTube-feed behaviour, no jumping cards).
+/// Pure, unit-tested.
+List<ScheduleEpisode> shuffleForDay(
+  List<ScheduleEpisode> items,
+  DateTime day,
+) {
+  final List<ScheduleEpisode> out = List<ScheduleEpisode>.of(items);
+  int seed = day.year * 10000 + day.month * 100 + day.day;
+  // xorshift32 — same seed, same order, every call.
+  int next() {
+    seed ^= (seed << 13) & 0xFFFFFFFF;
+    seed ^= seed >> 17;
+    seed ^= (seed << 5) & 0xFFFFFFFF;
+    seed &= 0xFFFFFFFF;
+    return seed;
+  }
+
+  for (int i = out.length - 1; i > 0; i--) {
+    final int j = next() % (i + 1);
+    final ScheduleEpisode tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
+/// Airing schedule for the next week — AniList `airingSchedules`.
+/// Best-effort: an empty list on any failure (the screen shows its
+/// empty state, it never throws).
+class ScheduleService {
+  ScheduleService({AniListService? anilist})
+    : anilist = anilist ?? AniListService();
+
+  final AniListService anilist;
+
+  static const String _query = r'''
+query($page:Int,$from:Int,$to:Int){
+  Page(page:$page,perPage:50){
+    airingSchedules(airingAt_greater:$from,airingAt_lesser:$to,sort:TIME){
+      airingAt
+      episode
+      media{id isAdult title{romaji english} coverImage{large} format}
+    }
+  }
+}''';
+
+  Future<List<ScheduleEpisode>> fetch({
+    required DateTime from,
+    required DateTime to,
+    int pages = 4,
+  }) async {
+    final List<ScheduleEpisode> out = <ScheduleEpisode>[];
+    final Set<String> seen = <String>{};
+    for (int page = 1; page <= pages; page++) {
+      final Map<String, dynamic>? data = await anilist.queryGraphQL(
+        _query,
+        <String, Object?>{
+          'page': page,
+          'from': from.millisecondsSinceEpoch ~/ 1000,
+          'to': to.millisecondsSinceEpoch ~/ 1000,
+        },
+      );
+      final List<dynamic> nodes =
+          ((data?['Page'] as Map<String, dynamic>?)?['airingSchedules']
+                  as List<dynamic>?) ??
+              <dynamic>[];
+      if (nodes.isEmpty) break;
+      int added = 0;
+      for (final dynamic raw in nodes) {
+        if (raw is! Map<String, dynamic>) continue;
+        final ScheduleEpisode? entry = ScheduleEpisode.fromNode(raw);
+        if (entry == null) continue;
+        if (!seen.add('${entry.anilistId}:${entry.episode}')) continue;
+        out.add(entry);
+        added++;
+      }
+      // AniList returns a short page at the end of the window.
+      if (nodes.length < 50 || added == 0) break;
+    }
+    out.sort(
+      (ScheduleEpisode a, ScheduleEpisode b) =>
+          a.airingAt.compareTo(b.airingAt),
+    );
+    return out;
+  }
+
+  /// The next [days] days starting at local midnight today.
+  Future<List<ScheduleEpisode>> fetchWeek({int days = 7}) {
+    final DateTime now = DateTime.now();
+    final DateTime start = DateTime(now.year, now.month, now.day);
+    return fetch(
+      from: start,
+      to: start.add(Duration(days: days)),
+      pages: days * 2,
+    );
+  }
+
+  /// Today's window only (midnight -> now) — Recent Releases.
+  Future<List<ScheduleEpisode>> fetchAiredToday() {
+    final DateTime now = DateTime.now();
+    final DateTime start = DateTime(now.year, now.month, now.day);
+    return fetch(from: start, to: now, pages: 3);
+  }
+}
