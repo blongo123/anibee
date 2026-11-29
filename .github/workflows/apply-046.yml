@@ -1,0 +1,36 @@
+name: apply-046
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Assemble patch
+        run: |
+          set -euo pipefail
+          : > /tmp/p46.gz
+          for i in 00 01 02 03; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p46c_$i" >> /tmp/p46.gz
+          done
+          gzip -t /tmp/p46.gz
+          gzip -dc /tmp/p46.gz > /tmp/p46.patch
+          echo "7c5bfa48be5484f8ad4598ad8901dbe4d4ab89599a303518e629a56ec3951de3  /tmp/p46.patch" | sha256sum -c -
+
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "anibee-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git apply --index --whitespace=nowarn /tmp/p46.patch
+          git commit -m "Release 0.2.46: no duplicate cards in Recent Releases, lazy loading, playable last card"
+          git push origin HEAD:main
