@@ -374,7 +374,109 @@ class OAuthService {
       return false;
     }
   }
+
+  /// MAL GET /v2/users/@me/animelist — the user's WHOLE anime list
+  /// (0.2.32), paginated 1000 at a time. Throws on a non-200 so the
+  /// caller can refresh the token and retry; every page is decoded
+  /// through [parseMalListEntry].
+  Future<List<MalListEntry>> malAnimeList(String accessToken) async {
+    const String fields =
+        'id,title,main_picture,num_episodes,mean,start_season,genres,'
+        'synopsis';
+    final List<MalListEntry> out = <MalListEntry>[];
+    int offset = 0;
+    // Cap at 20 pages (20k titles) — a stuck next_offset can never
+    // loop forever.
+    for (int page = 0; page < 20; page++) {
+      final http.Response resp = await _client
+          .get(
+            Uri.parse(
+              'https://api.myanimelist.net/v2/users/@me/animelist'
+              '?fields=$fields&limit=1000&nsfw=true&offset=$offset',
+            ),
+            headers: <String, String>{
+              'Authorization': 'Bearer $accessToken',
+              'User-Agent': _ua,
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode != 200) {
+        throw OAuthException('MAL list failed (${resp.statusCode})');
+      }
+      final Map<String, dynamic> json =
+          jsonDecode(resp.body) as Map<String, dynamic>;
+      final List<dynamic> data = json['data'] as List<dynamic>? ?? <dynamic>[];
+      for (final dynamic raw in data) {
+        final MalListEntry? entry = parseMalListEntry(
+          raw as Map<String, dynamic>,
+        );
+        if (entry != null) out.add(entry);
+      }
+      final Map<String, dynamic>? paging =
+          json['paging'] as Map<String, dynamic>?;
+      final int? next = (paging?['next_offset'] as num?)?.toInt();
+      if (next == null || next <= offset || data.isEmpty) break;
+      offset = next;
+    }
+    return out;
+  }
+
+  /// Pure — unit-testable. One `data` item of a MAL animelist page
+  /// (`node` = the anime, `list_status` = the user's entry) to a
+  /// [MalListEntry]. Null when the id or title is missing.
+  static MalListEntry? parseMalListEntry(Map<String, dynamic> raw) {
+    final Map<String, dynamic>? node = raw['node'] as Map<String, dynamic>?;
+    final Map<String, dynamic>? list =
+        raw['list_status'] as Map<String, dynamic>?;
+    final int? id = (node?['id'] as num?)?.toInt();
+    final String title = node?['title'] as String? ?? '';
+    if (id == null || title.isEmpty) return null;
+    final Map<String, dynamic>? picture =
+        node?['main_picture'] as Map<String, dynamic>?;
+    final List<String> genres =
+        (node?['genres'] as List<dynamic>?)
+            ?.map(
+              (dynamic e) =>
+                  (e as Map<String, dynamic>)['name']?.toString() ?? '',
+            )
+            .where((String g) => g.isNotEmpty)
+            .toList() ??
+        <String>[];
+    final Map<String, dynamic>? season =
+        node?['start_season'] as Map<String, dynamic>?;
+    final double? mean = (node?['mean'] as num?)?.toDouble();
+    return (
+      id: id,
+      title: title,
+      posterUrl: picture?['large'] as String? ?? picture?['medium'] as String?,
+      episodeCount: (node?['num_episodes'] as num?)?.toInt() ?? 0,
+      year: (season?['year'] as num?)?.toInt() ?? 0,
+      // MAL scores are 0-10, the app's rating is 0-5.
+      rating: mean != null ? mean / 2.0 : 0,
+      genres: genres,
+      synopsis: (node?['synopsis'] as String? ?? '')
+          .replaceAll(RegExp(r'<[^>]*>'), '')
+          .trim(),
+      status: list?['status'] as String? ?? '',
+      progress: (list?['num_episodes_watched'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
+
+/// One entry of the user's MyAnimeList (0.2.32): the node data a
+/// Collection card needs plus the list status and progress.
+typedef MalListEntry = ({
+  int id,
+  String title,
+  String? posterUrl,
+  int episodeCount,
+  int year,
+  double rating,
+  List<String> genres,
+  String synopsis,
+  String status,
+  int progress,
+});
 
 class MalTokens {
   const MalTokens({

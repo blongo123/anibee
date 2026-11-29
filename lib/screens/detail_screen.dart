@@ -531,9 +531,13 @@ class _DetailScreenState extends State<DetailScreen> {
       case 'watching':
         return 'Watching';
       case 'finished':
-        return 'Finished';
+        return 'Completed';
       case 'plan':
-        return 'To Be Watched';
+        return 'Plan to Watch';
+      case 'dropped':
+        return 'Dropped';
+      case 'paused':
+        return 'On hold';
       default:
         return 'Not in list';
     }
@@ -546,9 +550,11 @@ class _DetailScreenState extends State<DetailScreen> {
       title: 'My List',
       selected: current,
       options: const <PremiumPickerOption<String>>[
-        PremiumPickerOption(value: 'plan', label: 'To Be Watched'),
+        PremiumPickerOption(value: 'plan', label: 'Plan to Watch'),
         PremiumPickerOption(value: 'watching', label: 'Watching'),
-        PremiumPickerOption(value: 'finished', label: 'Finished'),
+        PremiumPickerOption(value: 'finished', label: 'Completed'),
+        PremiumPickerOption(value: 'dropped', label: 'Dropped'),
+        PremiumPickerOption(value: 'paused', label: 'On hold'),
         PremiumPickerOption(
           value: '',
           label: 'Remove from list',

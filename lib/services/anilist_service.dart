@@ -975,15 +975,16 @@ class AniListService {
     return out;
   }
 
-  /// Fetch the user's AniList list (CURRENT / COMPLETED / PLANNING
-  /// only — PAUSED / DROPPED are out of scope). Returns the parsed
-  /// entries; empty on any failure (best-effort, never throws).
+  /// Fetch the user's WHOLE AniList list (0.2.32) — every status,
+  /// PAUSED and DROPPED included, so Collection can show the complete
+  /// library instead of only the three active lists. Returns the
+  /// parsed entries; empty on any failure (best-effort, never throws).
   Future<List<AnilistListEntry>> fetchUserList(String token) async {
     try {
       final ({int id, String name}) me = await viewer(token);
       const String q =
-          r'query($u:Int){MediaListCollection(userId:$u,type:ANIME,'
-          r'status_in:[CURRENT,COMPLETED,PLANNING]){lists{entries{'
+          r'query($u:Int){MediaListCollection(userId:$u,type:ANIME)'
+          r'{lists{entries{'
           r'status progress media{id idMal title{romaji english native}'
           r'coverImage{large extraLarge}format episodes seasonYear'
           r'averageScore genres description status}}}}';

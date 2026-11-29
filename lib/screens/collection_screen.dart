@@ -8,16 +8,22 @@ import '../theme.dart';
 import '../widgets/poster.dart';
 import '../widgets/reicon_icon.dart';
 
-/// Collection: exactly three AniList-style status lists — Watching,
-/// Finished, To Be Watched. No separate Saved list (a saved title goes
-/// into one of the three, default To Be Watched), no Downloads here
+/// Collection: the user's anime lists — Watching, Completed, Plan to
+/// Watch, Dropped and All Anime. No separate Saved list (a saved title
+/// goes into one of them, default Plan to Watch), no Downloads here
 /// (Settings → Downloads only), no Continue Watching row (Home only).
 ///
 /// 0.2.11: the grid is the bundled catalogue PLUS titles pulled
 /// from the user's AniList list — synced titles are not in the
 /// catalogue, so without the merge a pulled list would be invisible.
-/// The pull runs when the tab opens (throttled to once per 15
-/// minutes inside the service) and on the refresh button.
+///
+/// 0.2.32: the WHOLE AniList and MAL libraries are pulled (every
+/// status, not just the three active lists), so Collection shows the
+/// user's real collection instead of the 39 bundled titles. A title
+/// that is only on MAL is listed too; where both services have it,
+/// AniList's placement wins. The pull runs when the tab opens
+/// (throttled to once per 15 minutes inside the services) and on the
+/// refresh button.
 class CollectionScreen extends StatefulWidget {
   const CollectionScreen({
     super.key,
@@ -75,18 +81,26 @@ class _CollectionScreenState extends State<CollectionScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pullAnilist());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pullLists());
   }
 
-  /// Pull the AniList list into Collection (best-effort, silent —
-  /// a failed pull leaves the local lists untouched).
-  Future<void> _pullAnilist({bool force = false}) async {
+  /// Pull both lists into Collection (best-effort, silent — a failed
+  /// pull leaves the local lists untouched). AniList runs first and
+  /// wins for the titles it has; MAL then fills in everything that is
+  /// only on the MAL list.
+  Future<void> _pullLists({bool force = false}) async {
     final AppServices? services = widget.services;
-    if (services == null || !widget.store.anilistConnected) return;
-    if (_syncing) return;
+    final SettingsStore store = widget.store;
+    if (services == null || _syncing) return;
+    if (!store.anilistConnected && !store.malConnected) return;
     setState(() => _syncing = true);
     try {
-      await services.pullAnilistList(store: widget.store, force: force);
+      if (store.anilistConnected) {
+        await services.pullAnilistList(store: store, force: force);
+      }
+      if (store.malConnected) {
+        await services.pullMalList(store: store, force: force);
+      }
     } catch (_) {
       // Best-effort: never surface a sync error on the Collection tab.
     } finally {
@@ -94,11 +108,15 @@ class _CollectionScreenState extends State<CollectionScreen> {
     }
   }
 
+  /// The Collection tabs (0.2.32). 'all' is the whole library — every
+  /// title with a status, on-hold ones included, A→Z.
   static const List<({String label, String status})> _tabs =
       <({String label, String status})>[
         (label: 'Watching', status: 'watching'),
-        (label: 'Finished', status: 'finished'),
-        (label: 'To Be Watched', status: 'plan'),
+        (label: 'Completed', status: 'finished'),
+        (label: 'Plan to Watch', status: 'plan'),
+        (label: 'Dropped', status: 'dropped'),
+        (label: 'All Anime', status: 'all'),
       ];
 
   @override
@@ -120,15 +138,23 @@ class _CollectionScreenState extends State<CollectionScreen> {
           widget.store.syncedAnimeList,
         );
         List<Anime> inList(String status) {
+          if (status == 'all') {
+            final List<Anime> all = catalogue
+                .where((Anime a) => widget.store.statusOf(a) != null)
+                .toList();
+            all.sort(
+              (Anime a, Anime b) =>
+                  a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+            );
+            return all;
+          }
           return catalogue
               .where((Anime a) => widget.store.statusOf(a) == status)
               .toList();
         }
 
         final List<List<Anime>> lists = <List<Anime>>[
-          inList('watching'),
-          inList('finished'),
-          inList('plan'),
+          for (int i = 0; i < _tabs.length; i++) inList(_tabs[i].status),
         ];
         final List<Anime> current = lists[_tab];
 
@@ -148,7 +174,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
                     ),
                   ),
                   const Spacer(),
-                  if (widget.store.anilistConnected)
+                  if (widget.store.anilistConnected ||
+                      widget.store.malConnected)
                     _syncing
                         ? const SizedBox(
                             width: 20,
@@ -160,22 +187,24 @@ class _CollectionScreenState extends State<CollectionScreen> {
                               Icons.sync_rounded,
                               color: secondaryText,
                             ),
-                            tooltip: 'Sync from AniList',
-                            onPressed: () => _pullAnilist(force: true),
+                            tooltip: 'Sync from AniList / MyAnimeList',
+                            onPressed: () => _pullLists(force: true),
                           ),
                 ],
               ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: <Widget>[
-                  for (int i = 0; i < _tabs.length; i++)
-                    Expanded(
-                      child: Padding(
+              // Five tabs no longer fit an iPhone width: scroll the row
+              // instead of truncating every label.
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: <Widget>[
+                    for (int i = 0; i < _tabs.length; i++)
+                      Padding(
                         padding: EdgeInsets.only(
-                          left: i == 0 ? 0 : 4,
-                          right: i == _tabs.length - 1 ? 0 : 4,
+                          right: i == _tabs.length - 1 ? 0 : 8,
                         ),
                         child: _ListTab(
                           label: '${_tabs[i].label} (${lists[i].length})',
@@ -184,8 +213,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
                           onTap: () => setState(() => _tab = i),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -250,7 +279,7 @@ class _ListTab extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: selected
               ? accent
@@ -306,7 +335,19 @@ class _EmptyList extends StatelessWidget {
         title = 'Nothing saved yet';
         body =
             'Tap the bookmark on any anime to add it to '
-            'your To Be Watched list.';
+            'your Plan to Watch list.';
+      case 'dropped':
+        icon = Reicon.outline.bookmark;
+        title = 'Nothing dropped';
+        body =
+            'Anime you stop watching can be marked Dropped from its page, '
+            'or arrive here from your AniList / MAL list.';
+      case 'all':
+        icon = Reicon.outline.bookmark;
+        title = 'Your library is empty';
+        body =
+            'Connect AniList or MyAnimeList in Settings to bring your whole '
+            'list into AniBee, or save titles from Search.';
       case 'watching':
       default:
         icon = Reicon.outline.eye;

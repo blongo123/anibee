@@ -6,6 +6,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
 import 'services/secure_store.dart';
 
+/// One entry of a list pull (AniList / MAL): the title, the local
+/// Collection status it maps to ('watching' | 'finished' | 'plan' |
+/// 'dropped' | 'paused') and the episode progress.
+typedef PulledListEntry = ({Anime anime, String status, int progress});
+
 /// One real Continue Watching entry: the title, episode, saved
 /// position + duration, and enough anime metadata to rebuild the
 /// Detail screen. Persisted in `watch_history` (most recent first,
@@ -434,6 +439,10 @@ class SettingsStore extends ChangeNotifier {
   /// list pull. 0 = never synced.
   int lastAnilistSyncAt = 0;
 
+  /// MAL sync (0.2.32): epoch millis of the last successful MAL list
+  /// pull. 0 = never synced.
+  int lastMalSyncAt = 0;
+
   /// AniList-synced library (0.2.11): titles pulled from the user's
   /// AniList list that are not in the bundled catalogue, keyed by
   /// anime id. Collection merges these with the catalogue.
@@ -594,6 +603,7 @@ class SettingsStore extends ChangeNotifier {
       }
     }
     lastAnilistSyncAt = _prefs.getInt('anilist_last_sync') ?? 0;
+    lastMalSyncAt = _prefs.getInt('mal_last_sync') ?? 0;
     final String? syncedJson = _prefs.getString('synced_anime');
     if (syncedJson != null) {
       try {
@@ -1003,6 +1013,12 @@ class SettingsStore extends ChangeNotifier {
     await _save('anilist_last_sync', millis);
   }
 
+  /// Last successful MAL list pull, epoch millis (0.2.32).
+  Future<void> setLastMalSyncAt(int millis) async {
+    lastMalSyncAt = millis;
+    await _save('mal_last_sync', millis);
+  }
+
   /// Keep the metadata of a title the user just listed.
   ///
   /// Collection renders the bundled catalogue merged with
@@ -1019,6 +1035,70 @@ class SettingsStore extends ChangeNotifier {
     if (syncedAnime.containsKey(anime.id)) return;
     if (mockCatalogue().any((Anime a) => keyFor(a) == key)) return;
     await upsertSyncedAnime(anime);
+  }
+
+  /// Merge a whole pulled list (AniList / MAL) into the local lists in
+  /// ONE pass (0.2.32): every affected pref is written once and the UI
+  /// is notified once at the end, so a 500-title library syncs in a
+  /// fraction of the time per-entry `setListStatus` took and does not
+  /// rebuild Collection hundreds of times.
+  ///
+  /// [overwriteStatus] true (AniList) — the remote status always wins.
+  /// false (MAL) — only titles with no explicit status yet are listed,
+  /// so anything AniList (or the user) already placed stays put. This
+  /// is what lets a show that is only on the MAL list still reach its
+  /// Collection tab without fighting the AniList one.
+  ///
+  /// Progress only ever moves forward, and the metadata of titles the
+  /// bundled catalogue does not have is kept — Collection can only
+  /// draw what the synced library holds.
+  Future<int> applyPulledList(
+    Iterable<PulledListEntry> entries, {
+    bool overwriteStatus = true,
+  }) async {
+    final Set<String> catalogueKeys = <String>{
+      for (final Anime a in mockCatalogue()) keyFor(a),
+    };
+    int applied = 0;
+    for (final PulledListEntry entry in entries) {
+      final Anime anime = entry.anime;
+      final String key = keyFor(anime);
+      final String? existing = listStatus[key] ?? listStatus[anime.id];
+      if (overwriteStatus || existing == null) {
+        if (existing != entry.status) {
+          listStatus[key] = entry.status;
+          listStatus.remove(anime.id);
+          removedFromLists.remove(key);
+          removedFromLists.remove(anime.id);
+          savedIds.remove(anime.id);
+          savedIds.add(key);
+        }
+      } else if (!savedIds.contains(key)) {
+        savedIds.add(key);
+      }
+      if (entry.progress > 0 &&
+          entry.progress > (progressEpisodes[key] ?? 0)) {
+        progressEpisodes[key] = entry.progress;
+      }
+      if (!catalogueKeys.contains(key)) {
+        syncedAnime[anime.id] = anime;
+      }
+      applied++;
+    }
+    await _saveListStatus();
+    await _prefs.setStringList('saved_ids', savedIds.toList());
+    await _saveRemovedLists();
+    await _prefs.setString('progress_eps', jsonEncode(progressEpisodes));
+    await _prefs.setString(
+      'synced_anime',
+      jsonEncode(
+        syncedAnime.map(
+          (String k, Anime v) => MapEntry(k, v.toJson()),
+        ),
+      ),
+    );
+    notifyListeners();
+    return applied;
   }
 
   /// Remember one AniList-synced title in the synced library
@@ -1439,9 +1519,17 @@ class SettingsStore extends ChangeNotifier {
   }
 
   /// Collection status for an anime: explicit list status when set,
-  /// else derived — started (progress / Continue Watching) is Watching,
-  /// saved-but-unstarted is To Be Watched, otherwise not listed.
-  /// Returns 'watching' | 'finished' | 'plan' | null.
+  /// else derived — started (real playback progress) is Watching,
+  /// saved-but-unstarted is Plan to Watch, otherwise not listed.
+  /// Returns 'watching' | 'finished' | 'plan' | 'dropped' | null.
+  ///
+  /// 0.2.32: the derived branch no longer counts the bundled
+  /// catalogue's DEMO `currentEpisode` as progress. Those 39 sample
+  /// titles carried fake "Ep 2 · 18min left" state and every one of
+  /// them landed in Watching, which buried the user's real list.
+  /// Only progress this device actually recorded counts now;
+  /// [progressEpisodes] is still read, and watch history is
+  /// untouched — the Continue Watching row does not use this.
   ///
   /// 0.2.18: every lookup is by the CANONICAL key (keyFor), with
   /// the legacy raw-id key as a fallback, so a status written from
@@ -1458,7 +1546,7 @@ class SettingsStore extends ChangeNotifier {
     final String? explicit = listStatus[key] ?? listStatus[anime.id];
     if (explicit != null) return explicit;
     final int? ep = progressEpisodes[key] ?? progressEpisodes[anime.id];
-    if (ep != null || anime.currentEpisode != null) return 'watching';
+    if (ep != null) return 'watching';
     if (savedIds.contains(key) || savedIds.contains(anime.id)) {
       return 'plan';
     }

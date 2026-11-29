@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import '../models.dart';
 import '../settings_store.dart';
 import 'airing_notifications.dart';
@@ -212,6 +214,8 @@ class AppServices {
       final String anilistStatus = switch (status) {
         'finished' => 'COMPLETED',
         'plan' => 'PLANNING',
+        'dropped' => 'DROPPED',
+        'paused' => 'PAUSED',
         _ => 'CURRENT',
       };
       await anilist.saveListEntry(
@@ -235,6 +239,8 @@ class AppServices {
         final String malStatus = switch (status) {
           'finished' => 'completed',
           'plan' => 'plan_to_watch',
+          'dropped' => 'dropped',
+          'paused' => 'on_hold',
           _ => 'watching',
         };
         await _malWithRefresh(store, (String token) async {
@@ -247,13 +253,15 @@ class AppServices {
   /// Two-way AniList sync, PULL half (0.2.11): fetch the user's
   /// AniList list and merge it into the local Collection.
   ///
-  /// AniList wins on first sync after login ([firstSync] — the
-  /// local status for every AniList entry is overwritten). On later
-  /// pulls, entries present on AniList update the local status and
-  /// progress; local-only titles are left alone (never deleted by a
-  /// pull). PAUSED / DROPPED are not synced at all. Synced titles
+  /// AniList wins for every entry it has (it is the source of truth
+  /// for those titles); local-only titles are left alone (never
+  /// deleted by a pull). 0.2.32: the WHOLE list is pulled — DROPPED
+  /// and PAUSED included — and merged in a single pass. Synced titles
   /// are kept in the store's synced library so Collection can show
   /// titles that are not in the bundled catalogue.
+  ///
+  /// [firstSync] is kept for the login call site; AniList always
+  /// overwrites, so it no longer changes the merge.
   ///
   /// Returns the number of entries merged. Best-effort, never
   /// throws. When [force] is false, pulls at most once every
@@ -279,35 +287,107 @@ class AppServices {
       token,
     );
     if (entries.isEmpty) return 0;
-    int merged = 0;
-    for (final AnilistListEntry entry in entries) {
-      final String localStatus = switch (entry.status) {
-        'COMPLETED' => 'finished',
-        'PLANNING' => 'plan',
-        _ => 'watching',
-      };
-      // 0.2.18: list status is keyed by the CANONICAL key
-      // (SettingsStore.keyFor) — a synced title carries id
-      // 'anilist-<id>' from animeFromMedia while the catalogue
-      // uses its own id, and both must share one list entry.
-      final String? existing = store.explicitStatusOf(entry.anime);
-      // First sync after login: AniList wins outright. Later pulls:
-      // AniList still wins for entries it has (the user's AniList is
-      // the source of truth for those titles), but a local-only
-      // title is never touched — it is not in this list at all.
-      if (firstSync || existing == null || existing != localStatus) {
-        await store.setListStatus(entry.anime, localStatus);
-      }
-      if (entry.progress > 0) {
-        await store.markProgress(entry.anime, entry.progress);
-      }
-      await store.upsertSyncedAnime(entry.anime);
-      merged++;
-    }
+    final int merged = await store.applyPulledList(<PulledListEntry>[
+      for (final AnilistListEntry entry in entries)
+        (
+          anime: entry.anime,
+          status: anilistStatusToList(entry.status),
+          progress: entry.progress,
+        ),
+    ]);
     await store.setLastAnilistSyncAt(
       DateTime.now().millisecondsSinceEpoch,
     );
     return merged;
+  }
+
+  /// AniList list status → local Collection status (0.2.32).
+  static String anilistStatusToList(String status) {
+    return switch (status) {
+      'COMPLETED' => 'finished',
+      'PLANNING' => 'plan',
+      'DROPPED' => 'dropped',
+      'PAUSED' => 'paused',
+      _ => 'watching', // CURRENT, REPEATING
+    };
+  }
+
+  /// MAL list status → local Collection status (0.2.32).
+  static String malStatusToList(String status) {
+    return switch (status) {
+      'completed' => 'finished',
+      'plan_to_watch' => 'plan',
+      'dropped' => 'dropped',
+      'on_hold' => 'paused',
+      _ => 'watching',
+    };
+  }
+
+  /// MAL sync, PULL half (0.2.32): fetch the user's MAL list and fill
+  /// in the titles AniList did not place. A show that is only on the
+  /// MAL list still lands in its Collection tab; a show on both keeps
+  /// the AniList placement (AniList stays the source of truth for it).
+  /// Titles are matched on the MAL id, so the same anime is never
+  /// drawn twice from the two services.
+  ///
+  /// Best-effort, never throws. When [force] is false, pulls at most
+  /// once every 15 minutes.
+  Future<int> pullMalList({
+    required SettingsStore store,
+    bool force = false,
+  }) async {
+    if (!store.malConnected) return 0;
+    if (!force) {
+      final int last = store.lastMalSyncAt;
+      if (last > 0 &&
+          DateTime.now().millisecondsSinceEpoch - last <
+              const Duration(minutes: 15).inMilliseconds) {
+        return 0;
+      }
+    }
+    List<MalListEntry> entries = <MalListEntry>[];
+    final bool ok = await _malWithRefresh(store, (String token) async {
+      entries = await oauth.malAnimeList(token);
+    });
+    if (!ok || entries.isEmpty) return 0;
+    // MAL does not report AniList ids, so match on the MAL id: every
+    // AniList entry and catalogue title carries idMal when it has one.
+    final Map<int, Anime> byMalId = <int, Anime>{};
+    for (final Anime a in <Anime>[
+      ...mockCatalogue(),
+      ...store.syncedAnimeList,
+    ]) {
+      final int? malId = a.malId;
+      if (malId != null) byMalId[malId] = a;
+    }
+    final int merged = await store.applyPulledList(<PulledListEntry>[
+      for (final MalListEntry e in entries)
+        (
+          anime: byMalId[e.id] ?? animeFromMalEntry(e),
+          status: malStatusToList(e.status),
+          progress: e.progress,
+        ),
+    ], overwriteStatus: false);
+    await store.setLastMalSyncAt(DateTime.now().millisecondsSinceEpoch);
+    return merged;
+  }
+
+  /// A MAL list node as an [Anime] (0.2.32). Id is `mal-<id>` — the
+  /// title has no AniList id from this API, so it is keyed by its MAL
+  /// id; Collection already merges it like any other synced title.
+  static Anime animeFromMalEntry(MalListEntry e) {
+    return Anime(
+      id: 'mal-${e.id}',
+      malId: e.id,
+      title: e.title,
+      rating: e.rating,
+      year: e.year,
+      episodeCount: e.episodeCount,
+      genres: e.genres,
+      synopsis: e.synopsis,
+      posterUrl: e.posterUrl,
+      gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
+    );
   }
 
   /// Run a MAL call with a fresh token (refresh when expired).

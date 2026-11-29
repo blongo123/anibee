@@ -292,8 +292,9 @@ class _HomeScreenState extends State<HomeScreen> {
       selected: current,
       options: const <PremiumPickerOption<String>>[
         PremiumPickerOption(value: 'watching', label: 'Move to Watching'),
-        PremiumPickerOption(value: 'finished', label: 'Move to Finished'),
-        PremiumPickerOption(value: 'plan', label: 'Move to To Be Watched'),
+        PremiumPickerOption(value: 'finished', label: 'Move to Completed'),
+        PremiumPickerOption(value: 'plan', label: 'Move to Plan to Watch'),
+        PremiumPickerOption(value: 'dropped', label: 'Move to Dropped'),
         PremiumPickerOption(
           value: '',
           label: 'Remove from list',
