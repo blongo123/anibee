@@ -1,0 +1,38 @@
+name: apply-054
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.54 patch
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/blongo123/anibee/lists-import"
+          curl -fsSL "$base/p54c_00" -o p54c_00
+          python3 - <<'PY'
+          import base64, pathlib
+          data = pathlib.Path('p54c_00').read_bytes()
+          if len(data) != 2802:
+              data = data.strip()
+          if len(data) != 2802:
+              data = base64.b64decode(data)
+          assert len(data) == 2802, len(data)
+          pathlib.Path('p54.gz').write_bytes(data)
+          PY
+          gzip -t p54.gz
+          gzip -dc p54.gz > /tmp/p54.patch
+          echo "3355ea55efd54fb443643de9f63ebdf71dd0414fea8a042c67f5eef3f2d92327  /tmp/p54.patch" | sha256sum -c -
+          git apply --index /tmp/p54.patch
+          git diff --cached --stat
+      - name: Commit and push
+        run: |
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "AniBee 0.2.54: More episodes sheet like YouTube"
+          git push origin HEAD:main
