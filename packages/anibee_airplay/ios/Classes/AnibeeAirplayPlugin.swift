@@ -13,10 +13,11 @@ import UIKit
 /// 0.2.53 has three deliberate differences from 0.2.52, each of which is
 /// a way for "sound on the TV, picture on the phone" to happen:
 ///
-/// 1. THE PICKER IS BOUND TO THE PLAYER. `AVRoutePickerView` without a
-///    `player` only switches the app's audio route (AirPlay audio). With
-///    the player assigned it routes the VIDEO, which is what actually
-///    moves the picture to the TV.
+/// 1. THE PICKER IS A VIDEO PICKER. On iOS `AVRoutePickerView` has no
+///    `player` property (it is macOS-only) — that line does not even
+///    compile here. The picker is built with `prioritizesVideoDevices`
+///    and the hand-off itself is `AVPlayer.allowsExternalPlayback`:
+///    once the receiver is the audio route, iOS moves the picture to it.
 /// 2. THE STREAM IS A LOOPBACK URL. Flutter registers the stream through
 ///    a relay on 127.0.0.1 (see `lib/services/airplay_service.dart`), so
 ///    AVFoundation never has to send the CDN's Referer / User-Agent
@@ -405,17 +406,17 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       result(false)
       return
     }
-    // 0.2.53: the picker MUST know the player. Without it, picking a
-    // TV only moves the audio route — the music-note screen on the TV
-    // with the picture still on the phone.
-    guard let player = ensureVideoPlayer() else {
+    // The stream's player must exist before a TV is picked, so the
+    // route change has something to hand the picture to. (On iOS the
+    // picker cannot be bound to a player — `AVRoutePickerView.player`
+    // is macOS-only; `allowsExternalPlayback` does the hand-off.)
+    guard ensureVideoPlayer() != nil else {
       result(false)
       return
     }
     configureAudioSession()
 
     let picker = AVRoutePickerView(frame: .zero)
-    picker.player = player
     picker.prioritizesVideoDevices = true
     picker.tintColor = .white
     picker.activeTintColor = .white
