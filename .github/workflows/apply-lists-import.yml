@@ -1,18 +1,20 @@
 name: Apply list import (one-shot)
 
-# 0.2.32 — two-way list sync.
+# 0.2.32 — two-way list sync, SAFE push half.
 #   IN : the whole AniList list + the whole MAL list are pulled, every
 #        status, so AniBee shows the UNION of both accounts.
-#   OUT: AniBee's own statuses are pushed back to AniList and MAL.
+#   OUT: only titles the user changed INSIDE AniBee are written back to
+#        AniList and MAL. An entry that came from either account and was
+#        never touched in the app is never rewritten, and nothing is ever
+#        deleted on either service.
 # Plus the Collection tabs: Watching / Completed / Plan to Watch /
 # Dropped / All Anime.
 #
-# One-shot helper. Runs on the helper branch (so it triggers no build),
-# checks out main, pulls the four staged patch parts, verifies each
-# SHA-256, applies them in order, commits the result to main — which is
-# what the Build workflow then packages — and the parts/branch stay as
-# the only leftovers. A wrong or corrupted part fails the run without
-# touching main.
+# One-shot helper. Runs on the helper branch (triggers no build), checks
+# out main, pulls the two staged patch parts, verifies each SHA-256,
+# applies them in order and commits the result to main — which is what
+# the Build workflow then packages. A wrong or corrupted part fails the
+# run without touching main.
 
 on:
   push:
@@ -36,20 +38,18 @@ jobs:
 
       - name: Fetch and verify the patch parts
         run: |
-          for f in p1-collection p2a-services p2b-services p3-store; do
+          for f in d1-store d2-services; do
             git show "origin/lists-import:$f.patch" > "$f.patch"
           done
           cat > parts.sha256 <<'SUMS'
-          aec725b9c6b96e4a72e934238eeeae893ba8aa99006a96f7c024878adffda6d6  p1-collection.patch
-          7c025046dee694bde822b6dd8ee95bfa74e705ca8a83096df36db93c70683890  p2a-services.patch
-          51630c9f3e27d0d0a54ab492e0ec9c66bd397d63a3ae2e0aac71483ef6047d16  p2b-services.patch
-          20ef488a68ba89a5c96fd161493eb59a17c560e004d76039d854e641c46c878b  p3-store.patch
+          0a0787b870e01c193c118f8aca637c27c44c66f1bc483bad49d41f16306f3cfa  d1-store.patch
+          a5dd65e06dd9c3cdd5e606ef76f0f90e682b39f889c55f04d21cb33ebe095b98  d2-services.patch
           SUMS
           sha256sum -c parts.sha256
 
       - name: Apply the patch parts
         run: |
-          for f in p1-collection p2a-services p2b-services p3-store; do
+          for f in d1-store d2-services; do
             git apply --check "$f.patch"
             git apply "$f.patch"
           done
@@ -59,5 +59,5 @@ jobs:
           git config user.name "AniBee patch bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add lib pubspec.yaml
-          git commit -m "Lists: two-way sync — AniBee pushes its statuses back to AniList and MAL"
+          git commit -m "Lists: only push changes made in AniBee; never rewrite or delete entries from MAL/AniList"
           git push origin HEAD:main
