@@ -1,0 +1,42 @@
+name: Apply 0.2.40
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p
+          for i in 00 01 02 03 04 05 06 07; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p40_$i" -o "/tmp/p/p40_$i"
+          done
+          cat /tmp/p/p40_* > /tmp/p40.gz
+          if ! gzip -t /tmp/p40.gz 2>/dev/null; then
+            base64 -d /tmp/p40.gz > /tmp/p40.dec.gz
+            mv /tmp/p40.dec.gz /tmp/p40.gz
+          fi
+          gzip -t /tmp/p40.gz
+          gzip -dc /tmp/p40.gz > /tmp/p40.patch
+          echo "1d609f0da878371c9d67bed75f937f21fd543f0241fb07cb850fced6adcb7879  /tmp/p40.patch" | sha256sum -c -
+          wc -c /tmp/p40.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p40.patch
+          git commit -m "0.2.40: characters + cast load everywhere, cleaner watch screen, sign-in card, recent releases fallback"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
