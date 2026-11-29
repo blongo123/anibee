@@ -1,0 +1,36 @@
+name: apply-045
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Assemble patch
+        run: |
+          set -euo pipefail
+          : > /tmp/p45.gz
+          for i in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p45c_$i" >> /tmp/p45.gz
+          done
+          gzip -t /tmp/p45.gz
+          gzip -dc /tmp/p45.gz > /tmp/p45.patch
+          echo "adb197d45f808ce3c5595b414216d0d0eb18583695ac2d7fc0f6f8e3d9d51a53  /tmp/p45.patch" | sha256sum -c -
+
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "anibee-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git apply --index --whitespace=nowarn /tmp/p45.patch
+          git commit -m "Release 0.2.45: cleaner AniList/MAL login and settings, profile art, full AirPlay hand-off"
+          git push origin HEAD:main
