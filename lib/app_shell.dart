@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'models.dart';
+import 'player/mini_player.dart';
 import 'player/trailer_player.dart';
 import 'screens/full_player_screen.dart';
 import 'services/app_services.dart';
@@ -194,7 +195,7 @@ class _AppShellState extends State<AppShell> {
     final TrailerPlayer trailer = TrailerPlayer();
     Navigator.of(context)
         .push(
-          SmoothPageRoute<void>(
+          SmoothPageRoute<PlayerExit>(
             builder: (BuildContext context) => FullPlayerScreen(
               trailer: trailer,
               store: widget.store,
@@ -222,7 +223,19 @@ class _AppShellState extends State<AppShell> {
             ),
           ),
         )
-        .then((_) => trailer.dispose());
+        .then((PlayerExit? exit) {
+          // 0.2.47: dragged down — keep playing in the mini window.
+          if (exit == PlayerExit.mini) {
+            MiniPlayerController.instance.attach(
+              trailer,
+              title: anime.title,
+              subtitle: 'Episode ${initial.number}',
+              owned: true,
+            );
+            return;
+          }
+          trailer.dispose();
+        });
   }
 
   @override

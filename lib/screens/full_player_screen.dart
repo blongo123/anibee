@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models.dart';
+import '../player/mini_player.dart';
 import '../player/subtitle_style.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
@@ -220,6 +221,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   final AirPlayService _airplay = AirPlayService();
   bool _airplayActive = false;
 
+  /// 0.2.47: true while the episode is being handed to the mini
+  /// player — the route is closing but playback must survive it.
+  bool _handedOff = false;
+
   /// 0.2.27: true while a reconnect (re-resolve after pause +
   /// background, or a manual Retry) is in flight — the resolving
   /// overlay reads "Reconnecting…" instead of "Finding sources…".
@@ -374,6 +379,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   double _dragStartVolume = 100;
   double _dragStartBrightnessLevel = 100;
   bool _dragVerticalRight = true;
+
+  /// 0.2.47: where the swipe began, so a downward fling from the top
+  /// edge reads as "shrink to the mini player", not volume.
+  double _dragStartY = 0;
 
   // Pinch zoom is tracked with a raw Listener (pointer events), NOT
   // with a ScaleGestureRecognizer: the scale recognizer competes with
@@ -576,6 +585,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   @override
   void initState() {
     super.initState();
+    // 0.2.47: the full player owns the picture again. A mini window
+    // of ANOTHER session must not keep playing behind it.
+    unawaited(MiniPlayerController.instance.closeIfOther(widget.trailer));
     WidgetsBinding.instance.addObserver(this);
     // 0.2.45: the native TV player tells us when it closes so mpv can
     // resume instead of staying paused.
@@ -659,12 +671,51 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // unconditionally — cheap and leak-proof).
     unawaited(_stopCastRelay());
     _teardownPip();
-    unawaited(widget.trailer.backToInline());
+    // 0.2.47: a drag-down hand-off keeps the stream alive for the
+    // mini player — only a real close stops it.
+    if (!_handedOff) unawaited(widget.trailer.backToInline());
     SystemChrome.setPreferredOrientations(<DeviceOrientation>[
       DeviceOrientation.portraitUp,
     ]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
+  }
+
+  /// 0.2.47 — shrink into the floating mini player. Nothing stops:
+  /// the route closes and the SAME player keeps running, so the
+  /// episode continues without a reload or a jump.
+  void _minimise() {
+    if (_handedOff || !mounted) return;
+    // While casting the TV already owns the picture — there is no
+    // local video to shrink.
+    if (_casting) return;
+    _handedOff = true;
+    Navigator.of(context).pop(PlayerExit.mini);
+  }
+
+  /// The little grab bar at the top of the player (0.2.47): drag it
+  /// down and the episode becomes the mini player, like YouTube.
+  Widget _buildMinimiseHandle() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragEnd: (DragEndDetails details) {
+        if ((details.primaryVelocity ?? 0) > 200) _minimise();
+      },
+      child: Tooltip(
+        message: 'Drag down for mini player',
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 48),
+          child: Container(
+            width: 46,
+            height: 5,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------- resume
@@ -3828,6 +3879,18 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
               if (!hasError) _buildPinchListener(child: _buildGestures()),
               if (!hasError && _controlsVisible && !_controlsLocked)
                 _buildControls(accent),
+              // 0.2.47: drag this handle down to shrink the episode into
+              // the floating mini player (YouTube's swipe-down).
+              if (!hasError && !_controlsLocked && !_casting)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Center(child: _buildMinimiseHandle()),
+                  ),
+                ),
               // 0.2.17: the unlock button lives OUTSIDE the
               // _controlsVisible gate, in its own top layer above the
               // gesture layer. It used to live inside _buildControls,
@@ -4126,6 +4189,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         if (!_store.gestures || _pinching) return;
         final double w = MediaQuery.of(context).size.width;
         _dragVerticalRight = details.globalPosition.dx > w / 2;
+        _dragStartY = details.globalPosition.dy;
         _dragAccumDy = 0;
         // 0.2.19: while casting, the drag starts from the TV volume.
         _dragStartVolume = _casting
@@ -4171,6 +4235,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       },
       onVerticalDragEnd: (DragEndDetails details) {
         if (_controlsLocked) return;
+        // 0.2.47: a downward fling that began near the top edge is the
+        // "shrink to mini player" gesture, not a volume/brightness
+        // swipe.
+        final double screenHeight = MediaQuery.of(context).size.height;
+        if (_dragAccumDy > 60 &&
+            _dragStartY < screenHeight * 0.32 &&
+            (details.primaryVelocity ?? 0) > 250) {
+          _minimise();
+          return;
+        }
         _hideHudSoon();
       },
       child: const SizedBox.expand(),

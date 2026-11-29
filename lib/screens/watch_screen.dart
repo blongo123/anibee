@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models.dart';
+import '../player/mini_player.dart';
 import '../player/trailer_player.dart';
 import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
@@ -181,6 +182,14 @@ class _WatchScreenState extends State<WatchScreen> {
 
   void _togglePlay() {
     if (_resolving || _error != null) return;
+    // 0.2.47: nothing loaded (the full player stopped the shared
+    // player on its way out) — tapping play must reload the episode
+    // instead of poking a stopped player, which left the area black
+    // and unstartable.
+    if (!widget.trailer.loaded) {
+      unawaited(_openInline(useExisting: true));
+      return;
+    }
     unawaited(widget.trailer.player.playOrPause());
   }
 
@@ -258,9 +267,10 @@ class _WatchScreenState extends State<WatchScreen> {
       TopNotification.show(context, 'Still finding sources…', neutral: true);
       return;
     }
-    await Navigator.of(context).push(
-      SmoothPageRoute<void>(
-        builder: (BuildContext context) => FullPlayerScreen(
+    final PlayerExit exit =
+        await Navigator.of(context).push<PlayerExit>(
+              SmoothPageRoute<PlayerExit>(
+                builder: (BuildContext context) => FullPlayerScreen(
           trailer: widget.trailer,
           store: widget.store,
           anime: widget.anime,
@@ -285,10 +295,21 @@ class _WatchScreenState extends State<WatchScreen> {
             debrid: _debrid,
             server: widget.store.preferredServer,
           ),
-        ),
-      ),
-    );
+                ),
+              ),
+            ) ??
+            PlayerExit.closed;
     if (!mounted) return;
+    if (exit == PlayerExit.mini) {
+      // 0.2.47: dragged down — the episode never stopped, it is now
+      // the floating mini window. Reloading it inline would restart it.
+      MiniPlayerController.instance.attach(
+        widget.trailer,
+        title: widget.anime.title,
+        subtitle: 'Episode ${_episode.number}',
+      );
+      return;
+    }
     // Back from full screen: the player may have been stopped there.
     // Re-open the current episode inline (the same stream when we have
     // it, a fresh lookup only when the episode changed).

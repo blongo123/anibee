@@ -166,6 +166,9 @@ class TrailerPlayer extends ChangeNotifier {
   Timer? _pendingErrorTimer;
   String? _pendingErrorText;
 
+  /// 0.2.47: the stop/backToInline currently running (see loadStream).
+  Future<void>? _stopping;
+
   /// Test-only override for the "playback is advancing" signal.
   /// The VM test env cannot produce it: mpv's time-pos never
   /// advances headless (no audio output, mocked video output —
@@ -350,6 +353,11 @@ class TrailerPlayer extends ChangeNotifier {
     bool muted = false,
     String subtitleLanguage = 'auto',
   }) async {
+    // 0.2.47: a close handed over by the full player may still be
+    // stopping. Waiting for it here means the open() below can never be
+    // cancelled by that stale stop — the race that left the inline
+    // video area black and unable to start again.
+    await _stopping;
     // 0.2.27: this load owns its generation — a newer load (or a
     // stop) invalidates it, so a slow open that finishes after the
     // player closed can never play() or error afterwards.
@@ -471,7 +479,13 @@ class TrailerPlayer extends ChangeNotifier {
   /// Hand the surface back: 0.2.5 the banner is a poster, not a
   /// video — nothing plays here. Stops the stream so no audio keeps
   /// running after the player closes.
-  Future<void> backToInline() async {
+  Future<void> backToInline() {
+    final Future<void> work = _backToInlineNow();
+    _stopping = work;
+    return work;
+  }
+
+  Future<void> _backToInlineNow() async {
     // 0.2.27: invalidate any load still in flight (its play()
     // must never run after this stop) and drop any pending or
     // surfaced error — the player is closed.
@@ -487,7 +501,13 @@ class TrailerPlayer extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> stop() async {
+  Future<void> stop() {
+    final Future<void> work = _stopNow();
+    _stopping = work;
+    return work;
+  }
+
+  Future<void> _stopNow() async {
     // 0.2.27: same invalidation as backToInline (see above).
     ++_loadGeneration;
     _pendingErrorTimer?.cancel();

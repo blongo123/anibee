@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app_shell.dart';
+import 'player/mini_player.dart';
 import 'screens/lock_screen.dart';
 import 'services/app_services.dart';
 import 'services/provider_config.dart';
@@ -77,7 +78,14 @@ class AniBeeApp extends StatelessWidget {
               data: MediaQuery.of(
                 context,
               ).copyWith(textScaler: TextScaler.linear(scale)),
-              child: child ?? const SizedBox.shrink(),
+              child: Stack(
+                children: <Widget>[
+                  child ?? const SizedBox.shrink(),
+                  // 0.2.47: the floating mini player sits above every
+                  // page, so a minimised episode follows the user.
+                  const MiniPlayerOverlay(),
+                ],
+              ),
             );
           },
           home: _RootGate(
