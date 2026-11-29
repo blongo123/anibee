@@ -1,0 +1,42 @@
+name: apply-055
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.55 patch
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/blongo123/anibee/lists-import"
+          for i in 00 01 02 03; do curl -fsSL "$base/p55c_$i" -o "p55c_$i"; done
+          python3 - <<'PY'
+          import base64, gzip, hashlib, pathlib
+          sizes = {'00': 3000, '01': 3000, '02': 3000, '03': 693}
+          out = b''
+          for i, n in sizes.items():
+              data = pathlib.Path('p55c_' + i).read_bytes()
+              if len(data) != n:
+                  data = data.strip()
+              if len(data) != n:
+                  data = base64.b64decode(data)
+              assert len(data) == n, (i, len(data))
+              out += data
+          patch = gzip.decompress(out)
+          pathlib.Path('/tmp/p55.patch').write_bytes(patch)
+          print(len(out), hashlib.sha256(patch).hexdigest())
+          PY
+          echo "7640b4e247f08cc47e556533879b843ff8327a5013e334e427727be9fbf58c08  /tmp/p55.patch" | sha256sum -c -
+          git apply --index /tmp/p55.patch
+          git diff --cached --stat
+      - name: Commit and push
+        run: |
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "AniBee 0.2.55: YouTube box, swipe down to leave the page"
+          git push origin HEAD:main
