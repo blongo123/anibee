@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../theme.dart';
+import 'fast_image.dart';
 
 /// Real cover art (M1.1): the anime's poster from the network (AniList CDN
 /// or TMDB), cached in Flutter's in-memory ImageCache, with the gradient
@@ -49,56 +50,27 @@ class PosterArt extends StatelessWidget {
           fit: StackFit.expand,
           children: <Widget>[
             if (url != null)
-              Image.network(
+              // 0.2.62: disk-backed artwork. Every poster used to be
+              // re-downloaded on each launch; now the one you have
+              // already seen fills in from the phone itself. Decoded at
+              // tile size (0.2.56) so a grid stays light.
+              FastImage(
                 url,
                 fit: BoxFit.cover,
-                // 0.2.56: decode at tile size. A phone grid of full-size
-                // covers was tens of megabytes of bitmaps — the freezing
-                // and the odd crash while scrolling.
                 cacheWidth: 600,
                 // While the poster loads (or if it fails), the gradient
                 // underneath shows — never a blank tile.
-                loadingBuilder:
-                    (
-                      BuildContext context,
-                      Widget child,
-                      ImageChunkEvent? progress,
-                    ) {
-                      if (progress == null) return child;
-                      return const SizedBox.shrink();
-                    },
-                errorBuilder:
-                    (
-                      BuildContext context,
-                      Object error,
-                      StackTrace? stackTrace,
-                    ) {
-                      return const SizedBox.shrink();
-                    },
+                placeholder: const SizedBox.shrink(),
+                errorWidget: const SizedBox.shrink(),
               ),
             // 0.2.33: the episode still on top of the cover.
             if (stillUrl != null && stillUrl!.isNotEmpty)
-              Image.network(
+              FastImage(
                 stillUrl!,
                 fit: BoxFit.cover,
                 cacheWidth: 600,
-                loadingBuilder:
-                    (
-                      BuildContext context,
-                      Widget child,
-                      ImageChunkEvent? progress,
-                    ) {
-                      if (progress == null) return child;
-                      return const SizedBox.shrink();
-                    },
-                errorBuilder:
-                    (
-                      BuildContext context,
-                      Object error,
-                      StackTrace? stackTrace,
-                    ) {
-                      return const SizedBox.shrink();
-                    },
+                placeholder: const SizedBox.shrink(),
+                errorWidget: const SizedBox.shrink(),
               ),
             if (url == null)
               Positioned(

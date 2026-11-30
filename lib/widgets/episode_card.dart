@@ -4,6 +4,7 @@ import 'package:reicon_flutter/reicon_flutter.dart';
 import '../models.dart';
 import '../settings_store.dart';
 import '../theme.dart';
+import 'fast_image.dart';
 import 'poster.dart';
 import 'reicon_icon.dart';
 
@@ -99,28 +100,15 @@ class EpisodeCard extends StatelessWidget {
                                     showTitle: false,
                                   ),
                                   if (episode.thumbnailUrl != null)
-                                    Image.network(
+                                    // 0.2.62: stills come off the disk
+                                    // once seen, so scrolling an episode
+                                    // list never re-downloads them.
+                                    FastImage(
                                       episode.thumbnailUrl!,
                                       fit: BoxFit.cover,
-                                      loadingBuilder:
-                                          (
-                                            BuildContext context,
-                                            Widget child,
-                                            ImageChunkEvent? progress,
-                                          ) {
-                                            if (progress == null) {
-                                              return child;
-                                            }
-                                            return const SizedBox.shrink();
-                                          },
-                                      errorBuilder:
-                                          (
-                                            BuildContext context,
-                                            Object error,
-                                            StackTrace? stackTrace,
-                                          ) {
-                                            return const SizedBox.shrink();
-                                          },
+                                      cacheWidth: 320,
+                                      placeholder: const SizedBox.shrink(),
+                                      errorWidget: const SizedBox.shrink(),
                                     ),
                                 ],
                               ),

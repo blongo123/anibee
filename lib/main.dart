@@ -9,7 +9,9 @@ import 'models.dart';
 import 'screens/detail_screen.dart';
 import 'player/mini_player.dart';
 import 'screens/lock_screen.dart';
+import 'services/anilist_service.dart';
 import 'services/app_services.dart';
+import 'services/image_cache.dart';
 import 'services/provider_config.dart';
 import 'settings_store.dart';
 import 'theme.dart';
@@ -43,6 +45,11 @@ Future<void> openAiringAlert({
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  // 0.2.62 — the speed pass. Two caches come up in the background and
+  // nothing on the first frame waits for them: artwork that is already
+  // on the phone, and the last session's AniList answers.
+  unawaited(ImageDiskCache.instance.warmUp());
+  unawaited(AniListService.attachDiskCache());
   final SettingsStore store = await SettingsStore.load();
   // Remote provider config: fetched on launch, bundled fallback when
   // offline (see lib/services/provider_config.dart).
@@ -53,9 +60,28 @@ void main() async {
   // config's client ID (0.2.3: client IDs live in the remote config,
   // never typed in by the user).
   final AppServices services = AppServices.create(configService: configService);
+  runApp(
+    AniBeeApp(store: store, configService: configService, services: services),
+  );
+  // 0.2.62: notification setup, the download-row clean-up and the
+  // resume/progress sync used to run BEFORE `runApp` — the app sat on
+  // the launch screen while they finished, which is why opening AniBee
+  // felt slower than opening YouTube. They still run on every launch,
+  // just after the first frame is on screen.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(_startupChores(store: store, services: services));
+  });
+}
+
+/// Post-first-frame work: real, but never a reason to keep the user
+/// waiting at launch.
+Future<void> _startupChores({
+  required SettingsStore store,
+  required AppServices services,
+}) async {
   // 0.2.10: local airing alerts — init once, never prompts here
   // (permission is asked once at first use from the Home airing
-  // section). A failed init must never block launch.
+  // section). A failed init must never break anything.
   try {
     await services.airingNotifications.init(
       onTap: (String payload) => unawaited(
@@ -65,19 +91,20 @@ void main() async {
   } catch (_) {
     // Notifications are best-effort.
   }
-  // 0.2.5: drop download rows the M1 simulation left behind (they
-  // claim 'downloaded' but no file was ever saved — tapping them
-  // did nothing). Real records + files are untouched.
-  await services.downloads.pruneStale(store);
-  // 0.2.60: a killed app left downloads "downloading" — mark them
-  // paused, then resume them (and pull AniList progress) in the
-  // background so launch is never blocked.
-  await services.downloads.markInterrupted(store);
+  try {
+    // 0.2.5: drop download rows the M1 simulation left behind (they
+    // claim 'downloaded' but no file was ever saved — tapping them
+    // did nothing). Real records + files are untouched.
+    await services.downloads.pruneStale(store);
+    // 0.2.60: a killed app left downloads "downloading" — mark them
+    // paused, then resume them (and pull AniList progress) in the
+    // background so launch is never blocked.
+    await services.downloads.markInterrupted(store);
+  } catch (_) {
+    // A broken download record must never take the app down.
+  }
   unawaited(services.resumeDownloads(store));
   unawaited(services.pullProgress(store));
-  runApp(
-    AniBeeApp(store: store, configService: configService, services: services),
-  );
 }
 
 class AniBeeApp extends StatefulWidget {
@@ -203,11 +230,11 @@ class _RootGate extends StatefulWidget {
 class _RootGateState extends State<_RootGate> {
   bool _unlocked = false;
 
-  /// 0.2.61: a short brand beat, not a loading screen. The native
-  /// launch screen already shows the logo the moment the icon is
-  /// tapped; this only holds it long enough to read (0.6 s) and fades
-  /// out in a quarter of a second. It used to sit there for 1.4 s, which
-  /// read as the app being slow to open.
+  /// 0.2.62: an even shorter brand beat. The native launch screen already
+  /// shows the logo the moment the icon is tapped, so the in-app splash
+  /// only has to cover the hand-off — 0.3 s in, 0.18 s out (0.2.61 held
+  /// it 0.62 s + 0.26 s, and 1.4 s before that). Less time staring at a
+  /// logo, more time looking at the app.
   bool _showSplash = true;
   double _splashOpacity = 1.0;
 
@@ -217,10 +244,10 @@ class _RootGateState extends State<_RootGate> {
     // No navigation over the splash.
     AppChrome.instance.suspend();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Timer(const Duration(milliseconds: 620), () {
+      Timer(const Duration(milliseconds: 300), () {
         if (!mounted) return;
         setState(() => _splashOpacity = 0);
-        Timer(const Duration(milliseconds: 260), () {
+        Timer(const Duration(milliseconds: 180), () {
           if (!mounted) return;
           setState(() => _showSplash = false);
           final bool locked =

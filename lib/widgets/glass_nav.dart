@@ -5,6 +5,7 @@ import 'package:liquid_glass_bottom_nav/liquid_glass_bottom_nav.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
 
 import 'app_logo.dart';
+import 'fast_image.dart';
 import 'reicon_icon.dart';
 
 /// The bottom navigation pill — the ONLY liquid-glass surface in the app.
@@ -539,11 +540,14 @@ class _AvatarDot extends StatelessWidget {
         ),
       ),
       child: ClipOval(
-        child: Image.network(
+        // 0.2.62: the avatar is on disk after the first load, so the bar
+        // never waits on the network to draw the profile tab.
+        child: FastImage(
           url,
           fit: BoxFit.cover,
-          errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
-              Icon(Icons.person_rounded, size: 16, color: ring),
+          cacheWidth: 78,
+          placeholder: Icon(Icons.person_rounded, size: 16, color: ring),
+          errorWidget: Icon(Icons.person_rounded, size: 16, color: ring),
         ),
       ),
     );

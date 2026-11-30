@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'airing_format.dart';
+import 'json_disk_cache.dart';
 import 'kitsu_search.dart';
 import '../models.dart';
 
@@ -1588,6 +1589,33 @@ class AniListService {
   static const Duration _cacheTtl = Duration(minutes: 30);
   static const int _cacheMaxEntries = 120;
 
+  /// 0.2.62: the same answers, but kept on DISK so a fresh launch does
+  /// not have to ask AniList for the home rows, the family chain, the
+  /// stats and the stills all over again. Inside this window a stored
+  /// answer is served with no network; past it the stored answer is
+  /// still painted immediately and refreshed behind the screen.
+  static const Duration _diskFreshFor = Duration(minutes: 10);
+  static JsonDiskCache? _disk;
+  static bool _diskOpening = false;
+
+  /// Bring the on-disk response cache up. Called once from `main` on a
+  /// background task — nothing waits for it, and every query simply
+  /// runs without it until it is ready.
+  static Future<void> attachDiskCache() async {
+    if (_disk != null || _diskOpening) return;
+    _diskOpening = true;
+    try {
+      final JsonDiskCache? disk = await JsonDiskCache.open(
+        'anilist',
+        maxEntries: 180,
+      );
+      disk?.useFormat('v1');
+      _disk = disk;
+    } finally {
+      _diskOpening = false;
+    }
+  }
+
   /// 0.2.49: the rate-limit fix. Every screen used to fire its AniList
   /// queries at the same moment; AniList answered 429, each request then
   /// slept through its own 2 s + 4 s retries, and the blocks that gave up
@@ -1662,6 +1690,24 @@ class AniListService {
     }
     final Future<Map<String, dynamic>?>? pending = _inFlight[key];
     if (pending != null) return pending;
+
+    // 0.2.62: a copy from the last session. Fresh enough = no network at
+    // all; older = paint it now and quietly refresh behind the page.
+    final JsonDiskCache? disk = _disk;
+    if (disk != null) {
+      final Map<String, dynamic>? stored = disk.data(key);
+      if (stored != null) {
+        final DateTime? at = disk.savedAt(key);
+        final DateTime stamp = at ?? DateTime.now();
+        _cache[key] = _AniListCacheEntry(stored, stamp);
+        if (DateTime.now().difference(stamp) < _diskFreshFor) {
+          return Future<Map<String, dynamic>?>.value(stored);
+        }
+        _refreshBehindScreen(key, query, variables);
+        return Future<Map<String, dynamic>?>.value(stored);
+      }
+    }
+
     final Future<Map<String, dynamic>?> future = _enqueue(
       () => _postNow(query, variables),
     );
@@ -1671,6 +1717,20 @@ class AniListService {
     // the error through the returned future.
     future.whenComplete(() => _inFlight.remove(key)).ignore();
     return future;
+  }
+
+  /// Re-request a stale disk answer without holding up the caller — the
+  /// screen already has something to show.
+  void _refreshBehindScreen(
+    String key,
+    String query,
+    Map<String, Object?> variables,
+  ) {
+    final Future<Map<String, dynamic>?> future = _enqueue(
+      () => _postNow(query, variables),
+    );
+    _inFlight[key] = future;
+    future.whenComplete(() => _inFlight.remove(key)).ignore();
   }
 
   Future<Map<String, dynamic>?> _postNow(
@@ -1746,6 +1806,8 @@ class AniListService {
         _cache.remove(_cache.keys.first);
       }
       _cache[cacheKey] = _AniListCacheEntry(data, DateTime.now());
+      // 0.2.62: keep it for the next launch too.
+      _disk?.put(cacheKey, data);
     }
     return data;
   }

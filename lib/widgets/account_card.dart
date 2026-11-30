@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/oauth_service.dart';
 import '../theme.dart';
+import 'fast_image.dart';
 
 /// 0.2.45 — the account surface of Settings, rebuilt around the two
 /// providers instead of two anonymous buttons.
@@ -397,12 +398,11 @@ class _SignedIn extends StatelessWidget {
   Widget _bannerArt(String? avatar) {
     final String? banner = profile.bannerUrl;
     if (provider.isAniList && banner != null && banner.isNotEmpty) {
-      return Image.network(
+      return FastImage(
         banner,
         key: ValueKey<String>(banner),
         fit: BoxFit.cover,
-        errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
-            _blurredAvatar(avatar),
+        errorWidget: _blurredAvatar(avatar),
       );
     }
     if (avatar != null && avatar.isNotEmpty) return _blurredAvatar(avatar);
@@ -442,11 +442,10 @@ class _SignedIn extends StatelessWidget {
       children: <Widget>[
         ImageFiltered(
           imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Image.network(
+          child: FastImage(
             avatar,
             fit: BoxFit.cover,
-            errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
-                const SizedBox.shrink(),
+            errorWidget: const SizedBox.shrink(),
           ),
         ),
         ColoredBox(color: provider.color.withValues(alpha: 0.22)),
@@ -555,11 +554,11 @@ class _Avatar extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: url == null || url!.isEmpty
           ? fallback
-          : Image.network(
+          : FastImage(
               url!,
               fit: BoxFit.cover,
-              errorBuilder:
-                  (BuildContext context, Object _, StackTrace? _) => fallback,
+              cacheWidth: 128,
+              errorWidget: fallback,
             ),
     );
   }

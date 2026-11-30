@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'fast_image.dart';
 
 /// The 0.2.37 look — one place for the pieces the redesigned screens
 /// share, so Detail, Home, Schedule and Browse stay consistent:
@@ -76,16 +77,14 @@ class NetImage extends StatelessWidget {
     final Widget fallback = ColoredBox(color: c.skeleton);
     final Widget image = (url == null || url!.isEmpty)
         ? fallback
-        : Image.network(
+        // 0.2.62: disk-backed — a picture seen once is on the phone, so
+        // it is there in the same frame next time instead of a skeleton.
+        : FastImage(
             url!,
             fit: fit,
             cacheWidth: cacheWidth,
-            loadingBuilder:
-                (BuildContext context, Widget child, ImageChunkEvent? p) =>
-                    p == null ? child : fallback,
-            errorBuilder:
-                (BuildContext context, Object error, StackTrace? stack) =>
-                    fallback,
+            placeholder: fallback,
+            errorWidget: fallback,
           );
     if (radius <= 0) return image;
     return ClipRRect(borderRadius: BorderRadius.circular(radius), child: image);

@@ -3,8 +3,60 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.61 as of
-this writing); the release tag matches the version, e.g. `v0.2.61`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.62 as of
+this writing); the release tag matches the version, e.g. `v0.2.62`.
+
+## What 0.2.62 changed
+
+Everything here is about one thing: the app should open and fill in like
+YouTube, not like a website on a bad connection.
+
+- **Artwork is never downloaded twice.** Every cover, banner, still and
+  avatar is kept on the phone after it is seen once, so Home, Search,
+  Collection and Detail paint from the device. Before this, a cold launch
+  re-fetched every poster on screen — dozens of round trips before a page
+  looked finished.
+- **The first frame comes before the housekeeping.** Notifications,
+  download cleanup and progress sync used to run *before* `runApp`, so
+  the splash sat there while they worked. They now run after the UI is on
+  screen; a failure in any of them is caught instead of stalling launch.
+- **AniList answers survive a restart.** The last good reply for each
+  query is kept on disk. Younger than 10 minutes it is used with no
+  network at all; older than that it is shown immediately and refreshed
+  quietly behind the screen, so no row is ever empty waiting on the wire.
+- **Shorter splash.** 300 ms hold once the app is ready (was 620 ms) and
+  a 180 ms fade (was 260 ms).
+- **Continue Watching starts sooner.** It waited up to 8 s for the season
+  chain to resolve before playing; the wait is 1.5 s now and playback
+  goes ahead without it.
+- **Search answers in about a fifth of a second** (220 ms debounce, was
+  400 ms).
+- **Dead links are not retried on every rebuild.** An image URL that
+  fails is remembered for a minute, so one broken cover costs one
+  request, not one per frame.
+- **The logo is bundled**, not a remote fetch that 404'd on every launch.
+
+## Speed rules
+
+Standing rules for every future update, so the app never drifts back to
+feeling slow:
+
+1. **Artwork comes off the disk.** Anything showing a picture goes
+   through `FastImage` (→ `ImageDiskCache`), never a bare `Image.network`:
+   a second look must cost no network at all.
+2. **Nothing blocks the first frame.** `runApp` runs as soon as settings
+   and services exist. Notifications, pruning, resume and sync happen
+   after the UI is on screen.
+3. **Server answers are cached twice.** In memory for the session and on
+   disk for the next one — serve the disk copy, refresh behind the screen.
+4. **Waits in front of the user get a cap.** If a screen is waiting on an
+   optional chain of requests before it can draw or play, the wait stays
+   short (≈1.5 s) and the screen moves on without it.
+5. **Rebuilds stay cheap.** Keep tab state with `IndexedStack`, keep list
+   children `const` where they can be, and never do disk or network work
+   inside `build`.
+6. **Every release is checked on a cold start.** If opening the app feels
+   slower than the previous build, that is a bug to fix before shipping.
 
 ## What 0.2.61 changed
 

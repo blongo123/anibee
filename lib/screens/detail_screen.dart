@@ -161,8 +161,12 @@ class _DetailScreenState extends State<DetailScreen> {
         // resumes with the season number attached — without it the
         // title-based resolvers play S1. Bounded: a slow chain
         // must not stall playback.
+        // 0.2.62: 1.5 s, not 8. The chain is a nice-to-have (it attaches
+        // the season number); playback must never sit on a loading card
+        // waiting for it. If it has not landed by then, the resolve runs
+        // by title exactly as it does everywhere else.
         try {
-          await _seasonsFuture?.timeout(const Duration(seconds: 8));
+          await _seasonsFuture?.timeout(const Duration(milliseconds: 1500));
         } catch (_) {}
         if (mounted && _episodes.isNotEmpty) _openFullPlayer();
       });

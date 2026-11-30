@@ -104,8 +104,11 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     setState(() => _searching = true);
+    // 0.2.62: 220 ms, not 400 — results feel like they follow the typing.
+    // AniList coalesces identical queries and the response cache covers
+    // the rest, so the shorter pause costs nothing.
     _debounce = Timer(
-      const Duration(milliseconds: 400),
+      const Duration(milliseconds: 220),
       () => unawaited(_runRemoteSearch()),
     );
   }

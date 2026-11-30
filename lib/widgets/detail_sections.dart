@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/anilist_service.dart';
 import '../theme.dart';
+import 'fast_image.dart';
 import 'poster.dart';
 import 'ui_kit.dart';
 
@@ -487,19 +488,21 @@ class _RelatedRow extends StatelessWidget {
                             ? AppTheme.cardDark2
                             : const Color(0xFFE6E6EE),
                       )
-                    : Image.network(
+                    // 0.2.62: disk-backed cover art.
+                    : FastImage(
                         info.coverUrl!,
                         fit: BoxFit.cover,
-                        errorBuilder:
-                            (
-                              BuildContext context,
-                              Object error,
-                              StackTrace? stackTrace,
-                            ) => ColoredBox(
-                              color: isDark
-                                  ? AppTheme.cardDark2
-                                  : const Color(0xFFE6E6EE),
-                            ),
+                        cacheWidth: 120,
+                        placeholder: ColoredBox(
+                          color: isDark
+                              ? AppTheme.cardDark2
+                              : const Color(0xFFE6E6EE),
+                        ),
+                        errorWidget: ColoredBox(
+                          color: isDark
+                              ? AppTheme.cardDark2
+                              : const Color(0xFFE6E6EE),
+                        ),
                       ),
               ),
             ),
