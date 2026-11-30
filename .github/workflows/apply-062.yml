@@ -1,0 +1,34 @@
+name: apply-062
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Assemble and verify the patch
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/chunks
+          for i in 0 1 2; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p62_$i" -o "/tmp/chunks/p62_$i"
+          done
+          cat /tmp/chunks/p62_0 /tmp/chunks/p62_1 /tmp/chunks/p62_2 > /tmp/p062.patch.xz
+          echo "d433d2c4b8f6e68344a3f9d64abb606498722fd979e351e68ec0933586c2f7f6  /tmp/p062.patch.xz" | sha256sum -c -
+          xz -t /tmp/p062.patch.xz
+          xz -dc /tmp/p062.patch.xz > /tmp/p062.patch
+          grep '^version:' /tmp/p062.patch | head -1
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git apply --index -v /tmp/p062.patch
+          echo "--- staged ---"
+          git status --porcelain | head -30
+          git -c user.name="anibee-bot" -c user.email="bot@anibee.app" commit -m "release: 0.2.62 - opens instantly: artwork and AniList answers kept on the phone"
+          git log --oneline -1
+          git push origin HEAD:main
