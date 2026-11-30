@@ -1,0 +1,35 @@
+name: apply-061
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Assemble and verify the patch
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/chunks
+          for i in 0 1 2 3; do
+            f="/tmp/chunks/p61_$i"
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p61_$i" -o "$f"
+            python3 -c 'import base64,re,sys; p=sys.argv[1]; d=open(p,"rb").read(); re.fullmatch(rb"[A-Za-z0-9+/=\s]+", d or b"x") and open(p,"wb").write(base64.b64decode(d))' "$f"
+          done
+          cat /tmp/chunks/p61_0 /tmp/chunks/p61_1 /tmp/chunks/p61_2 /tmp/chunks/p61_3 > /tmp/p61.patch.xz
+          xz -t /tmp/p61.patch.xz
+          xz -dc /tmp/p61.patch.xz > /tmp/p61.patch
+          echo "49a53319eda0ae3632a32aa9d34ea73eefff2010098dbb2afadab60b3471585c  /tmp/p61.patch" | sha256sum -c -
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git apply --index -v /tmp/p61.patch
+          echo "--- staged ---"
+          git status --porcelain | head -30
+          git -c user.name="anibee-bot" -c user.email="bot@anibee.app" commit -m "release: 0.2.61 - the video flies between the box, the page and full screen; cleaner Settings with a one-tap AniList/MAL switch"
+          git log --oneline -1
+          git push origin HEAD:main
