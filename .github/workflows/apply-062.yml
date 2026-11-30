@@ -22,7 +22,7 @@ jobs:
           echo "d433d2c4b8f6e68344a3f9d64abb606498722fd979e351e68ec0933586c2f7f6  /tmp/p062.patch.xz" | sha256sum -c -
           xz -t /tmp/p062.patch.xz
           xz -dc /tmp/p062.patch.xz > /tmp/p062.patch
-          grep '^version:' /tmp/p062.patch | head -1
+          echo "patch assembled: $(wc -c < /tmp/p062.patch) bytes"
       - name: Apply and push
         run: |
           set -euo pipefail
