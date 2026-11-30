@@ -3,8 +3,25 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.62 as of
-this writing); the release tag matches the version, e.g. `v0.2.62`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.63 as of
+this writing); the release tag matches the version, e.g. `v0.2.63`.
+
+## What 0.2.63 changed
+
+The "feel built, not rendered" pass. Two references: YouTube Plus
+(YTLite), whose most-loved feature is simply the phone answering your
+finger, and animetsu, whose pages react to a press before they move.
+
+- **Haptics everywhere.** A light tap when a poster opens, a tab changes
+  or the player folds away; a firmer knock when a seek lands or
+  hold-to-2x engages; one heavy buzz on failure. Nothing fires during a
+  drag — the buzz comes when the seek lands, not on every frame.
+- **Posters press back.** A card dips to 96 % under the finger and
+  springs back. It is a transform, so the grid never shifts and no
+  layout code changed.
+- **One switch.** Settings → Player settings → Haptic feedback (on by
+  default). Turning it on ticks once so it proves itself, and the value
+  travels with backup/restore.
 
 ## What 0.2.62 changed
 

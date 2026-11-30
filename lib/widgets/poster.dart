@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../theme.dart';
 import 'fast_image.dart';
+import 'press_scale.dart';
 
 /// Real cover art (M1.1): the anime's poster from the network (AniList CDN
 /// or TMDB), cached in Flutter's in-memory ImageCache, with the gradient
@@ -155,7 +156,10 @@ class PosterCard extends StatelessWidget {
     // flexes into whatever height the parent gives the card (grid cell
     // / fixed-height row, like Home's _GridCard) and the width is the
     // real cell width measured here — never infinity.
-    return GestureDetector(
+    // 0.2.63: press-scale + one haptic tap, so a poster answers the
+    // finger before the page changes (the YouTube/animetsu touch).
+    // PressScale is a transform, so the grid cell never shifts.
+    return PressScale(
       onTap: onTap,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {

@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../services/haptics.dart';
+
 /// YouTube's controls for the INLINE episode player (0.2.56).
 ///
 /// The watch page used to show a picture that only knew one gesture:
@@ -142,6 +144,9 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
           },
           onDoubleTap: () {
             final bool left = _doubleTapLeft ?? false;
+            // 0.2.63: same knock as the full player, so a skip feels
+            // identical whether the episode is inline or full screen.
+            Haptics.seek();
             unawaited(_skip(left ? -10 : 10));
             _flashSeek(left);
           },

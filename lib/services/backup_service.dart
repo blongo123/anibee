@@ -61,6 +61,7 @@ class BackupService {
         'playbackSpeed': store.playbackSpeed,
         'gestures': store.gestures,
         'hwDecoding': store.hwDecoding,
+        'haptics': store.haptics,
         'skipIntro': store.skipIntro,
         'autoplayNext': store.autoplayNext,
         'autoplayCountdownSeconds': store.autoplayCountdownSeconds,

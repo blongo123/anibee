@@ -245,6 +245,17 @@ class PlayerSettingsScreen extends StatelessWidget {
                     ),
                   ),
                   const SettingsDivider(),
+                  // 0.2.63: the YTLite-style tactile layer, with its own
+                  // switch so it can be silenced without losing gestures.
+                  SettingsTile(
+                    title: 'Haptic feedback',
+                    subtitle: 'A light tap on seeks, skips and tabs',
+                    trailing: Switch(
+                      value: store.haptics,
+                      onChanged: store.setHaptics,
+                    ),
+                  ),
+                  const SettingsDivider(),
                   SettingsTile(
                     title: 'Hardware decoding',
                     trailing: Switch(

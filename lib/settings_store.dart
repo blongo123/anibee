@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+import 'services/haptics.dart';
 import 'services/secure_store.dart';
 
 /// One entry of a list pull (AniList / MAL): the title, the local
@@ -307,6 +308,11 @@ class SettingsStore extends ChangeNotifier {
   bool gestures = true;
   bool hwDecoding = true;
 
+  /// Haptic feedback (0.2.63): the light tap on gestures, the nav pill
+  /// and posters, plus the firmer knock on a seek. Default ON — it is
+  /// the cheapest way an app can feel built instead of rendered.
+  bool haptics = true;
+
   // --- Player: skip intro ---
   bool skipIntro = true;
 
@@ -589,6 +595,10 @@ class SettingsStore extends ChangeNotifier {
     playbackSpeed = _prefs.getDouble('playback_speed') ?? 1.0;
     gestures = _prefs.getBool('gestures') ?? true;
     hwDecoding = _prefs.getBool('hw_decoding') ?? true;
+    haptics = _prefs.getBool('haptics') ?? true;
+    // 0.2.63: the static helper reads this on every buzz, so it is set
+    // as soon as the stored value is known — before any screen builds.
+    Haptics.enabled = haptics;
     skipIntro = _prefs.getBool('skip_intro') ?? true;
     autoplayNext = _prefs.getBool('autoplay_next') ?? true;
     autoplayCountdownSeconds = _prefs.getInt('autoplay_countdown') ?? 5;
@@ -1164,6 +1174,16 @@ class SettingsStore extends ChangeNotifier {
   Future<void> setGestures(bool value) async {
     gestures = value;
     await _save('gestures', value);
+    notifyListeners();
+  }
+
+  /// Haptic feedback (0.2.63). Turning it ON ticks once, so the switch
+  /// proves itself instead of asking the user to trust it.
+  Future<void> setHaptics(bool value) async {
+    haptics = value;
+    Haptics.enabled = value;
+    await _save('haptics', value);
+    if (value) Haptics.select();
     notifyListeners();
   }
 
@@ -2060,6 +2080,11 @@ class SettingsStore extends ChangeNotifier {
     if (settings['gestures'] is bool) {
       gestures = settings['gestures'] as bool;
       await _save('gestures', gestures);
+    }
+    if (settings['haptics'] is bool) {
+      haptics = settings['haptics'] as bool;
+      Haptics.enabled = haptics;
+      await _save('haptics', haptics);
     }
     if (settings['hwDecoding'] is bool) {
       hwDecoding = settings['hwDecoding'] as bool;

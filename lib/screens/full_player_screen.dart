@@ -22,6 +22,7 @@ import '../services/aniskip_service.dart';
 import '../services/cast_relay.dart';
 import '../services/cast_service.dart';
 import '../services/download_service.dart';
+import '../services/haptics.dart';
 import '../services/miruro_resolver.dart';
 import '../settings_store.dart';
 import '../theme.dart';
@@ -1389,6 +1390,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _rate = 2.0;
       _hold2x = true;
     });
+    // 0.2.63: the picture just jumped to double speed — say so once.
+    Haptics.impact();
     unawaited(_player.setRate(2.0));
   }
 
@@ -4387,6 +4390,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         // the player details/controls overlay. It only seeks (with
         // the flash) or play/pauses; the overlay stays as it was.
         if (x < w / 3) {
+          // 0.2.63: a skip is a real move of the picture — one knock.
+          Haptics.seek();
           unawaited(
             _seekBy(
               -_store.doubleTapSeek,
@@ -4395,10 +4400,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             ),
           );
         } else if (x > w * 2 / 3) {
+          Haptics.seek();
           unawaited(
             _seekBy(_store.doubleTapSeek, showFlash: true, showControls: false),
           );
         } else if (!_controlsLocked) {
+          Haptics.tap();
           _flashPlayPause();
           unawaited(_togglePlay(showControls: false));
         }
@@ -4425,7 +4432,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       onHorizontalDragEnd: (DragEndDetails details) {
         if (_controlsLocked) return;
         if (!_store.gestures || _dragStartPosition == null) return;
-        final Duration target = _dragHintTarget ?? _dragStartPosition!;
+        final Duration start = _dragStartPosition!;
+        final Duration target = _dragHintTarget ?? start;
         _dragStartPosition = null;
         _dragHintTarget = null;
         _hideHudSoon();
@@ -4433,6 +4441,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         Duration clamped = target;
         if (clamped < Duration.zero) clamped = Duration.zero;
         if (clamped > dur) clamped = dur;
+        // 0.2.63: buzz on the LANDING, never on every drag update (a
+        // swipe fires dozens of those and would turn the phone into a
+        // rattle). A drag that ends where it started stays silent.
+        if (target != start) Haptics.seek();
         unawaited(_player.seek(clamped));
         _pokeControls();
       },
@@ -4458,6 +4470,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         // underneath, like YouTube.
         if (_dragAccumDy > 70 || (details.primaryVelocity ?? 0) > 700) {
           _dragAccumDy = 0;
+          // 0.2.63: the player is folding away — one light tap.
+          Haptics.tap();
           _minimise();
           return;
         }

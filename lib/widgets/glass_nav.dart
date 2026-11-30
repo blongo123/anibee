@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:liquid_glass_bottom_nav/liquid_glass_bottom_nav.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
 
+import '../services/haptics.dart';
 import 'app_logo.dart';
 import 'fast_image.dart';
 import 'reicon_icon.dart';
@@ -82,6 +83,13 @@ class GlassNavBar extends StatelessWidget {
     _NavItem(Reicon.outline.settings, 'You'),
   ];
 
+  /// A destination was tapped: one selection tick (0.2.63), then the
+  /// tab actually switches.
+  void _select(int index) {
+    Haptics.select();
+    onTap(index);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (navStyle == 'glass') return _buildLiquidGlass(context);
@@ -159,7 +167,7 @@ class GlassNavBar extends StatelessWidget {
           ),
       ],
       selectedIndex: currentIndex,
-      onTap: onTap,
+      onTap: _select,
       activeColor: accent,
       inactiveColor: isDark
           ? const Color(0xFFC7C7D1)
@@ -313,7 +321,7 @@ class GlassNavBar extends StatelessWidget {
                       isDark: isDark,
                       // The last destination is the profile itself.
                       avatarUrl: i == 4 ? avatarUrl : null,
-                      onTap: () => onTap(i),
+                      onTap: () => _select(i),
                     ),
                   ),
               ],
@@ -380,7 +388,11 @@ class SideNavRail extends StatelessWidget {
                 selected: i == currentIndex,
                 accent: accent,
                 isDark: isDark,
-                onTap: () => onTap(i),
+                onTap: () {
+                  // 0.2.63: a tab change ticks, like the pill on iOS.
+                  Haptics.select();
+                  onTap(i);
+                },
               ),
             const Spacer(),
           ],
