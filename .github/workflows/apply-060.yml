@@ -1,0 +1,28 @@
+name: apply-060
+on:
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Assemble and verify the patch
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/chunks
+          for i in 0 1 2 3 4; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/lists-import/p60_$i" -o "/tmp/chunks/p60_$i"
+          done
+          cat /tmp/chunks/p60_0 /tmp/chunks/p60_1 /tmp/chunks/p60_2 /tmp/chunks/p60_3 /tmp/chunks/p60_4 > /tmp/p60.patch.gz
+          gzip -t /tmp/p60.patch.gz
+          gunzip -c /tmp/p60.patch.gz > /tmp/p60.patch
+          echo "525a6d8820cfcf8f6b9fa722fceebe464d75a3d1e66352a3f4047c4e9f22f058  /tmp/p60.patch" | sha256sum -c -
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git apply --index /tmp/p60.patch
+          git -c user.name="anibee-bot" -c user.email="bot@anibee.app" commit -m "release: 0.2.60 - AirPlay that stays connected, season downloads, synced progress, invisible failover"
+          git push origin HEAD:main
