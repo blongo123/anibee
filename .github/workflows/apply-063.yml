@@ -1,0 +1,46 @@
+name: apply 0.2.63
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Reassemble the patch from the chunk branch
+        run: |
+          set -euo pipefail
+          git fetch origin lists-import
+          mkdir -p /tmp/chunks
+          git show origin/lists-import:p63_0 > /tmp/chunks/p63_0
+          echo "chunk bytes: $(wc -c < /tmp/chunks/p63_0)"
+          cp /tmp/chunks/p63_0 /tmp/p63.patch.xz
+          echo "9205c2b7801cbaf6f10bc3d111582200ba563a939de20617c14334a293e96bf5  /tmp/p63.patch.xz" | sha256sum -c -
+          xz -d -c /tmp/p63.patch.xz > /tmp/p63.patch
+          echo "patch bytes: $(wc -c < /tmp/p63.patch)"
+
+      - name: Apply the patch
+        run: |
+          set -euo pipefail
+          git apply --check /tmp/p63.patch
+          git apply /tmp/p63.patch
+          grep '^version:' pubspec.yaml
+          ls lib/services/haptics.dart lib/widgets/press_scale.dart
+
+      - name: Commit and tag 0.2.63
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee release"
+          git config user.email "noreply@users.noreply.github.com"
+          git add -A
+          git commit -m "release: 0.2.63 - feels built: haptics, press feedback and a switch for it"
+          git tag v0.2.63
+          git push origin HEAD:main
+          git push origin v0.2.63
