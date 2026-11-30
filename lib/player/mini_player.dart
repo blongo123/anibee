@@ -8,6 +8,7 @@ import '../models.dart';
 import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
 import '../settings_store.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/ui_kit.dart';
 import 'trailer_player.dart';
 
@@ -367,7 +368,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
   );
   late final AnimationController _grow = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 230),
+    duration: const Duration(milliseconds: 320),
   );
   bool _rendered = false;
   bool _expanding = false;
@@ -390,21 +391,51 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
     super.dispose();
   }
 
+  /// 0.2.61: while the window is growing into the watch page it is not a
+  /// floating box any more — it is on its way to becoming that page's
+  /// own picture, so the moment it has to go it is simply taken away
+  /// instead of shrinking back into the corner.
+  bool _handoff = false;
+
   void _syncVisibility() {
     final bool visible = _c.visible;
     if (visible && !_rendered) {
       setState(() => _rendered = true);
       _appear.forward(from: 0);
-    } else if (!visible && _rendered) {
-      _appear.reverse().whenComplete(() {
-        if (mounted && !_c.visible) setState(() => _rendered = false);
-      });
+      return;
     }
+    if (visible || !_rendered) return;
+    if (_handoff) {
+      // The watch page finished fading in behind us: drop the window in
+      // the same frame its own video slot is already painting.
+      _handoff = false;
+      _appear.value = 0;
+      _grow.value = 0;
+      setState(() => _rendered = false);
+      return;
+    }
+    _appear.reverse().whenComplete(() {
+      if (mounted && !_c.visible) setState(() => _rendered = false);
+    });
   }
 
-  /// Grow the window out to the whole screen, THEN hand it back to the
-  /// watch page. The page push happens while the box already covers the
-  /// screen, so the eye reads one continuous expansion (YouTube).
+  /// The watch page's video slot, in screen coordinates: full width (up
+  /// to the reading frame on a tablet), 16:9, right under the status
+  /// bar — exactly where the page paints its inline picture.
+  static Rect _videoSlot(Size screen, EdgeInsets safe) {
+    final double width = math.min(screen.width, kReadingWidth);
+    final double side = (screen.width - width) / 2;
+    return Rect.fromLTWH(side, safe.top, width, width * 9 / 16);
+  }
+
+  /// Grow the window out to the slot the watch page is about to paint,
+  /// let the page cross-fade in around it, and only then disappear.
+  ///
+  /// 0.2.61 — the old version stretched the box to the whole PORTRAIT
+  /// screen (a tall, wrong-shaped black rectangle) and then swapped the
+  /// page in on top: that is the "weird aspect ratio thing" then jump
+  /// the user reported. The box now keeps 16:9 the whole way and lands
+  /// exactly on the page's picture.
   Future<void> _expandFromBox() async {
     if (_expanding) return;
     _expanding = true;
@@ -413,20 +444,16 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
       _expanding = false;
       return;
     }
-    setState(() => _rendered = false);
-    _appear.value = 0;
-    _grow.value = 0;
-    _expanding = false;
+    _handoff = true;
     _c.expand();
-    // If the app had nowhere to expand to (no watch page installed a
-    // handler), the window must come straight back rather than vanish.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _rendered) return;
-      if (_c.visible) {
-        setState(() => _rendered = true);
-        _appear.forward(from: 0);
-      }
-    });
+    // The app shell hides the window when the page's fade completes. If
+    // nothing took over (no watch page to expand into), put it back.
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    _expanding = false;
+    if (!_c.visible || !_rendered) return;
+    _handoff = false;
+    await _grow.reverse();
   }
 
   @override
@@ -435,7 +462,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
       listenable: _c,
       builder: (BuildContext context, Widget? _) {
         final TrailerPlayer? player = _c.player;
-        if (!_c.visible || player == null) return const SizedBox.shrink();
+        if (!_rendered || player == null) return const SizedBox.shrink();
         final Size screen = MediaQuery.sizeOf(context);
         final EdgeInsets safe = MediaQuery.paddingOf(context);
         double width = (screen.width * 0.62).clamp(210.0, 380.0) * _c.scale;
@@ -455,164 +482,214 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
 
         final Episode? nextUp = _c.nextUp;
         final Anime? anime = _c.anime;
+        final Rect slot = _videoSlot(screen, safe);
 
         return AnimatedBuilder(
           animation: Listenable.merge(<Listenable>[_appear, _grow]),
           builder: (BuildContext context, Widget? _) {
             final double t = Curves.easeOutCubic.transform(_appear.value);
             final double g = Curves.easeOutCubic.transform(_grow.value);
-            final double w = width + (screen.width - width) * g;
-            final double h = height + (screen.height - height) * g;
-            final double l = left * (1 - g);
-            final double tp = top * (1 - g);
+            final Rect rect = Rect.lerp(
+              Rect.fromLTWH(left, top, width, height),
+              slot,
+              g,
+            )!;
             final double radius = 12 * (1 - g);
-            return Positioned(
-              left: l,
-              top: tp,
-              child: Opacity(
-                opacity: t,
-                child: Transform.scale(
-                  scale: 0.88 + 0.12 * t,
-                  alignment: Alignment.bottomRight,
-                  child: GestureDetector(
-            // 0.2.55: a tap on the box brings the watch page back —
-            // same second, same episode, with the episodes and likes
-            // underneath — exactly like YouTube.
-            onTap: () => unawaited(_expandFromBox()),
-            onScaleStart: (ScaleStartDetails d) {
-              _baseScale = _c.scale;
-              _left = left;
-              _top = top;
-              _pinching = d.pointerCount > 1;
-            },
-            onScaleUpdate: (ScaleUpdateDetails d) {
-              if (d.pointerCount > 1) {
-                _pinching = true;
-                _c.setScale(_baseScale * d.scale);
-                return;
-              }
-              _left += d.focalPointDelta.dx;
-              _top += d.focalPointDelta.dy;
-              _c.moveTo(
-                freeX == 0 ? _c.x : (_left - _margin) / freeX,
-                freeY == 0 ? _c.y : (_top - safe.top - _margin) / freeY,
-              );
-            },
-            onScaleEnd: (ScaleEndDetails d) {
-              if (_pinching) {
-                _pinching = false;
-                return;
-              }
-              // 0.2.55: dragging the box no longer closes it — only the
-              // X does. It just settles against the nearer side.
-              _c.moveTo(_left + width / 2 < screen.width / 2 ? 0 : 1, _c.y);
-            },
-            child: Material(
-              color: Colors.transparent,
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radius),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.45),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
+            final double controlFade = (1 - g * 1.6).clamp(0.0, 1.0);
+            return Stack(
+              children: <Widget>[
+                // The page's arrival: what is behind the box dims as it
+                // grows, so the cross-fade to the watch page reads as
+                // one motion instead of two.
+                if (g > 0.001)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: 0.55 * g),
+                      ),
                     ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(radius),
-                  child: SizedBox(
-                    width: w,
-                    height: h,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        const ColoredBox(color: Colors.black),
-                        if (nextUp != null)
-                          // Autoplay off: the next episode's card, with
-                          // no Close / Play next buttons under it.
-                          NetImage(
-                            url: nextUp.thumbnailUrl ?? anime?.posterUrl,
-                          )
-                        else
-                          Video(
-                            controller: player.controller,
-                            controls: NoVideoControls,
-                            fit: BoxFit.contain,
-                          ),
-                        if (nextUp != null)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: Container(
-                              padding: const EdgeInsets.fromLTRB(8, 14, 8, 6),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: <Color>[
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.85),
-                                  ],
+                  ),
+                Positioned(
+                  left: rect.left,
+                  top: rect.top,
+                  child: Opacity(
+                    opacity: t,
+                    child: Transform.scale(
+                      scale: 0.88 + 0.12 * t,
+                      alignment: Alignment.bottomRight,
+                      child: GestureDetector(
+                        // 0.2.55: a tap on the box brings the watch page
+                        // back — same second, same episode, with the
+                        // episodes and likes underneath, like YouTube.
+                        onTap: () => unawaited(_expandFromBox()),
+                        onScaleStart: (ScaleStartDetails d) {
+                          _baseScale = _c.scale;
+                          _left = left;
+                          _top = top;
+                          _pinching = d.pointerCount > 1;
+                        },
+                        onScaleUpdate: (ScaleUpdateDetails d) {
+                          if (d.pointerCount > 1) {
+                            _pinching = true;
+                            _c.setScale(_baseScale * d.scale);
+                            return;
+                          }
+                          _left += d.focalPointDelta.dx;
+                          _top += d.focalPointDelta.dy;
+                          _c.moveTo(
+                            freeX == 0 ? _c.x : (_left - _margin) / freeX,
+                            freeY == 0
+                                ? _c.y
+                                : (_top - safe.top - _margin) / freeY,
+                          );
+                        },
+                        onScaleEnd: (ScaleEndDetails d) {
+                          if (_pinching) {
+                            _pinching = false;
+                            return;
+                          }
+                          // 0.2.55: dragging the box no longer closes
+                          // it — only the X does. It just settles
+                          // against the nearer side.
+                          _c.moveTo(
+                            _left + width / 2 < screen.width / 2 ? 0 : 1,
+                            _c.y,
+                          );
+                        },
+                        child: Material(
+                          color: Colors.transparent,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(radius),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: 0.45 * (1 - g),
+                                  ),
+                                  blurRadius: 18 * (1 - g),
+                                  offset: Offset(0, 6 * (1 - g)),
                                 ),
-                              ),
-                              child: Text(
-                                'Up next · Episode ${nextUp.number}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(radius),
+                              child: SizedBox(
+                                width: rect.width,
+                                height: rect.height,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: <Widget>[
+                                    const ColoredBox(color: Colors.black),
+                                    if (nextUp != null)
+                                      // Autoplay off: the next episode's
+                                      // card, with no buttons under it.
+                                      NetImage(
+                                        url:
+                                            nextUp.thumbnailUrl ??
+                                            anime?.posterUrl,
+                                      )
+                                    else
+                                      Video(
+                                        controller: player.controller,
+                                        controls: NoVideoControls,
+                                        fit: BoxFit.contain,
+                                      ),
+                                    if (nextUp != null)
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 0,
+                                        child: Container(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            8,
+                                            14,
+                                            8,
+                                            6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              colors: <Color>[
+                                                Colors.transparent,
+                                                Colors.black.withValues(
+                                                  alpha: 0.85,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'Up next · Episode ${nextUp.number}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    // Play / pause: top-LEFT, like
+                                    // YouTube's box. The controls step out
+                                    // as the box becomes the page.
+                                    Positioned(
+                                      left: 4,
+                                      top: 4,
+                                      child: Opacity(
+                                        opacity: controlFade,
+                                        child: StreamBuilder<bool>(
+                                          stream: player.player.stream.playing,
+                                          initialData:
+                                              player.player.state.playing,
+                                          builder:
+                                              (
+                                                BuildContext context,
+                                                AsyncSnapshot<bool> snap,
+                                              ) {
+                                                final bool playing =
+                                                    snap.data ?? false;
+                                                return _MiniButton(
+                                                  icon: playing
+                                                      ? Icons.pause_rounded
+                                                      : Icons.play_arrow_rounded,
+                                                  tooltip: playing
+                                                      ? 'Pause'
+                                                      : 'Play',
+                                                  onTap: () => unawaited(
+                                                    _c.togglePlay(),
+                                                  ),
+                                                );
+                                              },
+                                        ),
+                                      ),
+                                    ),
+                                    // Close: top-RIGHT.
+                                    Positioned(
+                                      right: 4,
+                                      top: 4,
+                                      child: Opacity(
+                                        opacity: controlFade,
+                                        child: _MiniButton(
+                                          icon: Icons.close_rounded,
+                                          tooltip: 'Close',
+                                          onTap: () =>
+                                              unawaited(_c.close()),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
                           ),
-                        // Play / pause: top-LEFT, like YouTube's box.
-                        Positioned(
-                          left: 4,
-                          top: 4,
-                          child: StreamBuilder<bool>(
-                            stream: player.player.stream.playing,
-                            initialData: player.player.state.playing,
-                            builder:
-                                (
-                                  BuildContext context,
-                                  AsyncSnapshot<bool> snap,
-                                ) {
-                                  final bool playing = snap.data ?? false;
-                                  return _MiniButton(
-                                    icon: playing
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    tooltip: playing ? 'Pause' : 'Play',
-                                    onTap: () => unawaited(_c.togglePlay()),
-                                  );
-                                },
-                          ),
                         ),
-                        // Close: top-RIGHT.
-                        Positioned(
-                          right: 4,
-                          top: 4,
-                          child: _MiniButton(
-                            icon: Icons.close_rounded,
-                            tooltip: 'Close',
-                            onTap: () => unawaited(_c.close()),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-              ),
-            ),
-          );
+              ],
+            );
           },
         );
       },

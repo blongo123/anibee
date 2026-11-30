@@ -265,6 +265,11 @@ class SettingsStore extends ChangeNotifier {
   /// 'light' or 'accent' (the user's accent colour).
   String navTint = 'auto';
 
+  /// Which provider's picture and banner the profile card shows
+  /// (0.2.61): 'anilist' | 'mal'. One tap on the card switches it, and
+  /// the nav pill's avatar follows the same choice.
+  String profileProvider = 'anilist';
+
   // --- Style (0.2.42) ---
   /// Page background id ('onyx' | 'black' | 'midnight').
   String bgStyle = 'onyx';
@@ -561,6 +566,7 @@ class SettingsStore extends ChangeNotifier {
     accentIndex = _prefs.getInt('accent_index') ?? 0;
     navStyle = _prefs.getString('nav_style') ?? 'blurry';
     navTint = _prefs.getString('nav_tint') ?? 'auto';
+    profileProvider = _prefs.getString('profile_provider') ?? 'anilist';
     bgStyle = _prefs.getString('bg_style') ?? 'onyx';
     uiTextScale = _prefs.getDouble('ui_text_scale') ?? 1.0;
     subFont = _prefs.getString('sub_font') ?? 'Inter Semibold';
@@ -880,6 +886,16 @@ class SettingsStore extends ChangeNotifier {
   }
 
   /// Nav pill colour (0.2.48) — applied immediately, like the style.
+  /// 0.2.61: switch the profile card (and the nav avatar) between the
+  /// AniList and the MyAnimeList account without signing anything out.
+  Future<void> setProfileProvider(String value) async {
+    final String next = value == 'mal' ? 'mal' : 'anilist';
+    if (profileProvider == next) return;
+    profileProvider = next;
+    await _prefs.setString('profile_provider', next);
+    notifyListeners();
+  }
+
   Future<void> setNavTint(String tint) async {
     navTint = tint;
     await _save('nav_tint', tint);

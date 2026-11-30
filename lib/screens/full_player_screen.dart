@@ -28,6 +28,7 @@ import '../theme.dart';
 import '../widgets/episode_card.dart';
 import '../widgets/poster.dart';
 import '../widgets/server_sheet.dart';
+import '../widgets/video_hero.dart';
 import '../widgets/subtitle_overlay.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
@@ -4003,29 +4004,40 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   builder: (BuildContext context, double scale, Widget? _) {
                     return Transform.scale(
                       scale: scale,
-                      child: Video(
-                        controller: widget.trailer.controller,
-                        fit: _videoFit,
-                        // 0.2.7: the built-in subtitle overlay is OFF.
-                        // With the default PlayerConfiguration
-                        // (libass: false) mpv never renders subtitles
-                        // and media_kit_video shows its SubtitleView
-                        // overlay with a FIXED default style — no
-                        // sub-* property could ever change it (the
-                        // 0.2.5 + 0.2.6 "nothing works" bug). The app
-                        // renders its own overlay below
-                        // (_buildSubtitleOverlay), styled from the
-                        // settings store.
-                        subtitleViewConfiguration:
-                            const SubtitleViewConfiguration(visible: false),
-                        // No built-in controls: the vendored media_kit_video
-                        // defaults to AdaptiveVideoControls, whose bottom
-                        // bar (duplicate time + fullscreen button) renders
-                        // UNDER the custom controls — the extra strip the
-                        // user reported (0.2.1, Chainsaw Man EP 2).
-                        // `NoVideoControls` is `null`, which disables the
-                        // built-in controls entirely.
-                        controls: NoVideoControls,
+                      // 0.2.61: the same Hero tag the watch page's
+                      // inline slot carries — opening this screen grows
+                      // that picture out to the whole display, and
+                      // leaving it shrinks the picture back into the
+                      // page, instead of cutting between the two.
+                      child: Hero(
+                        tag: kVideoHeroTag,
+                        flightShuttleBuilder: videoHeroFlightBuilder(
+                          widget.trailer.controller,
+                        ),
+                        child: Video(
+                          controller: widget.trailer.controller,
+                          fit: _videoFit,
+                          // 0.2.7: the built-in subtitle overlay is OFF.
+                          // With the default PlayerConfiguration
+                          // (libass: false) mpv never renders subtitles
+                          // and media_kit_video shows its SubtitleView
+                          // overlay with a FIXED default style — no
+                          // sub-* property could ever change it (the
+                          // 0.2.5 + 0.2.6 "nothing works" bug). The app
+                          // renders its own overlay below
+                          // (_buildSubtitleOverlay), styled from the
+                          // settings store.
+                          subtitleViewConfiguration:
+                              const SubtitleViewConfiguration(visible: false),
+                          // No built-in controls: the vendored media_kit_video
+                          // defaults to AdaptiveVideoControls, whose bottom
+                          // bar (duplicate time + fullscreen button) renders
+                          // UNDER the custom controls — the extra strip the
+                          // user reported (0.2.1, Chainsaw Man EP 2).
+                          // `NoVideoControls` is `null`, which disables the
+                          // built-in controls entirely.
+                          controls: NoVideoControls,
+                        ),
                       ),
                     );
                   },
@@ -5039,219 +5051,267 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
   }
 
-  /// A quiet section label inside the settings sheet (0.2.57).
-  Widget _sheetHeader(String text, Color muted) => Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: muted,
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.8,
-          ),
-        ),
-      );
-
-  /// The gear sheet (0.2.40): quality, speed, volume, sleep timer and
-  /// aspect ratio in one labelled list, instead of five more glyphs on
-  /// the control bar.
+  /// The gear sheet (0.2.40, rebuilt 0.2.61).
+  ///
+  /// The old version was a fixed-height card of nine rows inside a Column
+  /// that could not scroll: on a phone it ran off the bottom of the
+  /// screen, so the last sections (subtitles, audio, cast, lock) could
+  /// not be reached at all, and the rows were uneven because every row
+  /// carried a chevron but no right-hand value.
+  ///
+  /// This is YouTube's sheet: a grab handle, compact one-line rows with
+  /// the current value on the right, quiet section labels, and a list
+  /// that scrolls when the screen is short — so every control is
+  /// reachable, on a phone and on a tablet.
   Future<void> _showPlayerToolsSheet() async {
     final String rateLabel =
         '${_rate.toStringAsFixed(_rate.truncateToDouble() == _rate ? 0 : 2)}x';
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (BuildContext sheetContext) {
         final bool isDark =
             Theme.of(sheetContext).brightness == Brightness.dark;
-        final Color text =
-            isDark ? Colors.white : const Color(0xFF111118);
+        final Color accent = Theme.of(sheetContext).colorScheme.primary;
+        final Color text = isDark ? Colors.white : const Color(0xFF101014);
         final Color muted =
-            isDark ? const Color(0xFF8E8EA3) : const Color(0xFF6E6E80);
+            isDark ? const Color(0xFF9797AB) : const Color(0xFF6E6E80);
+        final Color surface = isDark ? const Color(0xFF16161B) : Colors.white;
+        final Color line = (isDark ? Colors.white : Colors.black)
+            .withValues(alpha: 0.07);
+        final double maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.82;
+
         Widget row(
           IconData icon,
           String label,
           String value,
-          VoidCallback onTap,
-        ) {
+          VoidCallback onTap, {
+          bool active = false,
+        }) {
           return InkWell(
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 18,
-                vertical: 13,
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(icon, size: 19, color: text),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        color: text,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+            child: SizedBox(
+              height: 50,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      icon,
+                      size: 20,
+                      color: active ? accent : text.withValues(alpha: 0.88),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? accent : text,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.1,
+                        ),
                       ),
                     ),
-                  ),
-                  Text(
-                    value,
-                    style: TextStyle(color: muted, fontSize: 12.5),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(Icons.chevron_right_rounded, size: 18, color: muted),
-                ],
+                    if (value.isNotEmpty)
+                      Text(
+                        value,
+                        style: TextStyle(
+                          color: muted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 19,
+                      color: muted.withValues(alpha: 0.8),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
         }
 
+        Widget header(String label) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 2),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: muted,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.1,
+            ),
+          ),
+        );
+
+        Widget divider() => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Divider(height: 1, color: line),
+        );
+
         return SafeArea(
+          top: false,
           child: Container(
-            margin: const EdgeInsets.all(12),
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            constraints: BoxConstraints(maxHeight: maxHeight),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF17171F) : Colors.white,
-              borderRadius: BorderRadius.circular(20),
+              color: surface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(22),
+              ),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
-                  child: Row(
+                const SizedBox(height: 8),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(bottom: 14),
                     children: <Widget>[
-                      Text(
-                        'PLAYBACK',
-                        style: TextStyle(
-                          color: muted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
-                        ),
+                      header('PLAYBACK'),
+                      row(
+                        Icons.high_quality_rounded,
+                        'Quality',
+                        'Auto',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _showQualityPanel();
+                        },
+                      ),
+                      row(
+                        Icons.speed_rounded,
+                        'Playback speed',
+                        rateLabel,
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _cycleSpeed();
+                        },
+                      ),
+                      row(
+                        Icons.volume_up_rounded,
+                        'Volume',
+                        '',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(_showVolumeSheet());
+                        },
+                      ),
+                      row(
+                        Icons.aspect_ratio_rounded,
+                        'Aspect ratio',
+                        _aspectLabel,
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _cycleAspect();
+                        },
+                      ),
+                      row(
+                        Icons.bedtime_rounded,
+                        'Sleep timer',
+                        '',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _showSleepPanel();
+                        },
+                      ),
+                      divider(),
+                      header('SUBTITLES'),
+                      row(
+                        Icons.closed_caption_rounded,
+                        'Subtitles',
+                        _player.state.track.subtitle.id == 'no' ? 'Off' : 'On',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _showSubtitlesPanel();
+                        },
+                        active: _player.state.track.subtitle.id != 'no',
+                      ),
+                      divider(),
+                      header('AUDIO & SOURCE'),
+                      row(
+                        Icons.music_note_rounded,
+                        'Audio',
+                        _audioLang,
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _showAudioPanel();
+                        },
+                      ),
+                      row(
+                        Icons.storage_rounded,
+                        'Server',
+                        widget.store.preferredServer,
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          _showSourcesPanel();
+                        },
+                      ),
+                      divider(),
+                      header('CONNECT'),
+                      row(
+                        Icons.cast_rounded,
+                        'Cast to TV',
+                        _casting ? 'On' : 'Off',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(_onCastButton());
+                        },
+                        active: _casting,
+                      ),
+                      row(
+                        Icons.airplay,
+                        'AirPlay',
+                        _airplayActive ? 'On' : 'Off',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(_onAirPlayTap());
+                        },
+                        active: _airplayActive,
+                      ),
+                      row(
+                        Icons.picture_in_picture_alt_rounded,
+                        'Picture in picture',
+                        _inPip ? 'On' : 'Off',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          final AnibeeMpvPip? bridge = _pipBridge;
+                          if (_inPip && bridge != null) {
+                            unawaited(bridge.exitPiP());
+                          } else {
+                            unawaited(_enterPip());
+                          }
+                        },
+                        active: _inPip,
+                      ),
+                      divider(),
+                      header('CONTROLS'),
+                      row(
+                        Icons.lock_rounded,
+                        'Lock controls',
+                        '',
+                        () {
+                          Navigator.of(sheetContext).pop();
+                          setState(() => _controlsLocked = true);
+                        },
                       ),
                     ],
                   ),
-                ),
-                row(
-                  Icons.high_quality_rounded,
-                  'Quality',
-                  'Auto',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _showQualityPanel();
-                  },
-                ),
-                row(
-                  Icons.speed_rounded,
-                  'Playback speed',
-                  rateLabel,
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _cycleSpeed();
-                  },
-                ),
-                row(
-                  Icons.volume_up_rounded,
-                  'Volume',
-                  '',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_showVolumeSheet());
-                  },
-                ),
-                row(
-                  Icons.bedtime_rounded,
-                  'Sleep timer',
-                  '',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _showSleepPanel();
-                  },
-                ),
-                row(
-                  Icons.aspect_ratio_rounded,
-                  'Aspect ratio',
-                  _aspectLabel,
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _cycleAspect();
-                  },
-                ),
-                const Divider(height: 1),
-                _sheetHeader('SUBTITLES', muted),
-                row(
-                  Icons.closed_caption_rounded,
-                  'Subtitles',
-                  _player.state.track.subtitle.id == 'no' ? 'Off' : 'On',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _showSubtitlesPanel();
-                  },
-                ),
-                _sheetHeader('AUDIO & SOURCE', muted),
-                row(
-                  Icons.music_note_rounded,
-                  'Audio',
-                  _audioLang,
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _showAudioPanel();
-                  },
-                ),
-                row(
-                  Icons.storage_rounded,
-                  'Server',
-                  widget.store.preferredServer,
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    _showSourcesPanel();
-                  },
-                ),
-                _sheetHeader('CONNECT', muted),
-                row(
-                  Icons.cast_rounded,
-                  'Cast to TV',
-                  _casting ? 'On' : 'Off',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_onCastButton());
-                  },
-                ),
-                row(
-                  Icons.airplay,
-                  'AirPlay',
-                  _airplayActive ? 'On' : 'Off',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_onAirPlayTap());
-                  },
-                ),
-                row(
-                  Icons.picture_in_picture_alt_rounded,
-                  'Picture in picture',
-                  _inPip ? 'On' : 'Off',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    final AnibeeMpvPip? bridge = _pipBridge;
-                    if (_inPip && bridge != null) {
-                      unawaited(bridge.exitPiP());
-                    } else {
-                      unawaited(_enterPip());
-                    }
-                  },
-                ),
-                _sheetHeader('CONTROLS', muted),
-                row(
-                  Icons.lock_rounded,
-                  'Lock controls',
-                  '',
-                  () {
-                    Navigator.of(sheetContext).pop();
-                    setState(() => _controlsLocked = true);
-                  },
                 ),
               ],
             ),

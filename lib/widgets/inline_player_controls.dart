@@ -262,24 +262,22 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
                     ],
                   ),
                 ),
-                // Bottom: timeline + time + settings.
+                // Bottom: timeline + time, with the gear sitting on
+                // the same line at the right end (0.2.61). It used to
+                // drop onto a second line of its own, which is why it
+                // looked like a stray blob floating under the video.
                 Positioned(
-                  left: 8,
-                  right: 8,
-                  bottom: 4,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                  left: 10,
+                  right: 4,
+                  bottom: 3,
+                  child: Row(
                     children: <Widget>[
-                      _SeekBar(player: widget.player),
-                      Row(
-                        children: <Widget>[
-                          const Spacer(),
-                          _RoundButton(
-                            icon: Icons.tune_rounded,
-                            tooltip: 'Episode settings',
-                            onTap: widget.onOpenSettings,
-                          ),
-                        ],
+                      Expanded(child: _SeekBar(player: widget.player)),
+                      const SizedBox(width: 2),
+                      _RoundButton(
+                        icon: Icons.settings_rounded,
+                        tooltip: 'Episode settings',
+                        onTap: widget.onOpenSettings,
                       ),
                     ],
                   ),
@@ -427,16 +425,19 @@ class _RoundButton extends StatelessWidget {
       message: tooltip,
       child: InkResponse(
         onTap: onTap,
-        radius: 24,
+        radius: 22,
         child: Container(
-          width: 38,
-          height: 38,
-          margin: const EdgeInsets.all(2),
+          width: 34,
+          height: 34,
+          margin: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.42),
+            color: Colors.black.withValues(alpha: 0.5),
             shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.1),
+            ),
           ),
-          child: Icon(icon, color: active ? accent : Colors.white, size: 21),
+          child: Icon(icon, color: active ? accent : Colors.white, size: 19),
         ),
       ),
     );

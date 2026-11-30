@@ -22,6 +22,7 @@ import '../widgets/page_route.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
+import '../widgets/video_hero.dart';
 import 'detail_screen.dart';
 import 'full_player_screen.dart';
 
@@ -612,9 +613,16 @@ class _WatchScreenState extends State<WatchScreen> {
       TopNotification.show(context, 'Still finding sources…', neutral: true);
       return;
     }
+    // 0.2.61: the picture flies out of its slot into the full screen and
+    // back into it, so the slot has to be on screen for both ends of the
+    // trip. A page scrolled past its video would send the shrink-off
+    // into nothing.
+    if (_scroll.hasClients && _scroll.offset > 4) _scroll.jumpTo(0);
     final PlayerExit exit =
         await Navigator.of(context).push<PlayerExit>(
-              SmoothPageRoute<PlayerExit>(
+              // Cross-fade, not a sideways slide: the video's own Hero
+              // animation is what the eye follows.
+              FadePageRoute<PlayerExit>(
                 builder: (BuildContext context) => FullPlayerScreen(
           trailer: widget.trailer,
           store: widget.store,
@@ -1096,10 +1104,19 @@ class _WatchScreenState extends State<WatchScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              Video(
-                controller: widget.trailer.controller,
-                controls: NoVideoControls,
-                fit: BoxFit.contain,
+              // 0.2.61: the SAME picture the full player shows, under
+              // the same hero tag — tapping full screen grows this
+              // rect into the screen and dragging back shrinks it in.
+              Hero(
+                tag: kVideoHeroTag,
+                flightShuttleBuilder: videoHeroFlightBuilder(
+                  widget.trailer.controller,
+                ),
+                child: Video(
+                  controller: widget.trailer.controller,
+                  controls: NoVideoControls,
+                  fit: BoxFit.contain,
+                ),
               ),
               if (_error != null)
                 ColoredBox(

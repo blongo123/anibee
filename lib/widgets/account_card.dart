@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -98,6 +100,12 @@ class ProviderMark extends StatelessWidget {
 }
 
 /// The account block at the top of Settings.
+///
+/// 0.2.61: it carries the AniList ⇄ MyAnimeList switch. One tap on the
+/// small segmented control in the corner swaps the banner, the picture,
+/// the name and the buttons to the other account — no sign-out, no
+/// menu. AniList has real banners; MAL has no banner field, so its own
+/// profile picture is blurred behind the card instead of a flat colour.
 class AccountCard extends StatelessWidget {
   const AccountCard({
     super.key,
@@ -107,6 +115,8 @@ class AccountCard extends StatelessWidget {
     required this.onConnect,
     required this.onSignOut,
     this.onOpenProfile,
+    this.selected = AccountProvider.anilist,
+    this.onSelect,
   });
 
   final AccountProfile anilist;
@@ -116,40 +126,53 @@ class AccountCard extends StatelessWidget {
   final ValueChanged<AccountProvider> onSignOut;
   final ValueChanged<AccountProvider>? onOpenProfile;
 
-  AccountProvider? get _primary {
+  /// Which provider's profile is on show.
+  final AccountProvider selected;
+
+  /// Tapped one of the two tiny provider pills.
+  final ValueChanged<AccountProvider>? onSelect;
+
+  AccountProfile _profileFor(AccountProvider provider) =>
+      provider.isAniList ? anilist : mal;
+
+  /// The provider to show: the one the user picked when it is signed in,
+  /// otherwise whichever one is signed in.
+  AccountProvider? get _shown {
+    if (selected.isAniList && anilist.connected) return AccountProvider.anilist;
+    if (!selected.isAniList && mal.connected) return AccountProvider.mal;
     if (anilist.connected) return AccountProvider.anilist;
     if (mal.connected) return AccountProvider.mal;
     return null;
   }
 
-  AccountProfile _profileFor(AccountProvider provider) =>
-      provider.isAniList ? anilist : mal;
-
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final AccountProvider? primary = _primary;
+    final AccountProvider? shown = _shown;
+    if (shown == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+        child: _SignedOut(configReady: configReady, onConnect: onConnect),
+      );
+    }
+    final AccountProvider other = shown.isAniList
+        ? AccountProvider.mal
+        : AccountProvider.anilist;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-      child: primary == null
-          ? _SignedOut(
-              configReady: configReady,
-              onConnect: onConnect,
-            )
-          : _SignedIn(
-              provider: primary,
-              profile: _profileFor(primary),
-              other: primary.isAniList ? mal : anilist,
-              otherProvider: primary.isAniList
-                  ? AccountProvider.mal
-                  : AccountProvider.anilist,
-              isDark: isDark,
-              onSignOut: () => onSignOut(primary),
-              onOpenProfile: onOpenProfile == null
-                  ? null
-                  : () => onOpenProfile!(primary),
-              onConnect: onConnect,
-            ),
+      child: _SignedIn(
+        provider: shown,
+        profile: _profileFor(shown),
+        other: _profileFor(other),
+        otherProvider: other,
+        anilistConnected: anilist.connected,
+        malConnected: mal.connected,
+        isDark: isDark,
+        onSelect: onSelect,
+        onSignOut: () => onSignOut(shown),
+        onOpenProfile: onOpenProfile == null ? null : () => onOpenProfile!(shown),
+        onConnect: onConnect,
+      ),
     );
   }
 }
@@ -160,9 +183,12 @@ class _SignedIn extends StatelessWidget {
     required this.profile,
     required this.other,
     required this.otherProvider,
+    required this.anilistConnected,
+    required this.malConnected,
     required this.isDark,
     required this.onSignOut,
     required this.onConnect,
+    this.onSelect,
     this.onOpenProfile,
   });
 
@@ -170,10 +196,13 @@ class _SignedIn extends StatelessWidget {
   final AccountProfile profile;
   final AccountProfile other;
   final AccountProvider otherProvider;
+  final bool anilistConnected;
+  final bool malConnected;
   final bool isDark;
   final VoidCallback onSignOut;
   final VoidCallback? onOpenProfile;
   final ValueChanged<AccountProvider> onConnect;
+  final ValueChanged<AccountProvider>? onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -183,8 +212,6 @@ class _SignedIn extends StatelessWidget {
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
     final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
     final String? avatarUrl = profile.avatarUrl;
-    final String? bannerUrl =
-        provider.isAniList ? profile.bannerUrl : null;
     final String userName = profile.name ?? '${provider.name} user';
 
     return Container(
@@ -205,28 +232,28 @@ class _SignedIn extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: <Widget>[
-                if (bannerUrl != null && bannerUrl.isNotEmpty)
-                  Image.network(
-                    bannerUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder:
-                        (BuildContext context, Object _, StackTrace? _) =>
-                            _bannerFallback(),
-                  )
-                else
-                  _bannerFallback(),
+                _bannerArt(avatarUrl),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        card.withValues(alpha: 0.05),
-                        card,
-                      ],
+                      colors: <Color>[card.withValues(alpha: 0.05), card],
                     ),
                   ),
                 ),
+                // 0.2.61: the one-tap switch, sitting on the artwork.
+                if (onSelect != null)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: _ProviderSwitch(
+                      selected: provider,
+                      anilistConnected: anilistConnected,
+                      malConnected: malConnected,
+                      onSelect: onSelect!,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -285,7 +312,9 @@ class _SignedIn extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'Synced',
+                                    profile.connected
+                                        ? 'Synced'
+                                        : 'Not linked',
                                     style: TextStyle(
                                       color: secondaryText,
                                       fontSize: 11.5,
@@ -303,17 +332,23 @@ class _SignedIn extends StatelessWidget {
                 ),
                 Row(
                   children: <Widget>[
-                    if (onOpenProfile != null)
+                    if (profile.connected && onOpenProfile != null)
                       _SmallButton(
                         label: 'View profile',
                         onTap: onOpenProfile!,
                       ),
-                    if (onOpenProfile != null) const SizedBox(width: 8),
-                    _SmallButton(
-                      label: 'Sign out',
-                      onTap: onSignOut,
-                      subtle: true,
-                    ),
+                    if (profile.connected) ...<Widget>[
+                      const SizedBox(width: 8),
+                      _SmallButton(
+                        label: 'Sign out',
+                        onTap: onSignOut,
+                        subtle: true,
+                      ),
+                    ] else
+                      _SmallButton(
+                        label: 'Connect ${provider.name}',
+                        onTap: () => onConnect(provider),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -356,7 +391,21 @@ class _SignedIn extends StatelessWidget {
     );
   }
 
-  Widget _bannerFallback() {
+  /// AniList sends a real banner. MyAnimeList has no banner field at
+  /// all, so its own picture is blown up and blurred underneath the
+  /// card — the switch then changes the artwork too, not just the name.
+  Widget _bannerArt(String? avatar) {
+    final String? banner = profile.bannerUrl;
+    if (provider.isAniList && banner != null && banner.isNotEmpty) {
+      return Image.network(
+        banner,
+        key: ValueKey<String>(banner),
+        fit: BoxFit.cover,
+        errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
+            _blurredAvatar(avatar),
+      );
+    }
+    if (avatar != null && avatar.isNotEmpty) return _blurredAvatar(avatar);
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -368,6 +417,112 @@ class _SignedIn extends StatelessWidget {
             const Color(0xFF0B0B10).withValues(alpha: 0.4),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _blurredAvatar(String? avatar) {
+    if (avatar == null || avatar.isEmpty) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              provider.color.withValues(alpha: 0.55),
+              provider.color.withValues(alpha: 0.12),
+              const Color(0xFF0B0B10).withValues(alpha: 0.4),
+            ],
+          ),
+        ),
+      );
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          child: Image.network(
+            avatar,
+            fit: BoxFit.cover,
+            errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
+                const SizedBox.shrink(),
+          ),
+        ),
+        ColoredBox(color: provider.color.withValues(alpha: 0.22)),
+      ],
+    );
+  }
+}
+
+/// The AniList ⇄ MAL switch: two tiny pills, the active one filled with
+/// its provider's colour. A provider that is not signed in still shows
+/// (dimmed) so the card can offer to connect it.
+class _ProviderSwitch extends StatelessWidget {
+  const _ProviderSwitch({
+    required this.selected,
+    required this.anilistConnected,
+    required this.malConnected,
+    required this.onSelect,
+  });
+
+  final AccountProvider selected;
+  final bool anilistConnected;
+  final bool malConnected;
+  final ValueChanged<AccountProvider> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget segment(AccountProvider provider) {
+      final bool active = provider == selected;
+      final bool connected =
+          provider.isAniList ? anilistConnected : malConnected;
+      return GestureDetector(
+        onTap: () => onSelect(provider),
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: active
+                ? provider.color.withValues(alpha: connected ? 0.95 : 0.4)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ProviderMark(provider: provider, size: 13),
+              const SizedBox(width: 5),
+              Text(
+                provider.isAniList ? 'AniList' : 'MAL',
+                style: TextStyle(
+                  color: active ? Colors.white : Colors.white70,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.42),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          segment(AccountProvider.anilist),
+          segment(AccountProvider.mal),
+        ],
       ),
     );
   }
@@ -484,11 +639,7 @@ class _ConnectRow extends StatelessWidget {
                 ),
               ),
             ),
-            Icon(
-              Icons.add_rounded,
-              size: 18,
-              color: secondaryText,
-            ),
+            Icon(Icons.add_rounded, size: 18, color: secondaryText),
           ],
         ),
       ),
@@ -542,7 +693,8 @@ class _SignedOut extends StatelessWidget {
           const SizedBox(height: 14),
           Row(
             children: <Widget>[
-              for (final AccountProvider provider in AccountProvider.values) ...[
+              for (final AccountProvider provider
+                  in AccountProvider.values) ...<Widget>[
                 Expanded(
                   child: _ProviderTile(
                     provider: provider,

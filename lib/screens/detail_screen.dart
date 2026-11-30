@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_chrome.dart';
 import '../models.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
@@ -144,6 +145,10 @@ class _DetailScreenState extends State<DetailScreen> {
     _subDub = widget.store.audioPreference == 'dub' ? 'Dub' : 'Sub';
     _trailer = widget.player ?? TrailerPlayer();
     _episodes = mockEpisodes(_anime);
+    // 0.2.61: this page is only ever seen for the second it takes to
+    // resolve the episode (Continue Watching replaces it), and it used
+    // to show the navigation pill floating over the loading card.
+    if (widget.resumeDirectly) AppChrome.instance.hideNav();
     unawaited(_viewer.load());
     unawaited(_loadDetails());
     _seasonsFuture = _loadSeasons();
@@ -468,42 +473,57 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _buildResumeSplash(BuildContext context) {
     final int episode =
         _store.progressEpisodeFor(_anime) ?? _anime.currentEpisode ?? 1;
+    // 0.2.61: a quiet black boot screen with no navigation pill — the
+    // poster, the episode it is about to resume, and one thin progress
+    // line. Nothing that looks like a page the user has to dismiss.
     return Scaffold(
+      backgroundColor: Colors.black,
       body: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 40),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               ClipRRect(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 child: SizedBox(
-                  width: 132,
-                  height: 74,
+                  width: 148,
+                  height: 83,
                   child: NetImage(url: _anime.posterUrl),
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
               Text(
                 _anime.title,
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 16,
+                  color: Colors.white,
+                  fontSize: 15.5,
                   fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Text(
-                'Resuming episode $episode…',
-                style: const TextStyle(fontSize: 13),
+                'Resuming episode $episode',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.55),
+                  fontSize: 12.5,
+                ),
               ),
-              const SizedBox(height: 18),
-              const SizedBox(
-                width: 26,
-                height: 26,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: 120,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: const LinearProgressIndicator(
+                    minHeight: 3,
+                    backgroundColor: Color(0xFF232329),
+                    color: Colors.white,
+                  ),
+                ),
               ),
             ],
           ),
@@ -515,6 +535,7 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void dispose() {
     _connectTimer?.cancel();
+    if (widget.resumeDirectly) AppChrome.instance.showNav();
     if (!_trailerHandedOff && !_playerGivenAway) _trailer.dispose();
     super.dispose();
   }

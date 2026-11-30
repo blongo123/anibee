@@ -20,6 +20,10 @@ import 'widgets/glass_nav.dart';
 ///
 /// Everything is a counter / a flag, so an odd disposal order can never
 /// leave the bar hidden for good.
+/// The index of the Settings ("You") tab in the app shell. It is the
+/// one tab without the floating navigation pill (0.2.61).
+const int kSettingsTab = 4;
+
 class AppChrome extends ChangeNotifier {
   AppChrome._();
 
@@ -143,7 +147,11 @@ class GlobalNavBar extends StatelessWidget {
         // sit on top of the search results, so it steps out until the
         // keyboard closes (same rule the shell used).
         final bool keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-        final bool show = chrome.navVisible && !keyboard;
+        // 0.2.61: Settings is a full, quiet page with its own back arrow
+        // — the pill does not sit over it (it used to cover the last
+        // rows of the list). Every other tab keeps it.
+        final bool show =
+            chrome.navVisible && !keyboard && chrome.tab != kSettingsTab;
         final bool wide = isWideScreen(context);
         final bool isDark = Theme.of(context).brightness == Brightness.dark;
         final Color accent = Theme.of(context).colorScheme.primary;
@@ -177,8 +185,11 @@ class GlobalNavBar extends StatelessWidget {
                         isDark: isDark,
                         navStyle: store.navStyle,
                         navTint: store.navTint,
-                        avatarUrl:
-                            store.anilistAvatarUrl ?? store.malAvatarUrl,
+                        // 0.2.61: the pill's avatar is whichever
+                        // provider the profile card is showing.
+                        avatarUrl: store.profileProvider == 'mal'
+                            ? (store.malAvatarUrl ?? store.anilistAvatarUrl)
+                            : (store.anilistAvatarUrl ?? store.malAvatarUrl),
                       ),
                     ),
                   ),

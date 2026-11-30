@@ -145,24 +145,31 @@ class _AppShellState extends State<AppShell> {
       (Episode e) => e.number == episode.number,
       orElse: () => episode,
     );
-    c.hide();
-    Navigator.of(context).push(
-      SmoothPageRoute<void>(
-        builder: (BuildContext context) => WatchScreen(
-          store: widget.store,
-          services: widget.services,
-          anime: anime,
-          episodes: episodes,
-          initialEpisode: initial,
-          trailer: player,
-          stream: c.stream,
-          subDub: c.subDub,
-          alreadyPlaying: true,
-          onEpisodeChanged: (Episode ep) =>
-              widget.store.markProgress(anime, ep.number),
-        ),
+    // 0.2.61: no hide-then-push. The window has already grown to cover
+    // the exact slot this page paints its video in, so the page simply
+    // cross-fades in AROUND it and the window is taken away once that
+    // fade has finished — the picture never blinks and never stretches.
+    final FadePageRoute<void> route = FadePageRoute<void>(
+      builder: (BuildContext context) => WatchScreen(
+        store: widget.store,
+        services: widget.services,
+        anime: anime,
+        episodes: episodes,
+        initialEpisode: initial,
+        trailer: player,
+        stream: c.stream,
+        subDub: c.subDub,
+        alreadyPlaying: true,
+        onEpisodeChanged: (Episode ep) =>
+            widget.store.markProgress(anime, ep.number),
       ),
     );
+    Navigator.of(context).push(route);
+    route.animation?.addStatusListener((AnimationStatus status) {
+      if (status == AnimationStatus.completed) {
+        MiniPlayerController.instance.hide();
+      }
+    });
   }
 
   void _openAnime(Anime anime, {bool autoPlay = false}) {

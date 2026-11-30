@@ -203,10 +203,11 @@ class _RootGate extends StatefulWidget {
 class _RootGateState extends State<_RootGate> {
   bool _unlocked = false;
 
-  /// Zeus-style splash (0.2.8): the native launch screen shows the
-  /// logo instantly on tap; this Flutter-side hold keeps it up for
-  /// ~1s so the splash actually reads, then fades to Home (or the
-  /// lock screen). Total feel: ~1-2s, like Zeus.
+  /// 0.2.61: a short brand beat, not a loading screen. The native
+  /// launch screen already shows the logo the moment the icon is
+  /// tapped; this only holds it long enough to read (0.6 s) and fades
+  /// out in a quarter of a second. It used to sit there for 1.4 s, which
+  /// read as the app being slow to open.
   bool _showSplash = true;
   double _splashOpacity = 1.0;
 
@@ -216,10 +217,10 @@ class _RootGateState extends State<_RootGate> {
     // No navigation over the splash.
     AppChrome.instance.suspend();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Timer(const Duration(milliseconds: 1000), () {
+      Timer(const Duration(milliseconds: 620), () {
         if (!mounted) return;
         setState(() => _splashOpacity = 0);
-        Timer(const Duration(milliseconds: 400), () {
+        Timer(const Duration(milliseconds: 260), () {
           if (!mounted) return;
           setState(() => _showSplash = false);
           final bool locked =

@@ -8,6 +8,7 @@ import 'package:reicon_flutter/reicon_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_chrome.dart';
 import '../services/app_services.dart';
 import '../services/backup_service.dart';
 import '../services/oauth_service.dart';
@@ -60,487 +61,585 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  /// Appearance choices that need more than a trailing label (0.2.61):
+  /// a title, an optional line of explanation, then the choices on their
+  /// own full-width row. The old version squeezed three or four pills
+  /// into the right edge of a row, where they ran into the title on a
+  /// narrow phone and were hard to hit.
+  Widget _chooser(
+    BuildContext context, {
+    required String title,
+    String? subtitle,
+    required Widget choices,
+  }) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primaryText = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            title,
+            style: TextStyle(
+              color: primaryText,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (subtitle != null) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: TextStyle(color: secondaryText, fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 10),
+          choices,
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color primaryText = isDark
         ? AppTheme.textPrimaryDark
         : AppTheme.textPrimaryLight;
+    final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    final Color accent = Theme.of(context).colorScheme.primary;
+
+    Widget pillRow(List<Widget> pills) =>
+        Wrap(spacing: 6, runSpacing: 6, children: pills);
+
+    Widget tintSwatches() {
+      final List<(String, String, Color)> options =
+          <(String, String, Color)>[
+            (
+              'auto',
+              'Auto',
+              isDark ? const Color(0xFF3A3F4B) : const Color(0xFFD8DBE4),
+            ),
+            ('dark', 'Dark', const Color(0xFF12161A)),
+            ('light', 'Light', const Color(0xFFF2F4F8)),
+            ('accent', 'Accent', accent),
+          ];
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (final (String, String, Color) option in options)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Tooltip(
+                message: option.$2,
+                child: GestureDetector(
+                  onTap: () => store.setNavTint(option.$1),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: option.$3,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: store.navTint == option.$1
+                            ? accent
+                            : Colors.white24,
+                        width: store.navTint == option.$1 ? 2.4 : 1,
+                      ),
+                    ),
+                    child: store.navTint == option.$1
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 15,
+                            color: option.$1 == 'light'
+                                ? Colors.black
+                                : Colors.white,
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
 
     return ListenableBuilder(
       listenable: store,
       builder: (BuildContext context, Widget? _) {
         return Stack(
           children: <Widget>[
-            // 0.2.8: approved anime-art background — a very dark,
-            // heavily blurred poster collage under a dark overlay
-            // (dark mode only; light mode keeps the plain background).
+            // 0.2.61: a clean, quiet background (see SettingsBackground)
+            // — no poster collage behind the cards.
             const SettingsBackground(),
-            ListView(
-              padding: const EdgeInsets.only(bottom: 110),
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 56, 16, 0),
-                  child: Text(
-                    'Settings',
-                    style: TextStyle(
-                      color: primaryText,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
+            SafeArea(
+              bottom: false,
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 34),
+                children: <Widget>[
+                  // 0.2.61: Settings has its own header with a way back
+                  // to Home, because it is the one page without the
+                  // navigation pill.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 16, 2),
+                    child: Row(
+                      children: <Widget>[
+                        IconButton(
+                          tooltip: 'Back to Home',
+                          onPressed: () => AppChrome.instance.selectTab(0),
+                          icon: Icon(
+                            Icons.arrow_back_rounded,
+                            size: 22,
+                            color: primaryText,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          'Settings',
+                          style: TextStyle(
+                            color: primaryText,
+                            fontSize: 25,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.7,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                // 0.2.45: one account card, not a card plus an
-                // ACCOUNTS list that repeated the same two buttons.
-                // Signed out it shows the two providers as artwork
-                // tiles; signed in it shows the real profile — banner,
-                // picture, name — like the provider's own profile page.
-                ListenableBuilder(
-                  listenable: configService,
-                  builder: (BuildContext context, Widget? _) {
-                    return AccountCard(
-                      anilist: AccountProfile(
-                        connected: store.anilistConnected,
-                        name: store.anilistUsername,
-                        avatarUrl: store.anilistAvatarUrl,
-                        bannerUrl: store.anilistBannerUrl,
-                      ),
-                      mal: AccountProfile(
-                        connected: store.malConnected,
-                        name: store.malUsername,
-                        avatarUrl: store.malAvatarUrl,
-                      ),
-                      configReady: configService.config.anilistClientId
-                              .isNotEmpty &&
-                          configService.config.malClientId.isNotEmpty,
-                      onConnect: (AccountProvider provider) =>
-                          unawaited(_connect(context, provider)),
-                      onSignOut: (AccountProvider provider) => unawaited(
-                        _logoutAccount(
-                          context,
-                          provider.isAniList ? 'AniList' : 'MyAnimeList',
+                  // 0.2.45: one account card, not a card plus an ACCOUNTS
+                  // list that repeated the same two buttons.
+                  // 0.2.61: the card carries the AniList ⇄ MAL switch —
+                  // one tap swaps the picture and the banner.
+                  ListenableBuilder(
+                    listenable: configService,
+                    builder: (BuildContext context, Widget? _) {
+                      return AccountCard(
+                        anilist: AccountProfile(
+                          connected: store.anilistConnected,
+                          name: store.anilistUsername,
+                          avatarUrl: store.anilistAvatarUrl,
+                          bannerUrl: store.anilistBannerUrl,
                         ),
-                      ),
-                      onOpenProfile: (AccountProvider provider) => unawaited(
-                        _openInBrowser(
-                          provider.profileUrl(
-                            (provider.isAniList
-                                    ? store.anilistUsername
-                                    : store.malUsername) ??
-                                '',
+                        mal: AccountProfile(
+                          connected: store.malConnected,
+                          name: store.malUsername,
+                          avatarUrl: store.malAvatarUrl,
+                        ),
+                        selected: store.profileProvider == 'mal'
+                            ? AccountProvider.mal
+                            : AccountProvider.anilist,
+                        onSelect: (AccountProvider provider) => unawaited(
+                          store.setProfileProvider(
+                            provider.isAniList ? 'anilist' : 'mal',
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-                SettingsSection(
-                  title: 'NOTIFICATIONS',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'Airing episode alerts',
-                      subtitle: store.anilistConnected
-                          ? 'Notify 15 minutes before a followed anime airs'
-                          : 'Connect AniList to enable',
-                      leading: _icon(Reicon.outline.bell, context),
-                      trailing: Switch(
-                        value: store.airingNotifications,
-                        onChanged: store.anilistConnected
-                            ? (bool value) async {
-                                await store.setAiringNotifications(value);
-                                if (!value) {
-                                  await services.airingNotifications
-                                      .cancelAll();
+                        configReady:
+                            configService.config.anilistClientId.isNotEmpty &&
+                            configService.config.malClientId.isNotEmpty,
+                        onConnect: (AccountProvider provider) =>
+                            unawaited(_connect(context, provider)),
+                        onSignOut: (AccountProvider provider) => unawaited(
+                          _logoutAccount(
+                            context,
+                            provider.isAniList ? 'AniList' : 'MyAnimeList',
+                          ),
+                        ),
+                        onOpenProfile: (AccountProvider provider) => unawaited(
+                          _openInBrowser(
+                            provider.profileUrl(
+                              (provider.isAniList
+                                      ? store.anilistUsername
+                                      : store.malUsername) ??
+                                  '',
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  SettingsSection(
+                    title: 'ACCOUNT',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'Airing episode alerts',
+                        subtitle: store.anilistConnected
+                            ? 'Notify 15 minutes before a followed anime airs'
+                            : 'Connect AniList to enable',
+                        leading: _icon(Reicon.outline.bell, context),
+                        trailing: Switch(
+                          value: store.airingNotifications,
+                          onChanged: store.anilistConnected
+                              ? (bool value) async {
+                                  await store.setAiringNotifications(value);
+                                  if (!value) {
+                                    await services.airingNotifications
+                                        .cancelAll();
+                                  }
                                 }
-                              }
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'APPEARANCE',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'Theme',
-                      leading: _icon(Reicon.outline.moon, context),
-                      trailing: Text(
-                        switch (store.themeMode) {
-                          ThemeMode.dark => 'Dark',
-                          ThemeMode.light => 'Light',
-                          ThemeMode.system => 'System',
-                        },
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                              : null,
                         ),
                       ),
-                      showChevron: true,
-                      onTap: () => _pickTheme(context),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Accent color',
-                      subtitle: kAccentOptions[store.accentIndex].name,
-                      leading: _icon(Reicon.outline.palette, context),
-                      trailing: Container(
-                        width: 22,
-                        height: 22,
-                        decoration: BoxDecoration(
-                          color: kAccentOptions[store.accentIndex].color,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.4),
+                    ],
+                  ),
+                  SettingsSection(
+                    title: 'WATCHING',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'Player settings',
+                        subtitle: 'Subtitles, gestures, speed, decoding',
+                        leading: _icon(Reicon.outline.play, context),
+                        showChevron: true,
+                        onTap: () => Navigator.of(context).push(
+                          SmoothPageRoute<void>(
+                            builder: (BuildContext context) =>
+                                PlayerSettingsScreen(store: store),
                           ),
                         ),
                       ),
-                      showChevron: true,
-                      onTap: () => _pickAccent(context),
-                    ),
-                    const SettingsDivider(),
-                    // 0.2.42 — Style: how big the text is and what the
-                    // page background is, both applied app-wide.
-                    SettingsTile(
-                      title: 'Text size',
-                      subtitle: 'Everything in the app scales with this',
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Skip intro',
+                        subtitle: 'Uses AniSkip to jump the opening',
+                        leading: _icon(Reicon.outline.fastForward, context),
+                        trailing: Switch(
+                          value: store.skipIntro,
+                          onChanged: store.setSkipIntro,
+                        ),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Autoplay next episode',
+                        subtitle: 'Plays the next episode when one ends',
+                        leading: _icon(Reicon.outline.arrowRight, context),
+                        trailing: Switch(
+                          value: store.autoplayNext,
+                          onChanged: store.setAutoplayNext,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SettingsSection(
+                    title: 'APPEARANCE',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'Theme',
+                        leading: _icon(Reicon.outline.moon, context),
+                        trailing: Text(
+                          switch (store.themeMode) {
+                            ThemeMode.dark => 'Dark',
+                            ThemeMode.light => 'Light',
+                            ThemeMode.system => 'System',
+                          },
+                          style: TextStyle(
+                            color: secondaryText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        showChevron: true,
+                        onTap: () => _pickTheme(context),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Accent colour',
+                        subtitle: kAccentOptions[store.accentIndex].name,
+                        leading: _icon(Reicon.outline.palette, context),
+                        trailing: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: kAccentOptions[store.accentIndex].color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.4),
+                            ),
+                          ),
+                        ),
+                        showChevron: true,
+                        onTap: () => _pickAccent(context),
+                      ),
+                      const SettingsDivider(),
+                      _chooser(
+                        context,
+                        title: 'Text size',
+                        subtitle: 'Everything in the app scales with this',
+                        choices: pillRow(<Widget>[
                           for (final ({String id, String name, double scale})
                               option
-                              in kTextScaleOptions) ...<Widget>[
+                              in kTextScaleOptions)
                             _NavStylePill(
                               label: option.name,
                               selected:
                                   (store.uiTextScale - option.scale).abs() <
                                   0.01,
-                              onTap: () =>
-                                  store.setUiTextScale(option.scale),
+                              onTap: () => store.setUiTextScale(option.scale),
                             ),
-                            if (option.id != 'large') const SizedBox(width: 6),
-                          ],
-                        ],
+                        ]),
                       ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Background',
-                      subtitle: 'The base colour behind every page',
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
+                      const SettingsDivider(),
+                      _chooser(
+                        context,
+                        title: 'Background',
+                        subtitle: 'The base colour behind every page',
+                        choices: pillRow(<Widget>[
                           for (final BackgroundOption option
-                              in kBackgroundOptions) ...<Widget>[
+                              in kBackgroundOptions)
                             _NavStylePill(
                               label: option.name,
                               selected: store.bgStyle == option.id,
                               onTap: () => store.setBgStyle(option.id),
                             ),
-                            if (option.id != kBackgroundOptions.last.id)
-                              const SizedBox(width: 6),
-                          ],
-                        ],
+                        ]),
                       ),
-                    ),
-                    const SettingsDivider(),
-                                        SettingsTile(
-                      title: 'Navigation Style',
-                      leading: _icon(Reicon.outline.layout, context),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
+                      const SettingsDivider(),
+                      _chooser(
+                        context,
+                        title: 'Navigation style',
+                        subtitle: 'The pill at the bottom of the app',
+                        choices: pillRow(<Widget>[
                           _NavStylePill(
                             label: 'Liquid Glass',
                             selected: store.navStyle == 'glass',
                             onTap: () => store.setNavStyle('glass'),
                           ),
-                          const SizedBox(width: 6),
                           _NavStylePill(
                             label: 'Blurry',
                             selected: store.navStyle == 'blurry',
                             onTap: () => store.setNavStyle('blurry'),
                           ),
-                          const SizedBox(width: 6),
-                          // 0.2.48: see-through blur, like the poster
-                          // showing through YouTube's bar.
                           _NavStylePill(
                             label: 'Clear',
                             selected: store.navStyle == 'clear',
                             onTap: () => store.setNavStyle('clear'),
                           ),
-                        ],
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Navigation Colour',
-                      subtitle: 'Shade of the bar',
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (final (String id, String name) opt
-                              in const <(String, String)>[
-                                ('auto', 'Auto'),
-                                ('dark', 'Dark'),
-                                ('light', 'Light'),
-                                ('accent', 'Accent'),
-                              ]) ...<Widget>[
-                            _NavStylePill(
-                              label: opt.$2,
-                              selected: store.navTint == opt.$1,
-                              onTap: () => store.setNavTint(opt.$1),
-                            ),
-                            if (opt.$1 != 'accent') const SizedBox(width: 6),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'PLAYER',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'Player settings',
-                      leading: _icon(Reicon.outline.play, context),
-                      showChevron: true,
-                      onTap: () => Navigator.of(context).push(
-                        SmoothPageRoute<void>(
-                          builder: (BuildContext context) =>
-                              PlayerSettingsScreen(store: store),
-                        ),
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Skip Intro',
-                      leading: _icon(Reicon.outline.fastForward, context),
-                      trailing: Switch(
-                        value: store.skipIntro,
-                        onChanged: store.setSkipIntro,
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Autoplay next episode',
-                      subtitle: 'Plays the next episode when one ends',
-                      leading: _icon(Reicon.outline.arrowRight, context),
-                      trailing: Switch(
-                        value: store.autoplayNext,
-                        onChanged: store.setAutoplayNext,
-                      ),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'SERVERS',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'Preferred server',
-                      leading: _icon(Reicon.outline.server, context),
-                      trailing: Text(
-                        store.preferredServer,
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      showChevron: true,
-                      onTap: () => _pickServer(context),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Fallback providers',
-                      leading: _icon(Reicon.outline.refresh, context),
-                      trailing: Switch(
-                        value: store.fallbackProviders,
-                        onChanged: store.setFallbackProviders,
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Sources',
-                      leading: _icon(Reicon.outline.globe, context),
-                      showChevron: true,
-                      onTap: () => Navigator.of(context).push(
-                        SmoothPageRoute<void>(
-                          builder: (BuildContext context) =>
-                              SourcesScreen(store: store),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'DOWNLOADS',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'Downloads',
-                      leading: _icon(Reicon.outline.download, context),
-                      showChevron: true,
-                      onTap: () => Navigator.of(context).push(
-                        SmoothPageRoute<void>(
-                          builder: (BuildContext context) => DownloadsScreen(
-                            store: store,
-                            services: services,
-                            onPlayDownload: onPlayDownload,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Download quality',
-                      leading: _icon(Reicon.outline.film, context),
-                      trailing: Text(
-                        store.downloadQuality,
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      showChevron: true,
-                      onTap: () => _pickQuality(context),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Wi-Fi only',
-                      leading: _icon(Reicon.outline.wifi, context),
-                      trailing: Switch(
-                        value: store.wifiOnly,
-                        onChanged: store.setWifiOnly,
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Auto-delete watched downloads',
-                      leading: _icon(Reicon.outline.trash, context),
-                      trailing: Switch(
-                        value: store.autoDeleteDownloads,
-                        onChanged: store.setAutoDeleteDownloads,
-                      ),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'BACKUP',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'Export backup',
-                      leading: _icon(Reicon.outline.upload, context),
-                      showChevron: true,
-                      onTap: () => _exportBackup(context),
-                    ),
-                    const SettingsDivider(),
-                    SettingsTile(
-                      title: 'Import backup',
-                      leading: _icon(Reicon.outline.download, context),
-                      showChevron: true,
-                      onTap: () => _importBackup(context),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'DEBRID',
-                  children: <Widget>[
-                    _DebridTile(
-                      name: 'TorBox',
-                      icon: Reicon.outline.key,
-                      apiKey: store.torboxApiKey,
-                      verified: store.torboxVerified,
-                      account: store.torboxAccount,
-                      onTap: () => _editDebridKey(
-                        context,
-                        name: 'TorBox',
-                        currentKey: store.torboxApiKey,
-                        onSave: (String? key) async {
-                          await store.setTorboxApiKey(key);
-                          if (!context.mounted) return;
-                          await _verifyDebrid(context, 'TorBox', key);
-                        },
-                      ),
-                    ),
-                    const SettingsDivider(),
-                    _DebridTile(
-                      name: 'Real-Debrid',
-                      icon: Reicon.outline.key,
-                      apiKey: store.realDebridApiKey,
-                      verified: store.realDebridVerified,
-                      account: store.realDebridAccount,
-                      onTap: () => _editDebridKey(
-                        context,
-                        name: 'Real-Debrid',
-                        currentKey: store.realDebridApiKey,
-                        onSave: (String? key) async {
-                          await store.setRealDebridApiKey(key);
-                          if (!context.mounted) return;
-                          await _verifyDebrid(context, 'Real-Debrid', key);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                SettingsSection(
-                  title: 'APP LOCK',
-                  children: <Widget>[
-                    SettingsTile(
-                      title: 'App Lock',
-                      leading: _icon(Reicon.outline.lock, context),
-                      trailing: Switch(
-                        value: store.appLockEnabled,
-                        onChanged: (bool value) =>
-                            _toggleAppLock(context, value),
-                      ),
-                    ),
-                    if (store.appLockEnabled) ...<Widget>[
-                      const SettingsDivider(),
-                      SettingsTile(
-                        title: 'Face ID',
-                        leading: _icon(Reicon.outline.shieldCheck, context),
-                        trailing: Switch(
-                          value: store.faceIdEnabled,
-                          onChanged: store.setFaceIdEnabled,
-                        ),
+                        ]),
                       ),
                       const SettingsDivider(),
-                      SettingsTile(
-                        title: 'Change passcode',
-                        leading: _icon(Reicon.outline.fingerprint, context),
-                        showChevron: true,
-                        onTap: () => _changePasscode(context),
+                      _chooser(
+                        context,
+                        title: 'Navigation colour',
+                        subtitle: 'Shade of the bar',
+                        choices: tintSwatches(),
                       ),
                     ],
-                  ],
-                ),
-                // 0.2.12 footer: Developer Toji + tappable GitHub
-                // link + the REAL build version (package_info_plus
-                // reads it from the bundle — never a hardcoded
-                // string that drifts between releases).
-                const SettingsFooter(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: Center(
-                    child: ListenableBuilder(
-                      listenable: configService,
-                      builder: (BuildContext context, Widget? _) {
-                        return Text(
-                          'Provider config v${configService.version} '
-                          '• ${configService.source.name}',
+                  ),
+                  SettingsSection(
+                    title: 'SOURCES',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'Preferred server',
+                        leading: _icon(Reicon.outline.server, context),
+                        trailing: Text(
+                          store.preferredServer,
                           style: TextStyle(
-                            color: isDark
-                                ? AppTheme.textSecondaryDark
-                                : AppTheme.textSecondaryLight,
-                            fontSize: 11,
+                            color: secondaryText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
-                        );
-                      },
+                        ),
+                        showChevron: true,
+                        onTap: () => _pickServer(context),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Fallback providers',
+                        subtitle: 'Try the next source when one fails',
+                        leading: _icon(Reicon.outline.refresh, context),
+                        trailing: Switch(
+                          value: store.fallbackProviders,
+                          onChanged: store.setFallbackProviders,
+                        ),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Sources',
+                        subtitle: 'Which providers to use, and in what order',
+                        leading: _icon(Reicon.outline.globe, context),
+                        showChevron: true,
+                        onTap: () => Navigator.of(context).push(
+                          SmoothPageRoute<void>(
+                            builder: (BuildContext context) =>
+                                SourcesScreen(store: store),
+                          ),
+                        ),
+                      ),
+                      const SettingsDivider(),
+                      _DebridTile(
+                        name: 'TorBox',
+                        icon: Reicon.outline.key,
+                        apiKey: store.torboxApiKey,
+                        verified: store.torboxVerified,
+                        account: store.torboxAccount,
+                        onTap: () => _editDebridKey(
+                          context,
+                          name: 'TorBox',
+                          currentKey: store.torboxApiKey,
+                          onSave: (String? key) async {
+                            await store.setTorboxApiKey(key);
+                            if (!context.mounted) return;
+                            await _verifyDebrid(context, 'TorBox', key);
+                          },
+                        ),
+                      ),
+                      const SettingsDivider(),
+                      _DebridTile(
+                        name: 'Real-Debrid',
+                        icon: Reicon.outline.key,
+                        apiKey: store.realDebridApiKey,
+                        verified: store.realDebridVerified,
+                        account: store.realDebridAccount,
+                        onTap: () => _editDebridKey(
+                          context,
+                          name: 'Real-Debrid',
+                          currentKey: store.realDebridApiKey,
+                          onSave: (String? key) async {
+                            await store.setRealDebridApiKey(key);
+                            if (!context.mounted) return;
+                            await _verifyDebrid(context, 'Real-Debrid', key);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  SettingsSection(
+                    title: 'DOWNLOADS',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'Downloads',
+                        subtitle: 'Everything saved on this device',
+                        leading: _icon(Reicon.outline.download, context),
+                        showChevron: true,
+                        onTap: () => Navigator.of(context).push(
+                          SmoothPageRoute<void>(
+                            builder: (BuildContext context) => DownloadsScreen(
+                              store: store,
+                              services: services,
+                              onPlayDownload: onPlayDownload,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Download quality',
+                        leading: _icon(Reicon.outline.film, context),
+                        trailing: Text(
+                          store.downloadQuality,
+                          style: TextStyle(
+                            color: secondaryText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        showChevron: true,
+                        onTap: () => _pickQuality(context),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Wi-Fi only',
+                        subtitle: 'Never download over mobile data',
+                        leading: _icon(Reicon.outline.wifi, context),
+                        trailing: Switch(
+                          value: store.wifiOnly,
+                          onChanged: store.setWifiOnly,
+                        ),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Auto-delete watched downloads',
+                        leading: _icon(Reicon.outline.trash, context),
+                        trailing: Switch(
+                          value: store.autoDeleteDownloads,
+                          onChanged: store.setAutoDeleteDownloads,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SettingsSection(
+                    title: 'PRIVACY',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'App Lock',
+                        subtitle: 'Ask for a PIN or Face ID on launch',
+                        leading: _icon(Reicon.outline.lock, context),
+                        trailing: Switch(
+                          value: store.appLockEnabled,
+                          onChanged: (bool value) =>
+                              _toggleAppLock(context, value),
+                        ),
+                      ),
+                      if (store.appLockEnabled) ...<Widget>[
+                        const SettingsDivider(),
+                        SettingsTile(
+                          title: 'Face ID',
+                          leading: _icon(Reicon.outline.shieldCheck, context),
+                          trailing: Switch(
+                            value: store.faceIdEnabled,
+                            onChanged: store.setFaceIdEnabled,
+                          ),
+                        ),
+                        const SettingsDivider(),
+                        SettingsTile(
+                          title: 'Change passcode',
+                          leading: _icon(Reicon.outline.fingerprint, context),
+                          showChevron: true,
+                          onTap: () => _changePasscode(context),
+                        ),
+                      ],
+                    ],
+                  ),
+                  SettingsSection(
+                    title: 'BACKUP',
+                    children: <Widget>[
+                      SettingsTile(
+                        title: 'Export backup',
+                        subtitle: 'Save your lists and settings to a file',
+                        leading: _icon(Reicon.outline.upload, context),
+                        showChevron: true,
+                        onTap: () => _exportBackup(context),
+                      ),
+                      const SettingsDivider(),
+                      SettingsTile(
+                        title: 'Import backup',
+                        leading: _icon(Reicon.outline.download, context),
+                        showChevron: true,
+                        onTap: () => _importBackup(context),
+                      ),
+                    ],
+                  ),
+                  // 0.2.12 footer: Developer Toji + tappable GitHub
+                  // link + the REAL build version (package_info_plus
+                  // reads it from the bundle — never a hardcoded
+                  // string that drifts between releases).
+                  const SettingsFooter(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Center(
+                      child: ListenableBuilder(
+                        listenable: configService,
+                        builder: (BuildContext context, Widget? _) {
+                          return Text(
+                            'Provider config v${configService.version} '
+                            '• ${configService.source.name}',
+                            style: TextStyle(
+                              color: secondaryText,
+                              fontSize: 11,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         );

@@ -3,8 +3,36 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.58 as of
-this writing); the release tag matches the version, e.g. `v0.2.58`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.61 as of
+this writing); the release tag matches the version, e.g. `v0.2.61`.
+
+## What 0.2.61 changed
+
+- **The video moves, the page doesn't.** The mini window now grows into
+  the watch page's own 16:9 slot (never a stretched portrait rectangle),
+  the page cross-fades in around it, and the window only disappears once
+  that fade is done. Full screen and back is a shared-element flight: the
+  same picture shrinks out of / back into the inline slot with the page
+  fading behind it, so nothing cuts and nothing changes aspect ratio.
+- **Settings, rebuilt.** A clean background instead of the blurred poster
+  collage, its own header with a back arrow, larger section cards, one
+  consistent row shape (value → chevron), and grouped order: Account,
+  Watching, Appearance, Sources (debrid included), Downloads, Privacy,
+  Backup. Appearance choices now sit on their own full-width line instead
+  of being squeezed against the right edge.
+- **AniList ⇄ MAL in one tap.** The profile card carries a two-pill switch
+  that swaps the banner, the picture, the name and the buttons between the
+  two accounts (MAL has no banner field, so its picture is blurred behind
+  the card). The nav pill's avatar follows the same choice, and the choice
+  is remembered.
+- **No pill over Settings**, and no pill over the Continue-Watching boot
+  screen either (both used to show the floating bar on top of them). The
+  launch splash is a 0.6 s beat now, not a 1.4 s hold.
+- **The gear sheet fits.** Every row is one line with its current value on
+  the right, the sheet scrolls when the screen is short (it could not be
+  reached below "Sleep timer" on a phone before), and the inline player's
+  gear sits on the timeline's line instead of floating under the picture.
+
 
 ## Browse
 
@@ -36,8 +64,9 @@ this writing); the release tag matches the version, e.g. `v0.2.58`.
   episode arrows with their EP labels.
 - **Video settings sheet** (the gear): quality, speed, volume, sleep
   timer, aspect ratio, subtitle track, audio track (sub / dub), server,
-  cast, AirPlay, picture-in-picture, lock controls. Nothing else is
-  crowded onto the picture.
+  cast, AirPlay, picture-in-picture, lock controls. One compact row each
+  with the current value on the right, in a sheet that scrolls, so every
+  control is reachable on a phone and on a tablet.
 - **Gestures**: double-tap far left = −10 s, far right = +10 s on both
   the full-screen and the inline player, with a YouTube-style flash
   badge; vertical drag for brightness (left) and volume (right); pinch
@@ -52,7 +81,9 @@ this writing); the release tag matches the version, e.g. `v0.2.58`.
   preferred server with a fallback order, mirror rotation, debrid
   (TorBox / Real-Debrid) through the relay, and a download button for
   any episode.
-- **Mini player**: floating box you can drag, expand or close. Only one
+- **Mini player**: floating box you can drag, expand or close. Tapping it
+  grows the picture into the watch page's slot and cross-fades the page in
+  around it — the same second, no reload, no aspect-ratio jump. Only one
   video plays at a time — Recent Releases refuses to start while the
   mini box is playing.
 - **Casting and continuity**: AirPlay to an Apple TV through the LAN
@@ -66,7 +97,8 @@ this writing); the release tag matches the version, e.g. `v0.2.58`.
 - **Downloads**: real background downloads with quality choice,
   Wi-Fi-only, auto-delete watched, and a Downloads tab with progress.
 - **Accounts**: AniList and MyAnimeList OAuth in an in-app web view, with
-  list and progress sync.
+  list and progress sync. The profile card switches between the two with
+  one tap (banner + picture + name + buttons).
 - **Backup**: export / import watch history plus settings.
 - **Notifications**: local airing-episode alerts.
 - **App Lock**: 4-digit passcode + Face ID, with a lock screen.
@@ -85,7 +117,8 @@ logo loads from `https://raw.githubusercontent.com/sezkc16/anibee/main/assets/lo
 with the bundled `assets/logo.jpg` as fallback (home-screen icon stays
 bundled — iOS rule). The nav bar lives in `MaterialApp.builder`
 (`lib/app_chrome.dart`) so it survives tab pushes and hides itself only
-on the player screens, the splash, the lock screen and dialogs.
+on the player screens, Settings, the launch and Continue-Watching boot
+screens, the lock screen and dialogs.
 
 ## Build
 
