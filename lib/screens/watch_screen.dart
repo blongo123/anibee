@@ -578,6 +578,17 @@ class _WatchScreenState extends State<WatchScreen> {
       // 0.2.47: dragged down — the episode never stopped, it is now
       // the floating mini window. Reloading it inline would restart it.
       _attachMini();
+      // 0.2.59: YouTube's swipe-down leaves you on the page UNDER the
+      // episode (the anime page or the feed) with the video in the
+      // corner — not staring at the empty player slot. Pop this page
+      // once the frame that shows the box is up.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final NavigatorState? nav = Navigator.maybeOf(context);
+        if (nav != null && nav.canPop()) {
+          nav.maybePop();
+        }
+      });
       return;
     }
     // Back from full screen: the player may have been stopped there.

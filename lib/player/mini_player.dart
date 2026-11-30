@@ -348,7 +348,8 @@ class MiniPlayerOverlay extends StatefulWidget {
   State<MiniPlayerOverlay> createState() => _MiniPlayerOverlayState();
 }
 
-class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
+class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
+    with TickerProviderStateMixin {
   MiniPlayerController get _c =>
       widget.controller ?? MiniPlayerController.instance;
 
@@ -357,7 +358,76 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
   double _top = 0;
   bool _pinching = false;
 
+  /// 0.2.59: YouTube's two motions — the window SCALES IN when an
+  /// episode shrinks into it, and grows out to the full picture when it
+  /// is tapped, so the page underneath never blinks.
+  late final AnimationController _appear = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+  late final AnimationController _grow = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 230),
+  );
+  bool _rendered = false;
+  bool _expanding = false;
+
   static const double _margin = 12;
+
+  @override
+  void initState() {
+    super.initState();
+    _rendered = _c.visible;
+    if (_rendered) _appear.value = 1;
+    _c.addListener(_syncVisibility);
+  }
+
+  @override
+  void dispose() {
+    _c.removeListener(_syncVisibility);
+    _appear.dispose();
+    _grow.dispose();
+    super.dispose();
+  }
+
+  void _syncVisibility() {
+    final bool visible = _c.visible;
+    if (visible && !_rendered) {
+      setState(() => _rendered = true);
+      _appear.forward(from: 0);
+    } else if (!visible && _rendered) {
+      _appear.reverse().whenComplete(() {
+        if (mounted && !_c.visible) setState(() => _rendered = false);
+      });
+    }
+  }
+
+  /// Grow the window out to the whole screen, THEN hand it back to the
+  /// watch page. The page push happens while the box already covers the
+  /// screen, so the eye reads one continuous expansion (YouTube).
+  Future<void> _expandFromBox() async {
+    if (_expanding) return;
+    _expanding = true;
+    await _grow.forward();
+    if (!mounted) {
+      _expanding = false;
+      return;
+    }
+    setState(() => _rendered = false);
+    _appear.value = 0;
+    _grow.value = 0;
+    _expanding = false;
+    _c.expand();
+    // If the app had nowhere to expand to (no watch page installed a
+    // handler), the window must come straight back rather than vanish.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _rendered) return;
+      if (_c.visible) {
+        setState(() => _rendered = true);
+        _appear.forward(from: 0);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -386,14 +456,29 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
         final Episode? nextUp = _c.nextUp;
         final Anime? anime = _c.anime;
 
-        return Positioned(
-          left: left,
-          top: top,
-          child: GestureDetector(
+        return AnimatedBuilder(
+          animation: Listenable.merge(<Listenable>[_appear, _grow]),
+          builder: (BuildContext context, Widget? _) {
+            final double t = Curves.easeOutCubic.transform(_appear.value);
+            final double g = Curves.easeOutCubic.transform(_grow.value);
+            final double w = width + (screen.width - width) * g;
+            final double h = height + (screen.height - height) * g;
+            final double l = left * (1 - g);
+            final double tp = top * (1 - g);
+            final double radius = 12 * (1 - g);
+            return Positioned(
+              left: l,
+              top: tp,
+              child: Opacity(
+                opacity: t,
+                child: Transform.scale(
+                  scale: 0.88 + 0.12 * t,
+                  alignment: Alignment.bottomRight,
+                  child: GestureDetector(
             // 0.2.55: a tap on the box brings the watch page back —
             // same second, same episode, with the episodes and likes
             // underneath — exactly like YouTube.
-            onTap: _c.expand,
+            onTap: () => unawaited(_expandFromBox()),
             onScaleStart: (ScaleStartDetails d) {
               _baseScale = _c.scale;
               _left = left;
@@ -426,7 +511,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
               color: Colors.transparent,
               child: Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(radius),
                   boxShadow: <BoxShadow>[
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.45),
@@ -436,10 +521,10 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
                   ],
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(radius),
                   child: SizedBox(
-                    width: width,
-                    height: height,
+                    width: w,
+                    height: h,
                     child: Stack(
                       fit: StackFit.expand,
                       children: <Widget>[
@@ -525,6 +610,10 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay> {
               ),
             ),
           ),
+              ),
+            ),
+          );
+          },
         );
       },
     );

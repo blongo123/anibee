@@ -164,12 +164,17 @@ class GlassNavBar extends StatelessWidget {
           ? const Color(0xFFC7C7D1)
           : const Color(0xFF6E6E80),
       iconSize: 24,
-      labelStyle: TextStyle(
+      labelStyle: const TextStyle(
         fontSize: 11,
         fontWeight: FontWeight.w600,
+        // 0.2.59: the phone renders a yellow line under these labels
+        // even though nothing draws one (same artefact 0.2.10 fixed
+        // for the splash and the toast) — harden the style here.
+        decoration: TextDecoration.none,
+        decorationColor: Colors.transparent,
         // Clear glass over a poster: a soft light halo keeps the
         // label readable without tinting the pill (Zeus).
-        shadows: const <Shadow>[
+        shadows: <Shadow>[
           Shadow(color: Color(0xCCFFFFFF), blurRadius: 4),
         ],
       ),
@@ -207,6 +212,9 @@ class GlassNavBar extends StatelessWidget {
             height: glassPillHeight,
             blurred: false,
             includeButtons: false,
+            opacity: navTint == 'auto'
+                ? (isDark ? 0.10 : 0.28)
+                : 0.45,
           ),
           glassInBox,
           // Thin neutral rim on the pill's exact outline, above the
@@ -259,6 +267,7 @@ class GlassNavBar extends StatelessWidget {
     required bool blurred,
     bool includeButtons = true,
     bool clearSurface = false,
+    double? opacity,
   }) {
     final ImageFilter filter = ImageFilter.blur(
       sigmaX: blurryBlurSigma,
@@ -267,7 +276,9 @@ class GlassNavBar extends StatelessWidget {
     // 0.2.48: tinted surfaces; 'clear' keeps the same hue but lets the
     // backdrop through (the blur behind it is what makes it readable).
     final Color base = _surface;
-    final Color bgColor = clearSurface
+    final Color bgColor = opacity != null
+        ? base.withValues(alpha: opacity)
+        : clearSurface
         ? base.withValues(alpha: isDark ? 0.30 : 0.42)
         : base;
     final Color borderColor = Colors.white.withValues(
@@ -426,6 +437,8 @@ class _RailButton extends StatelessWidget {
                   color: color,
                   fontSize: 10,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  decoration: TextDecoration.none,
+                  decorationColor: Colors.transparent,
                 ),
               ),
             ],
@@ -487,6 +500,9 @@ class _NavButton extends StatelessWidget {
               color: color,
               fontSize: 11,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              // 0.2.59: no underline under the nav labels.
+              decoration: TextDecoration.none,
+              decorationColor: Colors.transparent,
             ),
           ),
         ],
