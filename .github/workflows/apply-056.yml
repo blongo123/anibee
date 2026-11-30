@@ -1,0 +1,37 @@
+name: Apply 0.2.56
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/blongo123/anibee/lists-import
+          rm -f /tmp/p56.gz /tmp/p56.patch
+          for f in p56_00 p56_01 p56_02 p56_03 p56_04 p56_05 p56_06; do
+            curl -fsSL "$base/$f" >> /tmp/p56.gz
+          done
+          gzip -t /tmp/p56.gz
+          gzip -dc /tmp/p56.gz > /tmp/p56.patch
+          echo "7319669a180fb7fe41b9ab9e0d555762c8dc42e110156eeced5fae4e326ac008  /tmp/p56.patch" | sha256sum -c -
+          wc -c /tmp/p56.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p56.patch
+          git commit -m "AniBee 0.2.56: AirPlay video, always-on nav, smoother player"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
