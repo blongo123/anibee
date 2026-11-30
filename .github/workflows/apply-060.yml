@@ -1,6 +1,8 @@
 name: apply-060
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apply:
     runs-on: ubuntu-latest
@@ -23,6 +25,9 @@ jobs:
       - name: Apply and push
         run: |
           set -euo pipefail
-          git apply --index /tmp/p60.patch
+          git apply --index -v /tmp/p60.patch
+          echo "--- staged ---"
+          git status --porcelain | head -30
           git -c user.name="anibee-bot" -c user.email="bot@anibee.app" commit -m "release: 0.2.60 - AirPlay that stays connected, season downloads, synced progress, invisible failover"
+          git log --oneline -1
           git push origin HEAD:main
