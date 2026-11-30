@@ -1,0 +1,37 @@
+name: Apply 0.2.59
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/blongo123/anibee/lists-import
+          rm -f /tmp/p59.gz /tmp/p59.patch
+          for f in p59_0 p59_1; do
+            curl -fsSL "$base/$f" >> /tmp/p59.gz
+          done
+          gzip -t /tmp/p59.gz
+          gzip -dc /tmp/p59.gz > /tmp/p59.patch
+          echo "915639bf31db8c6b1ebf9caa1d3b1a18f9f9f82d6fef7dfa12468040a35dcec1  /tmp/p59.patch" | sha256sum -c -
+          wc -c /tmp/p59.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p59.patch
+          git commit -m "AniBee 0.2.59: smooth mini player, cleaner nav"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
