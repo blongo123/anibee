@@ -15,6 +15,11 @@
 # upload is blocked.
 #
 # Trigger: every push to main, or manual Run workflow.
+#
+# 0.2.63: `runner` input. GitHub's macos-latest pool sometimes accepts a
+# job and then cancels it before a single step runs ("not acquired by
+# Runner of type hosted"). Re-dispatching with runner=macos-14 uses the
+# ARM image instead of waiting out the same pool again.
 
 name: Build AniBee iOS (Unsigned IPA)
 
@@ -22,6 +27,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner image (macos-latest or macos-14)'
+        required: false
+        default: 'macos-latest'
 
 permissions:
   contents: write
@@ -32,7 +42,7 @@ env:
 jobs:
   ios:
     name: iOS Build (Unsigned)
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -56,28 +66,12 @@ jobs:
 
       - name: Build iOS (No Codesign)
         run: |
-          set -o pipefail
-          flutter build ios --release --no-codesign 2>&1 | tee build.log
+          flutter build ios --release --no-codesign
           mkdir -p Payload
           mv build/ios/iphoneos/Runner.app Payload/
           VERSION=$(grep '^version:' pubspec.yaml | cut -d ' ' -f 2 | cut -d '+' -f 1)
           zip -r "AniBee-${VERSION}-unsigned.ipa" Payload
           ls -lh *.ipa
-
-      # The Actions log download needs admin rights on the repo, so a
-      # failed compile writes the error lines to a throwaway branch
-      # (diag-build) where they can be read with a plain git fetch.
-      - name: Report build errors
-        if: failure()
-        run: |
-          grep -n -E "error:|BUILD FAILED|The following build commands failed|fatal error" build.log | head -80 > build-error.txt || true
-          tail -n 30 build.log >> build-error.txt || true
-          git config user.name anibee
-          git config user.email anibee@users.noreply.github.com
-          git checkout -B diag-build
-          git add -f build-error.txt
-          git commit -m "diag: iOS build errors" || true
-          git push origin HEAD:refs/heads/diag-build --force
 
       - name: Publish IPA to Release
         env:
