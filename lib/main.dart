@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'app_chrome.dart';
 import 'app_shell.dart';
 import 'player/mini_player.dart';
 import 'screens/lock_screen.dart';
@@ -42,7 +43,7 @@ void main() async {
   );
 }
 
-class AniBeeApp extends StatelessWidget {
+class AniBeeApp extends StatefulWidget {
   const AniBeeApp({
     super.key,
     required this.store,
@@ -55,46 +56,93 @@ class AniBeeApp extends StatelessWidget {
   final AppServices services;
 
   @override
+  State<AniBeeApp> createState() => _AniBeeAppState();
+}
+
+/// 0.2.56 — why this is a StatefulWidget now: it used to rebuild the
+/// ENTIRE MaterialApp on every store notification, and the store
+/// notifies every few seconds while an episode plays (progress, resume
+/// spot). That rebuilt every page and every image on the way to the
+/// screen — the "AniBee feels slow / stiff" report. Only the handful of
+/// appearance settings below are allowed to rebuild the app; everything
+/// else listens to the store where it actually needs it.
+class _AniBeeAppState extends State<AniBeeApp> {
+  late int _accentIndex = widget.store.accentIndex;
+  late ThemeMode _themeMode = widget.store.themeMode;
+  late String _bgStyle = widget.store.bgStyle;
+  late double _textScale = widget.store.uiTextScale;
+
+  @override
+  void initState() {
+    super.initState();
+    applyBackgroundStyle(_bgStyle);
+    widget.store.addListener(_onStoreChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  void _onStoreChanged() {
+    final SettingsStore store = widget.store;
+    if (store.accentIndex == _accentIndex &&
+        store.themeMode == _themeMode &&
+        store.bgStyle == _bgStyle &&
+        store.uiTextScale == _textScale) {
+      return;
+    }
+    setState(() {
+      _accentIndex = store.accentIndex;
+      _themeMode = store.themeMode;
+      _bgStyle = store.bgStyle;
+      _textScale = store.uiTextScale;
+      applyBackgroundStyle(_bgStyle);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: store,
-      builder: (BuildContext context, Widget? _) {
-        final Color accent =
-            kAccentOptions[store.accentIndex.clamp(0, kAccentOptions.length - 1)]
-                .color;
-        // 0.2.42: Style → Background is a live token, so it is applied
-        // here on every rebuild instead of only at launch.
-        applyBackgroundStyle(store.bgStyle);
-        return MaterialApp(
-          title: 'AniBee',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(accent),
-          darkTheme: AppTheme.dark(accent),
-          themeMode: store.themeMode,
-          // 0.2.42: Style → Text size, applied app-wide.
-          builder: (BuildContext context, Widget? child) {
-            final double scale = store.uiTextScale.clamp(0.8, 1.4);
-            return MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(scale)),
-              child: Stack(
-                children: <Widget>[
-                  child ?? const SizedBox.shrink(),
-                  // 0.2.47: the floating mini player sits above every
-                  // page, so a minimised episode follows the user.
-                  const MiniPlayerOverlay(),
-                ],
-              ),
-            );
-          },
-          home: _RootGate(
-            store: store,
-            configService: configService,
-            services: services,
+    final SettingsStore store = widget.store;
+    final Color accent =
+        kAccentOptions[_accentIndex.clamp(0, kAccentOptions.length - 1)].color;
+    return MaterialApp(
+      title: 'AniBee',
+      debugShowCheckedModeBanner: false,
+      navigatorKey: AppChrome.instance.navigatorKey,
+      navigatorObservers: <NavigatorObserver>[ChromeRouteObserver()],
+      theme: AppTheme.light(accent),
+      darkTheme: AppTheme.dark(accent),
+      themeMode: _themeMode,
+      // Style → Text size, applied app-wide.
+      builder: (BuildContext context, Widget? child) {
+        final double scale = _textScale.clamp(0.8, 1.4);
+        return MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
+          child: Stack(
+            children: <Widget>[
+              child ?? const SizedBox.shrink(),
+              // 0.2.56: the navigation bar belongs to the APP, not to
+              // one tab — it follows the user onto every page (except
+              // the episode page and the full-screen player, which ask
+              // for the whole display).
+              GlobalNavBar(store: store),
+              // 0.2.47: the floating mini player sits above every page
+              // (and above the bar), so a minimised episode follows the
+              // user.
+              const MiniPlayerOverlay(),
+            ],
           ),
         );
       },
+      home: _RootGate(
+        store: store,
+        configService: widget.configService,
+        services: widget.services,
+      ),
     );
   }
 }
@@ -128,12 +176,18 @@ class _RootGateState extends State<_RootGate> {
   @override
   void initState() {
     super.initState();
+    // No navigation over the splash.
+    AppChrome.instance.suspend();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Timer(const Duration(milliseconds: 1000), () {
         if (!mounted) return;
         setState(() => _splashOpacity = 0);
         Timer(const Duration(milliseconds: 400), () {
-          if (mounted) setState(() => _showSplash = false);
+          if (!mounted) return;
+          setState(() => _showSplash = false);
+          final bool locked =
+              widget.store.appLockEnabled && widget.store.hasPin && !_unlocked;
+          if (!locked) AppChrome.instance.resume();
         });
       });
     });

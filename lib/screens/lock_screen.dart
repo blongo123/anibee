@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 
+import '../app_chrome.dart';
 import '../settings_store.dart';
 import '../widgets/app_logo.dart';
 
@@ -52,6 +53,8 @@ class _LockScreenState extends State<LockScreen> {
   @override
   void initState() {
     super.initState();
+    // 0.2.56: the lock screen is a full-screen gate — no nav pill.
+    AppChrome.instance.suspend();
     if (widget.mode == LockMode.unlock && widget.store.faceIdEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_autoFaceIdTried && mounted) {
@@ -60,6 +63,12 @@ class _LockScreenState extends State<LockScreen> {
         }
       });
     }
+  }
+
+  @override
+  void dispose() {
+    AppChrome.instance.resume();
+    super.dispose();
   }
 
   String _hash(String pin) {

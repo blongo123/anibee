@@ -24,13 +24,20 @@ import 'cast_relay.dart';
 ///     pauses only once the TV really has the picture, and resumes
 ///     where it left off when the TV stops.
 ///
-/// 0.2.53 — the AVFoundation player cannot send the CDN's
-/// `Referer` / `User-Agent` on the playlist and segment fetches the way
-/// mpv does (the Miruro/AniKoto CDNs answer 403 without them), so this
-/// service serves the stream through the same loopback relay the Cast
-/// path already proves out: the TV player gets a plain
-/// `http://127.0.0.1:<port>/...` HLS URL, and the relay adds the real
-/// headers on every upstream fetch.
+/// 0.2.56 — THE 127.0.0.1 MISTAKE. 0.2.53 pointed the TV player at a
+/// LOOPBACK relay (`http://127.0.0.1:<port>/...`) so AVFoundation would
+/// not have to send the CDN's `Referer` / `User-Agent` itself. That can
+/// never work: in AirPlay external playback the RECEIVER loads the URL,
+/// not the phone, and `127.0.0.1` on a TV is the TV itself. The receiver
+/// failed to open the stream, iOS fell back to the phone's audio route,
+/// and the TV showed its music-note screen while the picture stayed on
+/// the phone — the exact report this release fixes.
+///
+/// The relay now binds on the PHONE'S LAN ADDRESS (the same relay the
+/// Cast path has always used) and the TV is given
+/// `http://<phone-lan-ip>:<port>/...`, which a receiver on the same
+/// Wi-Fi can fetch. The relay adds the CDN headers on every upstream
+/// request, so the receiver never has to.
 ///
 /// Everything degrades quietly: on a build without the native plugin
 /// every call returns false / no-ops.
@@ -45,7 +52,7 @@ class AirPlayService {
   /// both register streams through it, and a second source simply
   /// replaces the first. Loopback only — nothing is exposed to the
   /// network, and AVFoundation needs no Referer of its own.
-  static final CastRelay _relay = CastRelay(loopback: true, prefetch: false);
+  static final CastRelay _relay = CastRelay(prefetch: false);
 
   static bool _handlerInstalled = false;
 
@@ -54,11 +61,18 @@ class AirPlayService {
   /// picked (the watch page sits under the full player, for example).
   static final StreamController<void> _startedCtl =
       StreamController<void>.broadcast();
+
+  /// The hand-off has begun but the TV does not own the picture yet.
+  /// The app pauses its own player on this so the phone never keeps
+  /// sending audio to the TV while the picture is still local.
+  static final StreamController<void> _startingCtl =
+      StreamController<void>.broadcast();
   static final StreamController<String> _failedCtl =
       StreamController<String>.broadcast();
   static final StreamController<void> _closedCtl =
       StreamController<void>.broadcast();
 
+  static Stream<void> get starting => _startingCtl.stream;
   static Stream<void> get started => _startedCtl.stream;
   static Stream<String> get failed => _failedCtl.stream;
   static Stream<void> get closed => _closedCtl.stream;
@@ -68,6 +82,8 @@ class AirPlayService {
     _handlerInstalled = true;
     _channel.setMethodCallHandler((MethodCall call) async {
       switch (call.method) {
+        case 'starting':
+          _startingCtl.add(null);
         case 'started':
           _startedCtl.add(null);
         case 'failed':

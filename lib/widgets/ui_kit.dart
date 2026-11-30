@@ -56,11 +56,19 @@ class NetImage extends StatelessWidget {
     required this.url,
     this.fit = BoxFit.cover,
     this.radius = 0,
+    this.cacheWidth = 700,
   });
 
   final String? url;
   final BoxFit fit;
   final double radius;
+
+  /// 0.2.56: decode size for the image. A 1000–1900 px cover art decoded
+  /// at full resolution for a 120 pt tile costs several megabytes each —
+  /// a grid of them is where the slowdown and the low-memory crashes
+  /// came from. 700 covers the biggest tile this app draws while
+  /// keeping one image around a megabyte.
+  final int? cacheWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -71,6 +79,7 @@ class NetImage extends StatelessWidget {
         : Image.network(
             url!,
             fit: fit,
+            cacheWidth: cacheWidth,
             loadingBuilder:
                 (BuildContext context, Widget child, ImageChunkEvent? p) =>
                     p == null ? child : fallback,

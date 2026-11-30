@@ -18,12 +18,14 @@ import UIKit
 ///    compile here. The picker is built with `prioritizesVideoDevices`
 ///    and the hand-off itself is `AVPlayer.allowsExternalPlayback`:
 ///    once the receiver is the audio route, iOS moves the picture to it.
-/// 2. THE STREAM IS A LOOPBACK URL. Flutter registers the stream through
-///    a relay on 127.0.0.1 (see `lib/services/airplay_service.dart`), so
-///    AVFoundation never has to send the CDN's Referer / User-Agent
-///    itself. A player that 403s would stop, the app would resume mpv,
-///    and the TV would be left with the app's audio only — the same
-///    symptom, from a different cause.
+/// 2. THE STREAM IS A LAN URL. Flutter registers the stream through a
+///    relay on the phone's Wi-Fi address (see
+///    `lib/services/airplay_service.dart`), so the RECEIVER — which is
+///    the device that actually loads the URL — can reach it, and the
+///    relay adds the CDN's Referer / User-Agent on every upstream
+///    fetch. A loopback URL (0.2.53) could never work: 127.0.0.1 on a
+///    TV is the TV itself, so the receiver failed, iOS fell back to the
+///    app's audio route, and the phone kept the picture.
 /// 3. THE APP'S PLAYER PAUSES ONLY WHEN THE PICTURE IS ACTUALLY ON THE
 ///    TV. The hand-off is driven by `isExternalPlaybackActive`; the
 ///    remote player stays muted until then (no doubled audio), and a TV
@@ -190,6 +192,12 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private func startHandOff() {
     guard let player = ensureVideoPlayer() else { return }
     configureAudioSession()
+    // 0.2.56: tell Flutter the picture is about to move BEFORE the TV
+    // has it. The app pauses its own (mpv) player on this signal, so the
+    // phone stops streaming its audio to the TV while the picture is
+    // still local — the "sound on the TV, picture on the phone" state
+    // the user kept hitting. If the hand-off fails, the app resumes.
+    channel?.invokeMethod("starting", arguments: nil)
     player.play()
     if !player.isExternalPlaybackActive {
       armHandOffTimeout()
@@ -239,8 +247,12 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // will route the player; it sits behind Flutter and is invisible.
     let box = UIView(frame: host.bounds)
     box.isUserInteractionEnabled = false
-    box.alpha = 0.01
-    box.backgroundColor = .clear
+    // Fully opaque but BEHIND the Flutter surface: iOS is happy to
+    // route a player whose layer is really in the window, and a layer
+    // that reads as "almost invisible" is one more reason a receiver
+    // can refuse the picture.
+    box.alpha = 1.0
+    box.backgroundColor = .black
     box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     let layer = AVPlayerLayer(player: newPlayer)
     layer.frame = box.bounds

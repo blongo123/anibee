@@ -52,6 +52,10 @@ class PosterArt extends StatelessWidget {
               Image.network(
                 url,
                 fit: BoxFit.cover,
+                // 0.2.56: decode at tile size. A phone grid of full-size
+                // covers was tens of megabytes of bitmaps — the freezing
+                // and the odd crash while scrolling.
+                cacheWidth: 600,
                 // While the poster loads (or if it fails), the gradient
                 // underneath shows — never a blank tile.
                 loadingBuilder:
@@ -77,6 +81,7 @@ class PosterArt extends StatelessWidget {
               Image.network(
                 stillUrl!,
                 fit: BoxFit.cover,
+                cacheWidth: 600,
                 loadingBuilder:
                     (
                       BuildContext context,

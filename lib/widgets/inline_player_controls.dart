@@ -1,0 +1,495 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+
+/// YouTube's controls for the INLINE episode player (0.2.56).
+///
+/// The watch page used to show a picture that only knew one gesture:
+/// tap = play/pause. Real YouTube gives you, without leaving the page:
+///
+///  * a tap that shows/hides the controls (and hides itself after a
+///    few seconds while the episode plays);
+///  * back 10 s / play-pause / forward 10 s in the middle;
+///  * a draggable progress bar with the current time and the length;
+///  * a gear that opens the episode settings (speed, subtitles, audio,
+///    server) and the full-screen button next to it.
+///
+/// Everything is driven from the shared mpv player, so the controls,
+/// the mini window and the full player always agree on the second.
+class InlinePlayerControls extends StatefulWidget {
+  const InlinePlayerControls({
+    super.key,
+    required this.player,
+    required this.onTogglePlay,
+    required this.onFullscreen,
+    required this.onOpenSettings,
+    required this.onBack,
+    this.badge,
+    this.onAirPlay,
+    this.airPlayActive = false,
+    this.loading = false,
+    this.showBack = true,
+  });
+
+  final Player player;
+  final VoidCallback onTogglePlay;
+  final VoidCallback onFullscreen;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onBack;
+
+  /// Small label over the picture ("EP 7").
+  final String? badge;
+
+  final VoidCallback? onAirPlay;
+  final bool airPlayActive;
+  final bool loading;
+  final bool showBack;
+
+  @override
+  State<InlinePlayerControls> createState() => _InlinePlayerControlsState();
+}
+
+class _InlinePlayerControlsState extends State<InlinePlayerControls> {
+  bool _visible = true;
+  bool _playing = false;
+  Timer? _hideTimer;
+  StreamSubscription<bool>? _playingSub;
+
+  static const Duration _visibleFor = Duration(seconds: 4);
+
+  @override
+  void initState() {
+    super.initState();
+    _playing = widget.player.state.playing;
+    _playingSub = widget.player.stream.playing.listen((bool playing) {
+      if (!mounted) return;
+      setState(() => _playing = playing);
+      if (playing) {
+        _scheduleHide();
+      } else {
+        _hideTimer?.cancel();
+        setState(() => _visible = true);
+      }
+    });
+    _scheduleHide();
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _playingSub?.cancel();
+    super.dispose();
+  }
+
+  /// YouTube fades its controls out after a few seconds of playback.
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (!_playing) return;
+    _hideTimer = Timer(_visibleFor, () {
+      if (mounted && _playing) setState(() => _visible = false);
+    });
+  }
+
+  void _toggleChrome() {
+    _hideTimer?.cancel();
+    setState(() => _visible = !_visible);
+    if (_visible) _scheduleHide();
+  }
+
+  Future<void> _skip(int seconds) async {
+    final Duration position = widget.player.state.position;
+    Duration target = position + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    await widget.player.seek(target);
+    _scheduleHide();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        // The whole picture toggles the chrome — exactly one tap target,
+        // so a tap never both pauses and hides.
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggleChrome,
+          onDoubleTapDown: (TapDownDetails details) {
+            final double x = details.localPosition.dx;
+            final Size size = MediaQuery.sizeOf(context);
+            unawaited(_skip(x < size.width / 2 ? -10 : 10));
+          },
+          onDoubleTap: () {},
+        ),
+        IgnorePointer(
+          ignoring: !_visible,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            opacity: _visible ? 1 : 0,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                // Readability scrims, like the player's own.
+                const IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[Color(0x8C000000), Color(0x00000000)],
+                        stops: <double>[0, 0.32],
+                      ),
+                    ),
+                  ),
+                ),
+                const Align(
+                  alignment: Alignment.bottomCenter,
+                  child: IgnorePointer(
+                    child: SizedBox(
+                      height: 88,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[Color(0x00000000), Color(0xB3000000)],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // Top row: back, badge, AirPlay, full screen.
+                Positioned(
+                  left: 4,
+                  right: 4,
+                  top: 2,
+                  child: Row(
+                    children: <Widget>[
+                      if (widget.showBack)
+                        _RoundButton(
+                          icon: Icons.keyboard_arrow_down_rounded,
+                          tooltip: 'Back',
+                          onTap: widget.onBack,
+                        )
+                      else
+                        const SizedBox(width: 4),
+                      if (widget.badge != null) ...<Widget>[
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            widget.badge!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const Spacer(),
+                      if (widget.onAirPlay != null)
+                        _RoundButton(
+                          icon: Icons.airplay_rounded,
+                          tooltip: 'AirPlay',
+                          active: widget.airPlayActive,
+                          onTap: widget.onAirPlay!,
+                        ),
+                      _RoundButton(
+                        icon: Icons.fullscreen_rounded,
+                        tooltip: 'Full screen',
+                        onTap: widget.onFullscreen,
+                      ),
+                    ],
+                  ),
+                ),
+                // Middle row: -10 s / play / +10 s.
+                Center(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      _SkipButton(
+                        icon: Icons.replay_10_rounded,
+                        tooltip: 'Back 10 seconds',
+                        onTap: () => unawaited(_skip(-10)),
+                      ),
+                      const SizedBox(width: 26),
+                      _BigPlayButton(
+                        playing: _playing,
+                        loading: widget.loading,
+                        onTap: widget.onTogglePlay,
+                      ),
+                      const SizedBox(width: 26),
+                      _SkipButton(
+                        icon: Icons.forward_10_rounded,
+                        tooltip: 'Forward 10 seconds',
+                        onTap: () => unawaited(_skip(10)),
+                      ),
+                    ],
+                  ),
+                ),
+                // Bottom: timeline + time + settings.
+                Positioned(
+                  left: 8,
+                  right: 8,
+                  bottom: 4,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _SeekBar(player: widget.player),
+                      Row(
+                        children: <Widget>[
+                          const Spacer(),
+                          _RoundButton(
+                            icon: Icons.tune_rounded,
+                            tooltip: 'Episode settings',
+                            onTap: widget.onOpenSettings,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Big centre play/pause with YouTube's translucent disc.
+class _BigPlayButton extends StatelessWidget {
+  const _BigPlayButton({
+    required this.playing,
+    required this.loading,
+    required this.onTap,
+  });
+
+  final bool playing;
+  final bool loading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.5),
+          shape: BoxShape.circle,
+        ),
+        child: loading
+            ? const Padding(
+                padding: EdgeInsets.all(16),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: Colors.white,
+                ),
+              )
+            : Icon(
+                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 36,
+              ),
+      ),
+    );
+  }
+}
+
+class _SkipButton extends StatelessWidget {
+  const _SkipButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.38),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: Colors.white, size: 28),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent = Theme.of(context).colorScheme.primary;
+    return Tooltip(
+      message: tooltip,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 24,
+        child: Container(
+          width: 38,
+          height: 38,
+          margin: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.42),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: active ? accent : Colors.white, size: 21),
+        ),
+      ),
+    );
+  }
+}
+
+/// Timeline with its own throttled position subscription: mpv ticks far
+/// more often than a slider needs, and rebuilding the whole watch page
+/// on every tick is exactly the kind of jank this release removes.
+class _SeekBar extends StatefulWidget {
+  const _SeekBar({required this.player});
+
+  final Player player;
+
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  double? _dragging;
+  DateTime _lastPaint = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration>? _durationSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _position = widget.player.state.position;
+    _duration = widget.player.state.duration;
+    _positionSub = widget.player.stream.position.listen((Duration p) {
+      if (_dragging != null) return;
+      final DateTime now = DateTime.now();
+      if (now.difference(_lastPaint).inMilliseconds < 200) return;
+      _lastPaint = now;
+      if (mounted) setState(() => _position = p);
+    });
+    _durationSub = widget.player.stream.duration.listen((Duration d) {
+      if (mounted) setState(() => _duration = d);
+    });
+  }
+
+  @override
+  void dispose() {
+    _positionSub?.cancel();
+    _durationSub?.cancel();
+    super.dispose();
+  }
+
+  static String _fmt(Duration d) {
+    final int total = d.inSeconds;
+    final int h = total ~/ 3600;
+    final int m = (total % 3600) ~/ 60;
+    final int s = total % 60;
+    final String mm = m.toString().padLeft(h > 0 ? 2 : 1, '0');
+    final String ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent = Theme.of(context).colorScheme.primary;
+    final double maxMs = math.max(1, _duration.inMilliseconds).toDouble();
+    final double value = (_dragging ?? _position.inMilliseconds.toDouble())
+        .clamp(0.0, maxMs);
+    final Duration shown = _dragging == null
+        ? _position
+        : Duration(milliseconds: _dragging!.round());
+    return Row(
+      children: <Widget>[
+        Text(
+          _fmt(shown),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            shadows: <Shadow>[Shadow(color: Colors.black, blurRadius: 4)],
+          ),
+        ),
+        Expanded(
+          child: RepaintBoundary(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2.5,
+                activeTrackColor: accent,
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.32),
+                thumbColor: accent,
+                overlayColor: accent.withValues(alpha: 0.18),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                trackShape: const RoundedRectSliderTrackShape(),
+              ),
+              child: Slider(
+                value: value,
+                max: maxMs,
+                onChangeStart: (double v) => setState(() => _dragging = v),
+                onChanged: (double v) => setState(() => _dragging = v),
+                onChangeEnd: (double v) {
+                  setState(() => _dragging = null);
+                  unawaited(
+                    widget.player.seek(Duration(milliseconds: v.round())),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        Text(
+          _fmt(_duration),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            shadows: <Shadow>[Shadow(color: Colors.black, blurRadius: 4)],
+          ),
+        ),
+      ],
+    );
+  }
+}

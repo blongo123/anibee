@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../app_chrome.dart';
 import '../models.dart';
 import '../player/mini_player.dart';
 import '../services/airplay_service.dart';
@@ -15,6 +17,7 @@ import '../theme.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/comments_section.dart';
 import '../widgets/episode_card.dart';
+import '../widgets/inline_player_controls.dart';
 import '../widgets/page_route.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
@@ -109,7 +112,12 @@ class _WatchScreenState extends State<WatchScreen> {
   StreamSubscription<void>? _airplayStartedSub;
   StreamSubscription<void>? _airplayClosedSub;
   StreamSubscription<String>? _airplayFailedSub;
+  StreamSubscription<void>? _airplayStartingSub;
   bool _tvPlaying = false;
+
+  /// 0.2.56: a TV was picked and the picture is on its way — the
+  /// picture shows a short "Connecting" state instead of nothing.
+  bool _tvConnecting = false;
   StreamSubscription<Duration>? _progressSub;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   late Episode _episode;
@@ -143,6 +151,9 @@ class _WatchScreenState extends State<WatchScreen> {
   @override
   void initState() {
     super.initState();
+    // 0.2.56: the episode page is one of the two places without the
+    // navigation bar (the other is the full-screen player).
+    AppChrome.instance.hideNav();
     _episode = widget.initialEpisode;
     _subDub = widget.subDub;
     _stream = widget.stream;
@@ -395,6 +406,7 @@ class _WatchScreenState extends State<WatchScreen> {
       widget.trailer.player.state.position,
       widget.trailer.player.state.duration,
     );
+    _airplayStartingSub?.cancel();
     _airplayStartedSub?.cancel();
     _airplayClosedSub?.cancel();
     _airplayFailedSub?.cancel();
@@ -402,6 +414,7 @@ class _WatchScreenState extends State<WatchScreen> {
     // hand-off rather than leaving a TV playing behind a mini window.
     unawaited(_airplay.stop());
     _handOffToMini();
+    AppChrome.instance.showNav();
     // Nobody else is left to clean up the player on this route.
     if (widget.ownsPlayer &&
         !identical(MiniPlayerController.instance.player, widget.trailer) &&
@@ -415,21 +428,31 @@ class _WatchScreenState extends State<WatchScreen> {
   /// (otherwise the sound would double), and it resumes when the TV
   /// stops — same episode, same second.
   void _bindAirPlay() {
+    // The receiver was picked: stop our own sound immediately so the
+    // TV is the only audio, and say what is happening.
+    _airplayStartingSub = AirPlayService.starting.listen((void _) {
+      if (!mounted) return;
+      setState(() => _tvConnecting = true);
+      unawaited(widget.trailer.player.pause());
+    });
     _airplayStartedSub = AirPlayService.started.listen((void _) {
       if (!mounted) return;
       _tvPlaying = true;
+      _tvConnecting = false;
       unawaited(widget.trailer.player.pause());
       setState(() {});
     });
     _airplayClosedSub = AirPlayService.closed.listen((void _) {
       if (!mounted || !_tvPlaying) return;
       _tvPlaying = false;
+      _tvConnecting = false;
       unawaited(widget.trailer.player.play());
       setState(() {});
     });
     _airplayFailedSub = AirPlayService.failed.listen((String message) {
       if (!mounted) return;
       _tvPlaying = false;
+      _tvConnecting = false;
       unawaited(widget.trailer.player.play());
       setState(() {});
       TopNotification.show(context, message);
@@ -443,7 +466,14 @@ class _WatchScreenState extends State<WatchScreen> {
     // window appears whenever an episode is loaded and has started.
     if (t.player.state.position <= Duration.zero) return;
     final MiniPlayerController mini = MiniPlayerController.instance;
-    if (identical(mini.player, t)) return;
+    if (identical(mini.player, t)) {
+      // 0.2.56: this page was opened FROM the box, so the controller
+      // still holds this player while the window is hidden. Returning
+      // here (the 0.2.55 behaviour) left the episode playing with no
+      // box, no pause and no close — give the box back instead.
+      mini.reshow();
+      return;
+    }
     _attachMini();
   }
 
@@ -621,7 +651,28 @@ class _WatchScreenState extends State<WatchScreen> {
                         const SizedBox(height: 16),
                         _buildTabs(isDark, primaryText),
                         const SizedBox(height: 14),
-                        _buildBody(isDark, primaryText),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 240),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeOutCubic,
+                          transitionBuilder:
+                              (Widget child, Animation<double> anim) {
+                                return FadeTransition(
+                                  opacity: anim,
+                                  child: SlideTransition(
+                                    position: Tween<Offset>(
+                                      begin: const Offset(0, 0.02),
+                                      end: Offset.zero,
+                                    ).animate(anim),
+                                    child: child,
+                                  ),
+                                );
+                              },
+                          child: KeyedSubtree(
+                            key: ValueKey<int>(_tab),
+                            child: _buildBody(isDark, primaryText),
+                          ),
+                        ),
                       ],
                     ),
             );
@@ -693,7 +744,20 @@ class _WatchScreenState extends State<WatchScreen> {
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.only(bottom: 28),
-                  children: <Widget>[_buildBody(isDark, primaryText)],
+                  children: <Widget>[
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 240),
+                      switchInCurve: Curves.easeOutCubic,
+                      transitionBuilder:
+                          (Widget child, Animation<double> anim) {
+                            return FadeTransition(opacity: anim, child: child);
+                          },
+                      child: KeyedSubtree(
+                        key: ValueKey<int>(_tab),
+                        child: _buildBody(isDark, primaryText),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -703,9 +767,220 @@ class _WatchScreenState extends State<WatchScreen> {
     );
   }
 
+  /// 0.2.56 — send this episode to a TV. The stream is registered
+  /// through the LAN relay first (the receiver loads the URL itself, so
+  /// it has to be an address the TV can reach) and the picker opens
+  /// bound to that player.
+  Future<void> _pickTv() async {
+    final ResolvedStream? stream = _stream;
+    if (stream == null) {
+      TopNotification.show(context, 'Still finding sources…', neutral: true);
+      return;
+    }
+    await _airplay.prepare(
+      url: stream.url,
+      headers: stream.headers,
+      language: widget.store.subtitleLanguage,
+      positionMs: widget.trailer.player.state.position.inMilliseconds,
+    );
+    if (!mounted) return;
+    final bool shown = await _airplay.showPicker();
+    if (!mounted) return;
+    if (!shown) {
+      TopNotification.show(context, 'AirPlay is not available on this device');
+    }
+  }
+
+  /// The gear on the inline player (0.2.56): speed, subtitles, audio and
+  /// the source — YouTube's episode settings, without leaving the page.
+  Future<void> _openPlayerSettings() async {
+    final Player player = widget.trailer.player;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setSheet) {
+            final Set<String> seen = <String>{};
+            final List<SubtitleTrack> tracks = <SubtitleTrack>[
+              for (final SubtitleTrack track in <SubtitleTrack>[
+                ...widget.trailer.streamSubtitles,
+                ...player.state.tracks.subtitle.where(
+                  (SubtitleTrack t) => t.id != 'no' && t.id != 'auto',
+                ),
+              ])
+                if (seen.add(
+                  (track.title ?? track.language ?? track.id).toLowerCase(),
+                ))
+                  track,
+            ];
+            final String currentId = player.state.track.subtitle.id;
+            final bool subsOff = currentId == 'no' || currentId == 'auto';
+            return Container(
+              decoration: BoxDecoration(
+                color: isDark ? AppTheme.cardDark : Colors.white,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(20),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.withValues(alpha: 0.4),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Episode settings',
+                        style: TextStyle(
+                          color: isDark ? Colors.white : Colors.black,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _sheetLabel('Speed'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          for (final double rate in const <double>[
+                            0.5,
+                            0.75,
+                            1,
+                            1.25,
+                            1.5,
+                            2,
+                          ])
+                            _SheetChip(
+                              label: rate == 1 ? 'Normal' : '${rate}x',
+                              selected: (player.state.rate - rate).abs() < 0.01,
+                              onTap: () async {
+                                await player.setRate(rate);
+                                if (context.mounted) setSheet(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _sheetLabel('Subtitles'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _SheetChip(
+                            label: 'Off',
+                            selected: subsOff,
+                            onTap: () async {
+                              await player.setSubtitleTrack(SubtitleTrack.no());
+                              if (context.mounted) setSheet(() {});
+                            },
+                          ),
+                          for (final SubtitleTrack track in tracks)
+                            _SheetChip(
+                              label: track.title ?? track.language ?? 'Subtitle',
+                              selected: !subsOff && track.id == currentId,
+                              onTap: () async {
+                                await player.setSubtitleTrack(track);
+                                if (context.mounted) setSheet(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _sheetLabel('Audio'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          for (final String lang in const <String>['Sub', 'Dub'])
+                            _SheetChip(
+                              label: lang,
+                              selected: _subDub == lang,
+                              onTap: () async {
+                                Navigator.of(sheetContext).pop();
+                                if (lang == _subDub) return;
+                                setState(() {
+                                  _subDub = lang;
+                                  _stream = null;
+                                });
+                                await widget.trailer.stop();
+                                if (!mounted) return;
+                                await _openInline();
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _sheetLabel('Source'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _SheetChip(
+                            label: 'Server · ${widget.store.preferredServer}',
+                            selected: false,
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              unawaited(_pickServer());
+                            },
+                          ),
+                          if (_debrid != null)
+                            _SheetChip(
+                              label: 'Debrid · $_debrid',
+                              selected: true,
+                              onTap: () {},
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _sheetLabel(String text) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          color:
+              isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.8,
+        ),
+      ),
+    );
+  }
+
   Widget _buildVideo(Color primaryText) {
     // 0.2.55: the picture itself answers a downward swipe (close this
     // page, keep playing in the box) — it no longer scrolls the page.
+    // 0.2.56: inside it, the picture behaves like YouTube's inline
+    // player — tap for the controls, pause, ±10 s, timeline, settings,
+    // full screen and AirPlay.
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onVerticalDragStart: (DragStartDetails _) => _videoDragDy = 0,
@@ -725,128 +1000,61 @@ class _WatchScreenState extends State<WatchScreen> {
         if (dy > 70 || (details.primaryVelocity ?? 0) > 700) _dismissToMini();
       },
       child: AspectRatio(
-      aspectRatio: 16 / 9,
-      child: ColoredBox(
-        color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            Video(
-              controller: widget.trailer.controller,
-              controls: NoVideoControls,
-              fit: BoxFit.contain,
-            ),
-            if (_resolving)
-              const Center(
-                child: SizedBox(
-                  width: 30,
-                  height: 30,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    color: Colors.white,
-                  ),
-                ),
-              )
-            else if (_error == null)
-              StreamBuilder<bool>(
-                stream: widget.trailer.player.stream.playing,
-                initialData: widget.trailer.player.state.playing,
-                builder: (BuildContext context, AsyncSnapshot<bool> snap) {
-                  final bool playing = snap.data ?? false;
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _togglePlay,
-                    child: playing
-                        ? const SizedBox.expand()
-                        : Center(
-                            child: Container(
-                              width: 66,
-                              height: 66,
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.5),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.play_arrow_rounded,
-                                color: Colors.white,
-                                size: 38,
-                              ),
+        aspectRatio: 16 / 9,
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              Video(
+                controller: widget.trailer.controller,
+                controls: NoVideoControls,
+                fit: BoxFit.contain,
+              ),
+              if (_error != null)
+                ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.75),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
                             ),
                           ),
-                  );
-                },
-              ),
-            if (_error != null)
-              ColoredBox(
-                color: Colors.black.withValues(alpha: 0.75),
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
+                          const SizedBox(height: 10),
+                          TextButton(
+                            onPressed: () => unawaited(_openInline()),
+                            child: const Text('Try again'),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextButton(
-                          onPressed: () => unawaited(_openInline()),
-                          child: const Text('Try again'),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
+                )
+              else
+                InlinePlayerControls(
+                  player: widget.trailer.player,
+                  onTogglePlay: _togglePlay,
+                  onFullscreen: () => unawaited(_openFullscreen()),
+                  onOpenSettings: () => unawaited(_openPlayerSettings()),
+                  onBack: () => Navigator.of(context).pop(),
+                  badge: _tvConnecting
+                      ? 'Connecting to TV…'
+                      : 'EP ${_episode.number}',
+                  onAirPlay: () => unawaited(_pickTv()),
+                  airPlayActive: _tvPlaying,
+                  loading: _resolving,
                 ),
-              ),
-            // Back (over the video, like the reference).
-            Positioned(
-              left: 4,
-              top: 4,
-              child: _GlassButton(
-                icon: Icons.arrow_back_rounded,
-                tooltip: 'Back',
-                onTap: () => Navigator.of(context).pop(),
-              ),
-            ),
-            Positioned(
-              right: 4,
-              top: 4,
-              child: _GlassButton(
-                icon: Icons.fullscreen_rounded,
-                tooltip: 'Full screen',
-                onTap: () => unawaited(_openFullscreen()),
-              ),
-            ),
-            Positioned(
-              left: 12,
-              bottom: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 3,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  'EP ${_episode.number}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -1409,40 +1617,6 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 }
 
-/// A translucent round button over the video (back / full screen).
-class _GlassButton extends StatelessWidget {
-  const _GlassButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Container(
-          width: 38,
-          height: 38,
-          margin: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.45),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(icon, color: Colors.white, size: 21),
-        ),
-      ),
-    );
-  }
-}
-
 /// The rounded action pills under the video ("Watching", "Dub",
 /// "Server", "Download").
 class _Pill extends StatelessWidget {
@@ -1586,6 +1760,53 @@ class _NextCardButton extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// One option in the episode settings sheet (0.2.56).
+class _SheetChip extends StatelessWidget {
+  const _SheetChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color accent = Theme.of(context).colorScheme.primary;
+    final Color bg = selected
+        ? accent
+        : (isDark ? AppTheme.cardDark2 : const Color(0xFFEFEFF4));
+    final Color fg = selected
+        ? Colors.white
+        : (isDark ? Colors.white : AppTheme.textPrimaryLight);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: fg,
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
       ),

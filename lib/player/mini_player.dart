@@ -73,7 +73,11 @@ class MiniPlayerController extends ChangeNotifier {
   double _scale = 1;
 
   TrailerPlayer? get player => _player;
-  bool get visible => _visible && _player != null;
+
+  /// 0.2.56: a player that was disposed while the box was hidden must
+  /// never leave a box on screen that cannot be opened or closed.
+  bool get visible =>
+      _visible && _player != null && !(_player?.isDisposed ?? true);
   String get title => _title;
   String get subtitle => _subtitle;
   double get x => _x;
@@ -244,6 +248,23 @@ class MiniPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 0.2.56 — THE DISAPPEARING BOX.
+  ///
+  /// Tapping the box hides it and opens the watch page around the same
+  /// player. When that page was then closed, the hand-off saw "the box
+  /// already has this player" and returned without ever making it
+  /// visible again: the episode kept playing (audio, progress, next
+  /// episode) with no picture, no pause and no close button anywhere.
+  /// The hand-off now calls this instead of giving up, so the box
+  /// always comes back to the page it belongs to.
+  void reshow() {
+    final TrailerPlayer? p = _player;
+    if (p == null || p.isDisposed) return;
+    _visible = true;
+    _nextUp = null;
+    notifyListeners();
+  }
+
   /// Opening the watch page for a DIFFERENT session: the mini window
   /// must not keep playing in the background.
   Future<void> closeIfOther(TrailerPlayer player) async {
@@ -292,6 +313,11 @@ class MiniPlayerController extends ChangeNotifier {
     _visible = false;
     notifyListeners();
     if (p == null) return;
+    // 0.2.56: let the frame that removes the box's Video widget run
+    // before the texture is torn down — stopping a player in the same
+    // tick its surface is unmounted is how a close used to leave the
+    // app with a dead picture.
+    await WidgetsBinding.instance.endOfFrame;
     if (store != null && anime != null && episode != null) {
       if (pos > Duration.zero) {
         await store.setResumeSeconds(

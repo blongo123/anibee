@@ -144,6 +144,25 @@ class AppServices {
   /// [anikage.lastError] /
   /// [animesama.lastError] / the debrid path
   /// carries the reason.
+  /// 0.2.56 — resolved-stream cache. Starting an episode used to run the
+  /// whole resolver chain again (search → embed → CDN, several HTTP
+  /// round-trips) even when the exact same stream had just been resolved
+  /// for the watch page, the mini box or a re-open. One result per
+  /// anime/episode/audio/source is kept for eight minutes — long enough
+  /// to cover the hand-offs, well short of any signed URL's lifetime.
+  static final Map<String, ({ResolvedStream stream, DateTime at})>
+      _streamCache = <String, ({ResolvedStream stream, DateTime at})>{};
+  static const Duration _streamCacheFor = Duration(minutes: 8);
+  static const int _streamCacheMax = 40;
+
+  static String _streamKey({
+    required Anime anime,
+    required int episode,
+    required String subDub,
+    required String server,
+  }) =>
+      '${anime.anilistId ?? anime.id}|$episode|$subDub|$server';
+
   Future<ResolvedStream?> resolveEpisode({
     required Anime anime,
     required int episode,
@@ -175,6 +194,45 @@ class AppServices {
       );
     }
     final String chosen = server ?? store.preferredServer;
+    final String cacheKey = _streamKey(
+      anime: anime,
+      episode: episode,
+      subDub: subDub,
+      server: chosen,
+    );
+    final ({ResolvedStream stream, DateTime at})? cached =
+        _streamCache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < _streamCacheFor) {
+      return cached.stream;
+    }
+    final ResolvedStream? stream = await _resolveFromSources(
+      chosen: chosen,
+      anime: anime,
+      episode: episode,
+      subDub: subDub,
+      store: store,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+    if (stream != null) {
+      if (_streamCache.length >= _streamCacheMax) _streamCache.clear();
+      _streamCache[cacheKey] = (stream: stream, at: DateTime.now());
+    }
+    return stream;
+  }
+
+  /// The live resolver chain behind [resolveEpisode]; results are cached
+  /// by the caller.
+  Future<ResolvedStream?> _resolveFromSources({
+    required String chosen,
+    required Anime anime,
+    required int episode,
+    required String subDub,
+    required SettingsStore store,
+    void Function(String status)? onProgress,
+    bool Function()? isCancelled,
+  }) {
     if (chosen == 'Anime-Sama') {
       return animesama.resolve(
         anime: anime,

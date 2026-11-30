@@ -21,7 +21,7 @@ import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/watch_screen.dart';
 import 'widgets/adaptive.dart';
-import 'widgets/glass_nav.dart';
+import 'app_chrome.dart';
 import 'widgets/page_route.dart';
 
 /// Root tab shell: 4 tabs under the liquid-glass nav pill.
@@ -50,7 +50,6 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  int _tab = 0;
 
   @override
   void initState() {
@@ -294,124 +293,75 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color accent = Theme.of(context).colorScheme.primary;
-
-    final Widget tabs = IndexedStack(
-            index: _tab,
-            children: <Widget>[
-              _TabFade(
-                active: _tab == 0,
-                child: HomeScreen(
-                  store: widget.store,
-                  anilist: widget.services.anilist,
-                  services: widget.services,
-                  airing: widget.services.airing,
-                  airingNotifications: widget.services.airingNotifications,
-                  onOpenAnime: _openAnime,
-                  onWatchNow: (Anime anime) =>
-                      _openAnime(anime, autoPlay: true),
-                ),
-              ),
-              _TabFade(
-                active: _tab == 1,
-                child: SearchScreen(
-                  onOpenAnime: _openAnime,
-                  anilist: widget.services.anilist,
-                  store: widget.store,
-                ),
-              ),
-              _TabFade(
-                active: _tab == 2,
-                child: CollectionScreen(
-                  store: widget.store,
-                  services: widget.services,
-                  onOpenAnime: _openAnime,
-                  onBrowse: () => setState(() => _tab = 1),
-                ),
-              ),
-              _TabFade(
-                active: _tab == 3,
-                child: DownloadsScreen(
-                  store: widget.store,
-                  services: widget.services,
-                  onPlayDownload: _playOffline,
-                  embedded: true,
-                ),
-              ),
-              _TabFade(
-                active: _tab == 4,
-                child: SettingsScreen(
-                  store: widget.store,
-                  configService: widget.configService,
-                  services: widget.services,
-                  onPlayDownload: _playOffline,
-                ),
-              ),
-            ],
-          );
-
-    // 0.2.34: tablet / wide-screen layout — the five destinations move
-    // to a side rail on the left and the tab content sits centred in a
-    // readable column, instead of the phone's bottom pill with content
-    // running edge to edge. Portrait AND landscape use the same rule
-    // (it is driven by width, so a phone held sideways keeps the pill).
-    // 0.2.48: ONE floating nav bar for phone AND tablet (YouTube-style)
-    // — the tablet keeps its capped, centred content but gets the same
-    // pill floating above it instead of the old left rail.
-    final bool wide = isWideScreen(context);
-
-    return Scaffold(
-      body: Stack(
-        children: <Widget>[
-          if (wide) ContentFrame(maxWidth: 1000, child: tabs) else tabs,
-          // 0.2.16: hide the nav pill entirely while the keyboard is
-          // open. The Scaffold resizes for the keyboard, so the
-          // bottom-Positioned pill used to ride up and sit ON TOP of
-          // the Search results, overlapping the poster grid and
-          // hiding titles (user 2026-11-24 01:51, Search screenshot
-          // with the keyboard open). `viewInsets.bottom > 0` is the
-          // keyboard signal; the pill returns the moment it closes.
-          // Covers both nav styles and all 5 tabs — the pill is the
-          // only thing hidden, tab state is untouched.
-          if (MediaQuery.of(context).viewInsets.bottom <= 0)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: wide ? 24 : 20,
-              // ListenableBuilder so the pill restyles the moment the
-              // Navigation Style or colour is tapped in Settings.
-              child: Center(
-                child: ConstrainedBox(
-                  // A tablet does not get a 1000 pt-wide pill: it stays a
-                  // comfortable YouTube-sized bar in the middle.
-                  constraints: BoxConstraints(
-                    maxWidth: wide ? 620 : double.infinity,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: ListenableBuilder(
-                      listenable: widget.store,
-                      builder: (BuildContext context, Widget? _) => GlassNavBar(
-                        currentIndex: _tab,
-                        onTap: (int i) => setState(() => _tab = i),
-                        accent: accent,
-                        isDark: isDark,
-                        navStyle: widget.store.navStyle,
-                        navTint: widget.store.navTint,
-                        // Signed in: the last tab is your face, and it
-                        // opens the profile page.
-                        avatarUrl:
-                            widget.store.anilistAvatarUrl ??
-                            widget.store.malAvatarUrl,
-                      ),
-                    ),
-                  ),
-                ),
+    // 0.2.56: the selected tab lives in AppChrome, because the
+    // navigation bar is now drawn above every route instead of inside
+    // this shell (see lib/app_chrome.dart).
+    return ListenableBuilder(
+      listenable: AppChrome.instance,
+      builder: (BuildContext context, Widget? _) {
+        final int tab = AppChrome.instance.tab;
+        final Widget tabs = IndexedStack(
+          index: tab,
+          children: <Widget>[
+            _TabFade(
+              active: tab == 0,
+              child: HomeScreen(
+                store: widget.store,
+                anilist: widget.services.anilist,
+                services: widget.services,
+                airing: widget.services.airing,
+                airingNotifications: widget.services.airingNotifications,
+                onOpenAnime: _openAnime,
+                onWatchNow: (Anime anime) => _openAnime(anime, autoPlay: true),
               ),
             ),
-        ],
-      ),
+            _TabFade(
+              active: tab == 1,
+              child: SearchScreen(
+                onOpenAnime: _openAnime,
+                anilist: widget.services.anilist,
+                store: widget.store,
+              ),
+            ),
+            _TabFade(
+              active: tab == 2,
+              child: CollectionScreen(
+                store: widget.store,
+                services: widget.services,
+                onOpenAnime: _openAnime,
+                onBrowse: () => AppChrome.instance.setTab(1),
+              ),
+            ),
+            _TabFade(
+              active: tab == 3,
+              child: DownloadsScreen(
+                store: widget.store,
+                services: widget.services,
+                onPlayDownload: _playOffline,
+                embedded: true,
+              ),
+            ),
+            _TabFade(
+              active: tab == 4,
+              child: SettingsScreen(
+                store: widget.store,
+                configService: widget.configService,
+                services: widget.services,
+                onPlayDownload: _playOffline,
+              ),
+            ),
+          ],
+        );
+
+        // 0.2.34: tablet / wide-screen layout — the tab content sits
+        // centred in a readable column. The floating pill is the same
+        // on phone and tablet (YouTube-style) and is drawn by
+        // GlobalNavBar, not here.
+        final bool wide = isWideScreen(context);
+        return Scaffold(
+          body: wide ? ContentFrame(maxWidth: 1000, child: tabs) : tabs,
+        );
+      },
     );
   }
 }

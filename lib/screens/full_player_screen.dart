@@ -6,6 +6,8 @@ import 'dart:ui';
 import 'package:anibee_mpv_pip/anibee_mpv_pip.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../app_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -588,6 +590,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   @override
   void initState() {
     super.initState();
+    // 0.2.56: no navigation bar in full screen.
+    AppChrome.instance.hideNav();
     // 0.2.47: the full player owns the picture again. A mini window
     // of ANOTHER session must not keep playing behind it.
     unawaited(MiniPlayerController.instance.closeIfOther(widget.trailer));
@@ -691,6 +695,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       DeviceOrientation.portraitUp,
     ]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    // 0.2.56: back to the normal chrome once the player is gone.
+    AppChrome.instance.showNav();
     super.dispose();
   }
 
