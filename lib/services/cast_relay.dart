@@ -809,9 +809,13 @@ class CastRelay {
     upstream.headers.forEach((String name, List<String> values) {
       final String lower = name.toLowerCase();
       if (hopByHop.contains(lower)) return;
-      if (lower == 'content-length') {
-        final int? length = int.tryParse(values.first);
-        if (length != null) response.contentLength = length;
+      // 0.2.60: NEVER forward a length or an encoding. Dart's
+      // HttpClient decompresses gzip for us, so an upstream
+      // `Content-Length` describes bytes we no longer send and an
+      // upstream `Content-Encoding: gzip` labels them wrongly — the
+      // TV read a truncated/garbled segment and froze a few seconds
+      // into the episode. The body is streamed chunked instead.
+      if (lower == 'content-length' || lower == 'content-encoding') {
         return;
       }
       for (final String value in values) {
@@ -857,6 +861,9 @@ class CastRelay {
     final HttpClient client = _client!;
     final HttpClientRequest req = await client.getUrl(target);
     req.headers.set('Referer', _referer);
+    // 0.2.60: ask for the bytes as they are. Compressed segments are
+    // what made the relay's lengths disagree with the bytes it sent.
+    req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     // 0.2.53: the full header set the source asks for (User-Agent
     // included) — the AirPlay hand-off passes the stream's own
     // headers here. Empty for Cast, which only ever needed Referer.

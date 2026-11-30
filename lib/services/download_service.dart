@@ -429,6 +429,19 @@ class DownloadService {
   /// Prune stale download state left by the M1 simulation (rows that
   /// claim 'downloaded'/'downloading' but have no record and no file
   /// on disk). Runs once at app start — those rows could never play.
+  /// 0.2.60: a row left 'downloading' when the app was killed is a lie
+  /// — no loop is running for it any more. Mark it paused so the launch
+  /// resume (AppServices.resumeDownloads) can pick it up.
+  Future<void> markInterrupted(SettingsStore store) async {
+    final List<String> stale = store.downloadStatus.entries
+        .where((MapEntry<String, String> e) => e.value == 'downloading')
+        .map((MapEntry<String, String> e) => e.key)
+        .toList();
+    for (final String key in stale) {
+      await store.setDownloadStatus(key, 'paused');
+    }
+  }
+
   Future<void> pruneStale(SettingsStore store) async {
     for (final String key in store.downloadStatus.keys.toList()) {
       final String? status = store.downloadStatus[key];

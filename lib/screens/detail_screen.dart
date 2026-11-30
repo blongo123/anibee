@@ -897,6 +897,37 @@ class _DetailScreenState extends State<DetailScreen> {
     }
   }
 
+  /// 0.2.60: queue every episode of this season that is not on disk.
+  /// Each one resolves + downloads through the normal downloader, so a
+  /// killed app resumes the queue on the next launch.
+  Future<void> _downloadSeason() async {
+    final List<Episode> todo = _episodes
+        .where(
+          (Episode e) =>
+              _store.downloadStatus['${_anime.id}:${e.number}'] != 'downloaded',
+        )
+        .toList();
+    if (todo.isEmpty) {
+      TopNotification.show(
+        context,
+        'This season is already downloaded.',
+        neutral: true,
+      );
+      return;
+    }
+    TopNotification.show(
+      context,
+      'Queued ${todo.length} episodes — they keep downloading in the background.',
+      success: true,
+    );
+    await _services.downloadSeason(
+      anime: _anime,
+      episodes: todo,
+      store: _store,
+      subDub: _subDub,
+    );
+  }
+
   /// Real download (0.2.5): resolve the episode's stream, then hand
   /// it to the app-lifetime DownloadService — a real HLS/file download
   /// with resume, not the old timer animation. Tapping again cancels
@@ -1938,6 +1969,41 @@ class _DetailScreenState extends State<DetailScreen> {
                         Reicon.outline.chevronDown,
                         size: 15,
                         color: c.secondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // 0.2.60: whole season in one tap — offline that survives
+              // a plane, not just a lucky cache.
+              InkWell(
+                onTap: _downloadSeason,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      ReiconIcon(
+                        Reicon.outline.download,
+                        size: 17,
+                        color: accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Season',
+                        style: TextStyle(
+                          color: c.primary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ],
                   ),

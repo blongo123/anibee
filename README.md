@@ -136,26 +136,26 @@ raw URL would 404 without auth).
 
 ## What's next
 
-0.2.x has the watching part where it should be: any show, any server,
-full-screen, on the TV, in the corner of another screen. The next
-milestone is about never losing your place and never waiting on a spinner.
+The watching part is settled: any show, any server, full-screen, on the TV,
+in the corner of another screen, offline, and with your place kept on both
+the phone and AniList. What is left is the comfort around it.
 
-1. **Offline that actually works.** Season-at-once download queue,
-   surviving an app kill, and playing straight off disk with an "Offline"
-   badge when the network is gone. Downloads exist today; they need to be
-   the thing you trust on a plane.
-2. **Progress that syncs itself.** Push the episode and timestamp to
-   AniList the moment an episode ends, pull lists and progress on launch,
-   and settle conflicts with "farthest wins" so two devices can never
-   rewind each other.
-3. **Failover you never see.** If a stream stalls for more than a few
-   seconds mid-episode, switch to the next server silently and land on the
-   same timestamp. No dialog, no lost scene.
-4. **Alerts that open the episode.** Airing notifications should deep-link
-   to the watch screen with the new episode queued, not just announce it.
-5. **A real Up-next queue.** Remember where you stopped per series and
-   offer the next three episodes, YouTube-style, instead of only the one
-   that follows.
+1. **Smart downloads.** Put the next two unwatched episodes of the shows
+   you follow on the phone overnight, on Wi-Fi only, and delete each one
+   after you watch it. Downloads become something that happens to you
+   instead of something you plan.
+2. **Skip intro, everywhere.** Auto-skip openings with AniSkip where it
+   has data and with chapter marks where providers ship them, plus a
+   single "auto-skip" switch that both players and AirPlay respect.
+3. **Watch stats.** Episodes, hours and a streak, built from the history
+   the app already keeps — a small "this month" card on Home, not a
+   separate app.
+4. **Subtitles you can actually tune.** Search for a subtitle in another
+   language, then remember size, background and font per show — on the
+   phone, in the full player, and on the TV.
+5. **Hand-off both ways.** Coming back from the TV should put the phone on
+   the exact second the TV stopped, with a "Play on TV" row in Continue
+   Watching instead of hiding it behind the picker.
 
 Stretch: a tvOS companion that uses the same LAN relay, so the phone hands
 the episode to the TV and stops being the screen.

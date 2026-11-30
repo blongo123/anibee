@@ -383,6 +383,52 @@ class SettingsStore extends ChangeNotifier {
   /// 0.2.5: real files — see DownloadService + [downloadRecords].
   /// 'downloaded' with no record = pre-0.2.5 simulation, pruned.
   Map<String, String> downloadStatus = <String, String>{};
+
+  /// 0.2.60: the farthest episode already pushed to AniList for one
+  /// title. Progress only ever moves FORWARD, so a second device can
+  /// never rewind this one and a re-watch never re-sends an old number.
+  Map<int, int> syncedProgress = <int, int>{};
+
+  int syncedEpisodeFor(int anilistId) => syncedProgress[anilistId] ?? 0;
+
+  Future<void> setSyncedEpisode(int anilistId, int episode) async {
+    if (episode <= syncedEpisodeFor(anilistId)) return;
+    syncedProgress[anilistId] = episode;
+    await _save('synced_progress', jsonEncode(syncedProgress));
+    notifyListeners();
+  }
+
+  /// 0.2.60: the remote list is AHEAD of this phone — move the local
+  /// Continue Watching entry forward (never backward) so the app opens
+  /// where the other device actually is.
+  Future<void> advanceHistoryTo(Anime anime, int episode) async {
+    final String key = keyFor(anime);
+    if (episode <= 0) return;
+    if (watchHistory.isEmpty) return;
+    final int index = watchHistory.indexWhere((WatchEntry e) => e.key == key);
+    if (index < 0) return;
+    final WatchEntry old = watchHistory[index];
+    if (old.episode >= episode) return;
+    watchHistory[index] = WatchEntry(
+      key: old.key,
+      animeId: old.animeId,
+      anilistId: old.anilistId,
+      title: old.title,
+      posterUrl: old.posterUrl,
+      episodeCount: old.episodeCount,
+      year: old.year,
+      rating: old.rating,
+      genres: old.genres,
+      synopsis: old.synopsis,
+      seasonNumber: old.seasonNumber,
+      episode: episode,
+      positionSeconds: 0,
+      durationSeconds: old.durationSeconds,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveWatchHistory();
+    notifyListeners();
+  }
   Map<String, double> downloadProgress = <String, double>{};
 
   // --- Debrid (M2: keys in secure storage; verified with a real
@@ -609,6 +655,19 @@ class SettingsStore extends ChangeNotifier {
         );
       } catch (_) {
         downloadStatus = <String, String>{};
+      }
+    }
+    final String? syncedProgressJson = _prefs.getString('synced_progress');
+    if (syncedProgressJson != null) {
+      try {
+        final Map<String, dynamic> decoded =
+            jsonDecode(syncedProgressJson) as Map<String, dynamic>;
+        syncedProgress = decoded.map(
+          (String k, dynamic v) =>
+              MapEntry(int.tryParse(k) ?? 0, (v as num).toInt()),
+        )..remove(0);
+      } catch (_) {
+        syncedProgress = <int, int>{};
       }
     }
     final String? dlProgressJson = _prefs.getString('download_progress');
@@ -976,6 +1035,13 @@ class SettingsStore extends ChangeNotifier {
     required double durationSeconds,
   }) async {
     final String key = keyFor(anime);
+    // 0.2.60: farthest wins. Re-watching EP 3 after EP 9 must not make
+    // the app forget EP 9 (the old row was simply replaced).
+    final int furthest = watchHistory
+        .where((WatchEntry e) => e.key == key)
+        .map((WatchEntry e) => e.episode)
+        .fold<int>(0, (int a, int b) => a > b ? a : b);
+    final bool keepFurther = furthest > episode;
     watchHistory.removeWhere((WatchEntry e) => e.key == key);
     watchHistory.insert(
       0,
@@ -991,8 +1057,8 @@ class SettingsStore extends ChangeNotifier {
         genres: anime.genres,
         synopsis: anime.synopsis,
         seasonNumber: anime.seasonNumber,
-        episode: episode,
-        positionSeconds: positionSeconds,
+        episode: keepFurther ? furthest : episode,
+        positionSeconds: keepFurther ? 0 : positionSeconds,
         durationSeconds: durationSeconds,
         updatedAt: DateTime.now().millisecondsSinceEpoch,
       ),

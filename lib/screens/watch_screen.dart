@@ -135,6 +135,12 @@ class _WatchScreenState extends State<WatchScreen> {
   /// with autoplay OFF; Close puts the page back and the episode list
   /// is right there.
   StreamSubscription<bool>? _completedSub;
+  // 0.2.60: mid-episode failover (see _failover).
+  StreamSubscription<bool>? _stallSub;
+  Timer? _stallTimer;
+  bool _failoverBusy = false;
+  int _failoverTries = 0;
+  String _server = 'Miruro';
   bool _endCard = false;
 
   /// 0.2.55: how far the finger has dragged down on the video (the
@@ -157,7 +163,9 @@ class _WatchScreenState extends State<WatchScreen> {
     _episode = widget.initialEpisode;
     _subDub = widget.subDub;
     _stream = widget.stream;
+    _server = widget.store.preferredServer;
     _bindAirPlay();
+    _watchStalls();
     _watchProgress();
     _completedSub = widget.trailer.player.stream.completed.listen(
       _onCompleted,
@@ -198,7 +206,7 @@ class _WatchScreenState extends State<WatchScreen> {
         subDub: _subDub,
         store: widget.store,
         debrid: _debrid,
-        server: widget.store.preferredServer,
+        server: _server,
       );
       if (!mounted) return;
       if (fresh == null) {
@@ -279,6 +287,74 @@ class _WatchScreenState extends State<WatchScreen> {
         durationSeconds: dur.inSeconds.toDouble(),
       ),
     );
+  }
+
+  /// 0.2.60: invisible failover. If the picture sits on the spinner
+  /// for 12 s, the same episode is re-resolved from the next provider
+  /// and resumed at the same second — the viewer sees a short wait, not
+  /// a dead screen. Two tries per page.
+  void _watchStalls() {
+    _stallSub?.cancel();
+    _stallSub =
+        widget.trailer.player.stream.buffering.listen((bool buffering) {
+      if (!buffering) {
+        _stallTimer?.cancel();
+        _stallTimer = null;
+        return;
+      }
+      if (_stallTimer != null) return;
+      _stallTimer = Timer(const Duration(seconds: 12), () {
+        _stallTimer = null;
+        unawaited(_failover());
+      });
+    });
+  }
+
+  Future<void> _failover() async {
+    if (!mounted || _failoverBusy) return;
+    final Duration at = widget.trailer.player.state.position;
+    if (at < const Duration(seconds: 10)) return;
+    if (_failoverTries >= 2) return;
+    _failoverBusy = true;
+    _failoverTries++;
+    try {
+      final List<String> names = defaultSources()
+          .where((ProviderSource s) => s.enabled)
+          .map((ProviderSource s) => s.name)
+          .toList();
+      if (names.isEmpty) return;
+      final int index = names.indexOf(_server);
+      final String next = names[(index + 1) % names.length];
+      if (next == _server) return;
+      final ResolvedStream? stream = await widget.services.resolveEpisode(
+        anime: widget.anime,
+        episode: _episode.number,
+        subDub: _subDub,
+        store: widget.store,
+        debrid: _debrid,
+        server: next,
+      );
+      if (stream == null || !mounted) return;
+      _server = next;
+      _stream = stream;
+      setState(() {});
+      await widget.trailer.loadStream(
+        stream,
+        muted: false,
+        subtitleLanguage: _storeSubtitleLanguage,
+        startAt: at,
+      );
+      if (!mounted) return;
+      TopNotification.show(
+        context,
+        'Switched to $next — same spot.',
+        success: true,
+      );
+    } catch (_) {
+      // Every provider failed: the existing retry UI takes over.
+    } finally {
+      _failoverBusy = false;
+    }
   }
 
   /// Saved resume spot for this episode (0 = start from the top).
@@ -400,6 +476,8 @@ class _WatchScreenState extends State<WatchScreen> {
   void dispose() {
     _progressSub?.cancel();
     _completedSub?.cancel();
+    _stallSub?.cancel();
+    _stallTimer?.cancel();
     _scroll.dispose();
     // Last save: whatever the user was at when they left.
     _saveSpot(
@@ -549,7 +627,8 @@ class _WatchScreenState extends State<WatchScreen> {
           resolver: widget.services.miruro,
           anilist: widget.services.anilist,
           downloads: widget.services.downloads,
-          onServerChanged: widget.onServerChanged,
+            onServerChanged: widget.onServerChanged,
+          onFailover: _failover,
           onEpisodeChanged: (Episode episode) {
             widget.onEpisodeChanged?.call(episode);
             if (mounted) setState(() => _episode = episode);
@@ -1073,8 +1152,18 @@ class _WatchScreenState extends State<WatchScreen> {
   /// 0.2.52: an episode finished. With autoplay off the page offers
   /// the next one (YouTube's card) instead of silently stopping.
   /// Autoplay on stays the full player's job.
+  /// 0.2.60: progress that syncs itself. The moment an episode ends,
+  /// the episode number goes to AniList (farthest wins), so the other
+  /// device picks the series up where this one left it.
   void _onCompleted(bool done) {
     if (!done || !mounted) return;
+    unawaited(
+      widget.services.pushEpisodeProgress(
+        store: widget.store,
+        anime: widget.anime,
+        episode: _episode.number,
+      ),
+    );
     if (widget.store.autoplayNext) return;
     if (_nextEpisode() == null) return;
     setState(() => _endCard = true);

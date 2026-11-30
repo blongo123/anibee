@@ -133,6 +133,7 @@ class FullPlayerScreen extends StatefulWidget {
     this.downloads,
     this.castService,
     this.castRelay,
+    this.onFailover,
   });
 
   final TrailerPlayer trailer;
@@ -165,6 +166,11 @@ class FullPlayerScreen extends StatefulWidget {
 
   /// Resolve the stream for a newly selected episode (M2).
   final Future<ResolvedStream?> Function(Episode episode)? onResolveEpisode;
+
+  /// 0.2.60: mid-episode failover. When the stream stalls for too long
+  /// the watch page re-resolves the SAME episode from the next provider
+  /// and seeks back to this spot; the player only reports the stall.
+  final Future<void> Function()? onFailover;
 
   /// Miruro resolver (shared with Detail) — used to fetch English
   /// subtitles when the playing stream has none. Created on the spot
@@ -266,6 +272,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   double _rate = 1.0;
 
   StreamSubscription<Duration>? _positionSub;
+  // 0.2.60: mid-episode failover bookkeeping.
+  StreamSubscription<bool>? _stallSub;
+  Timer? _stallTimer;
+  int _failoverTries = 0;
   // 0.2.9: the AniSkip fetch is deferred until the real duration is
   // known — this subscription retries it the moment the duration
   // arrives, instead of waiting for the next position tick (which
@@ -656,14 +666,99 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _completedSub = _player.stream.completed.listen((bool done) {
       if (done) _onPlaybackCompleted();
     });
+    _watchForStalls();
     _scheduleHide();
     // 0.2.4: real AniSkip data for the first episode (best-effort,
     // silent — no data simply means no Skip button).
     unawaited(_loadSkipTimes(_currentEpisode));
   }
 
+  /// 0.2.60: "invisible failover". A stream that buffers for 12 s with
+  /// the picture stuck asks the watch page for another provider at the
+  /// same spot, twice at most per episode — never a spinner forever.
+  /// 0.2.60: the next three episodes, right where the episode list
+  /// opens — one tap continues the series without hunting for the
+  /// number you stopped on.
+  Widget _upNextStrip() {
+    final List<Episode> sorted = List<Episode>.of(widget.episodes)
+      ..sort((Episode a, Episode b) => a.number.compareTo(b.number));
+    final List<Episode> next = sorted
+        .where((Episode e) => e.number > _currentEpisode.number)
+        .take(3)
+        .toList();
+    if (next.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 2),
+      child: Row(
+        children: <Widget>[
+          const Text(
+            'UP NEXT',
+            style: TextStyle(
+              color: Colors.white54,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(width: 8),
+          for (final Episode e in next)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: GestureDetector(
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _selectEpisode(e);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white12,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    'EP ${e.number}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _watchForStalls() {
+    _stallSub?.cancel();
+    _stallSub = _player.stream.buffering.listen((bool buffering) {
+      if (!buffering) {
+        _stallTimer?.cancel();
+        _stallTimer = null;
+        return;
+      }
+      if (_stallTimer != null) return;
+      _stallTimer = Timer(const Duration(seconds: 12), () {
+        _stallTimer = null;
+        final Future<void> Function()? failover = widget.onFailover;
+        if (failover == null) return;
+        if (_failoverTries >= 2) return;
+        if (_player.state.position < const Duration(seconds: 10)) return;
+        _failoverTries++;
+        unawaited(failover());
+      });
+    });
+  }
+
   @override
   void dispose() {
+    _stallTimer?.cancel();
+    _stallSub?.cancel();
     unawaited(_airplay.stop());
     WidgetsBinding.instance.removeObserver(this);
     _positionSub?.cancel();
@@ -903,18 +998,24 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     if (_completedPushEpisode == episode.number) return;
     _completedPushEpisode = episode.number;
     final Anime anime = widget.anime;
-    if (_store.anilistConnected && anime.anilistId != null) {
+    final int? anilistId = anime.anilistId;
+    if (_store.anilistConnected && anilistId != null) {
       final bool isLast =
           anime.episodeCount > 0 && episode.number >= anime.episodeCount;
-      try {
-        await widget.anilist?.saveListEntry(
-          _store.anilistToken!,
-          anime.anilistId!,
-          isLast ? 'COMPLETED' : 'CURRENT',
-          progress: episode.number,
-        );
-      } catch (_) {
-        // Best-effort: a failed push never breaks playback.
+      // 0.2.60: farthest wins — never send a number that is behind
+      // what another device (or an earlier session) already pushed.
+      if (episode.number > _store.syncedEpisodeFor(anilistId) || isLast) {
+        try {
+          final bool ok = await widget.anilist!.saveListEntry(
+            _store.anilistToken!,
+            anilistId,
+            isLast ? 'COMPLETED' : 'CURRENT',
+            progress: episode.number,
+          );
+          if (ok) await _store.setSyncedEpisode(anilistId, episode.number);
+        } catch (_) {
+          // Best-effort: a failed push never breaks playback.
+        }
       }
       await _store.markProgress(anime, episode.number);
     }
@@ -3815,6 +3916,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     ),
                   ),
                 ),
+                _upNextStrip(),
                 Flexible(
                   child: showCards
                       ? Theme(

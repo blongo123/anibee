@@ -5,13 +5,40 @@ import 'package:media_kit/media_kit.dart';
 
 import 'app_chrome.dart';
 import 'app_shell.dart';
+import 'models.dart';
+import 'screens/detail_screen.dart';
 import 'player/mini_player.dart';
 import 'screens/lock_screen.dart';
 import 'services/app_services.dart';
 import 'services/provider_config.dart';
 import 'settings_store.dart';
 import 'theme.dart';
+import 'widgets/page_route.dart';
 import 'widgets/splash_view.dart';
+
+/// 0.2.60: an airing alert carries `airing:<anilistId>`. Tapping it
+/// resolves that id and opens the title's page, so the notification is
+/// a door into the episode instead of a dead end.
+Future<void> openAiringAlert({
+  required AppServices services,
+  required SettingsStore store,
+  required String payload,
+}) async {
+  const String prefix = 'airing:';
+  if (!payload.startsWith(prefix)) return;
+  final int? id = int.tryParse(payload.substring(prefix.length).trim());
+  if (id == null) return;
+  final Anime? anime = await services.anilist.mediaById(id);
+  if (anime == null) return;
+  final NavigatorState? nav = AppChrome.instance.navigatorKey.currentState;
+  if (nav == null) return;
+  await nav.push(
+    SmoothPageRoute<void>(
+      builder: (BuildContext context) =>
+          DetailScreen(anime: anime, store: store, services: services),
+    ),
+  );
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,7 +57,11 @@ void main() async {
   // (permission is asked once at first use from the Home airing
   // section). A failed init must never block launch.
   try {
-    await services.airingNotifications.init();
+    await services.airingNotifications.init(
+      onTap: (String payload) => unawaited(
+        openAiringAlert(services: services, store: store, payload: payload),
+      ),
+    );
   } catch (_) {
     // Notifications are best-effort.
   }
@@ -38,6 +69,12 @@ void main() async {
   // claim 'downloaded' but no file was ever saved — tapping them
   // did nothing). Real records + files are untouched.
   await services.downloads.pruneStale(store);
+  // 0.2.60: a killed app left downloads "downloading" — mark them
+  // paused, then resume them (and pull AniList progress) in the
+  // background so launch is never blocked.
+  await services.downloads.markInterrupted(store);
+  unawaited(services.resumeDownloads(store));
+  unawaited(services.pullProgress(store));
   runApp(
     AniBeeApp(store: store, configService: configService, services: services),
   );

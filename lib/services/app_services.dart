@@ -263,6 +263,135 @@ class AppServices {
     );
   }
 
+  /// 0.2.60: push the episode the viewer just FINISHED to AniList, the
+  /// moment it ends — not on the next Collection open. Farthest wins:
+  /// a number that is not ahead of what was already pushed is ignored.
+  Future<void> pushEpisodeProgress({
+    required SettingsStore store,
+    required Anime anime,
+    required int episode,
+  }) async {
+    final int? id = anime.anilistId;
+    if (!store.anilistConnected || id == null || episode <= 0) return;
+    if (episode <= store.syncedEpisodeFor(id)) return;
+    await pushListStatus(
+      store: store,
+      anime: anime,
+      status: 'watching',
+      progress: episode,
+    );
+    await store.setSyncedEpisode(id, episode);
+  }
+
+  /// Pull the AniList list on launch: any title whose remote progress is
+  /// AHEAD moves this phone's Continue Watching forward, so two devices
+  /// never rewind each other.
+  Future<void> pullProgress(SettingsStore store) async {
+    final String? token = store.anilistToken;
+    if (token == null || token.isEmpty) return;
+    try {
+      final List<AnilistListEntry> entries = await anilist.fetchUserList(
+        token,
+      );
+      for (final AnilistListEntry entry in entries) {
+        final int? id = entry.anime.anilistId;
+        if (id == null || entry.progress <= 0) continue;
+        await store.setSyncedEpisode(id, entry.progress);
+        await store.advanceHistoryTo(entry.anime, entry.progress);
+      }
+    } catch (_) {
+      // Offline / signed out: the local list is already the truth.
+    }
+  }
+
+  /// 0.2.60: download a whole season in one tap. Episodes that are
+  /// already on disk are skipped; each one resolves and queues through
+  /// the normal downloader, so a killed app resumes where it stopped.
+  Future<void> downloadSeason({
+    required Anime anime,
+    required List<Episode> episodes,
+    required SettingsStore store,
+    String subDub = 'Sub',
+    void Function(int done, int total)? onProgress,
+  }) async {
+    int done = 0;
+    for (final Episode episode in episodes) {
+      final String key = '${anime.id}:${episode.number}';
+      if (store.downloadStatus[key] == 'downloaded') {
+        done++;
+        onProgress?.call(done, episodes.length);
+        continue;
+      }
+      final ResolvedStream? stream = await resolveEpisode(
+        anime: anime,
+        episode: episode.number,
+        subDub: subDub,
+        store: store,
+      );
+      if (stream == null) continue;
+      await downloads.startDownload(
+        anime: anime,
+        episode: episode,
+        stream: stream,
+        store: store,
+      );
+      done++;
+      onProgress?.call(done, episodes.length);
+    }
+  }
+
+  /// 0.2.60: downloads interrupted by an app kill are marked 'paused' in
+  /// main(); this picks them back up, rebuilding the title from the
+  /// saved download record (files already fetched are reused).
+  Future<void> resumeDownloads(SettingsStore store) async {
+    final List<String> keys = store.downloadStatus.entries
+        .where(
+          (MapEntry<String, String> e) =>
+              e.value == 'paused' || e.value == 'downloading',
+        )
+        .map((MapEntry<String, String> e) => e.key)
+        .toList();
+    for (final String key in keys) {
+      final Map<String, dynamic>? record = store.downloadRecordFor(key);
+      if (record == null) continue;
+      final int? episodeNumber = int.tryParse(key.split(':').last);
+      if (episodeNumber == null) continue;
+      final Anime anime = Anime(
+        id: record['animeId'] as String? ?? key.split(':').first,
+        anilistId: (record['anilistId'] as num?)?.toInt(),
+        title: record['title'] as String? ?? 'Unknown',
+        rating: (record['rating'] as num?)?.toDouble() ?? 0,
+        year: (record['year'] as num?)?.toInt() ?? 0,
+        episodeCount: (record['episodeCount'] as num?)?.toInt() ?? 0,
+        genres: const <String>[],
+        synopsis: '',
+        gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
+        posterUrl: record['posterUrl'] as String?,
+      );
+      final Episode episode = Episode(
+        number: episodeNumber,
+        title: 'Episode $episodeNumber',
+        duration: '24:00',
+        synopsis: '',
+        airDate: '',
+        hasDub: true,
+      );
+      final ResolvedStream? stream = await resolveEpisode(
+        anime: anime,
+        episode: episodeNumber,
+        subDub: 'Sub',
+        store: store,
+      );
+      if (stream == null) continue;
+      await downloads.startDownload(
+        anime: anime,
+        episode: episode,
+        stream: stream,
+        store: store,
+      );
+    }
+  }
+
   /// Push a Collection status to AniList + MAL (best-effort, never
   /// throws). Resolves the MAL id via AniList when the catalogue entry
   /// doesn't carry one. Called when the user changes My List status

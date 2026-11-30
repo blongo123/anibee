@@ -39,7 +39,7 @@ class AiringNotifications {
     return entries.where((AiringEntry e) => fireTimeFor(e).isAfter(at)).toList();
   }
 
-  Future<void> init() async {
+  Future<void> init({void Function(String payload)? onTap}) async {
     if (_initialized) return;
     try {
       tz.initializeTimeZones();
@@ -50,9 +50,26 @@ class AiringNotifications {
         requestSoundPermission: false,
         requestBadgePermission: false,
       );
+      // 0.2.60: tapping an alert opens the title it is about. Cold
+      // starts (app not running) are handled from the launch details;
+      // warm taps come through the response callback.
       await _plugin.initialize(
         settings: const InitializationSettings(iOS: ios),
+        onDidReceiveNotificationResponse:
+            (NotificationResponse response) {
+              final String? payload = response.payload;
+              if (payload != null && payload.isNotEmpty) onTap?.call(payload);
+            },
       );
+      if (onTap != null) {
+        final NotificationAppLaunchDetails? launch =
+            await _plugin.getNotificationAppLaunchDetails();
+        final String? payload =
+            launch?.didNotificationLaunchApp == true
+                ? launch?.notificationResponse?.payload
+                : null;
+        if (payload != null && payload.isNotEmpty) onTap(payload);
+      }
       _initialized = true;
     } catch (_) {
       // Notifications are best-effort: a failed init must never
