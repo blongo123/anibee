@@ -1,0 +1,49 @@
+# Keeps trying the iOS build for the CURRENT version until its IPA exists.
+#
+# Why: GitHub's hosted macOS pool sometimes accepts a job and then cancels
+# it before a single step runs ("not acquired by Runner of type hosted").
+# 2026-11-30 that happened eight times in a row for v0.2.63, so retrying by
+# hand stopped being useful. This runs every 20 minutes, does nothing once
+# the IPA is published, and never stacks attempts.
+
+name: retry ios build
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build if this version has no IPA yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep '^version:' pubspec.yaml | cut -d ' ' -f 2 | cut -d '+' -f 1)
+          TAG="v$VERSION"
+          IPA="AniBee-${VERSION}-unsigned.ipa"
+          echo "version: $VERSION ($IPA)"
+
+          if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx "$IPA"; then
+            echo "$IPA is already published for $TAG — nothing to do."
+            exit 0
+          fi
+
+          BUSY=$(gh run list --workflow=ios.yml --limit 10 \
+            --json status --jq '[.[] | select(.status=="queued" or .status=="in_progress")] | length')
+          if [ "${BUSY:-0}" -gt 0 ]; then
+            echo "a build is already queued or running — leaving it alone"
+            exit 0
+          fi
+
+          gh workflow run ios.yml --ref main
+          echo "dispatched a fresh attempt for $VERSION"
