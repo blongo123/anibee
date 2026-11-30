@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models.dart';
+import '../player/mini_player.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
 import '../services/app_services.dart';
@@ -12,6 +13,7 @@ import '../services/miruro_resolver.dart';
 import '../services/schedule_service.dart';
 import '../settings_store.dart';
 import '../theme.dart';
+import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
 
 /// RECENT RELEASES (0.2.39) — only the episodes that came out TODAY,
@@ -224,6 +226,17 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
 
   Future<void> _play(int index) async {
     if (index >= _items.length) return;
+    // 0.2.57: one video at a time. Starting a recent release while the
+    // floating box is playing would put two episodes on top of each
+    // other (one muted under the other), so the section refuses and
+    // says why instead.
+    if (MiniPlayerController.instance.visible) {
+      TopNotification.show(
+        context,
+        'Close the small player first to watch this.',
+      );
+      return;
+    }
     _stop(keepCard: true);
     final ScheduleEpisode item = _items[index];
     final Anime anime = item.asAnime();

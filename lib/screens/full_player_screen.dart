@@ -587,6 +587,17 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   Episode? get _nextEpisode =>
       nextEpisodeAfter(widget.episodes, _currentEpisode.number);
 
+  /// 0.2.57: the episode BEFORE the current one — the left arrow in the
+  /// full-screen controls.
+  Episode? get _previousEpisode {
+    Episode? best;
+    for (final Episode episode in widget.episodes) {
+      if (episode.number >= _currentEpisode.number) continue;
+      if (best == null || episode.number > best.number) best = episode;
+    }
+    return best;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -2596,6 +2607,33 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   void _showSubtitlesPanel() => _openPanel(_PanelKind.subtitles);
 
   void _showSourcesPanel() => _openPanel(_PanelKind.sources);
+
+  /// 0.2.57: YouTube's CC button. One tap turns captions off; another
+  /// turns them back on with the language the user picked in Settings
+  /// — for a SUB and for a DUB alike, so the button never does nothing.
+  /// The full track list is still in the settings sheet.
+  Future<void> _toggleCaptions() async {
+    final bool on = _player.state.track.subtitle.id != 'no';
+    if (on) {
+      await _player.setSubtitleTrack(SubtitleTrack.no());
+    } else {
+      final List<SubtitleTrack> tracks = <SubtitleTrack>[
+        ...widget.trailer.streamSubtitles,
+        ..._player.state.tracks.subtitle.where(
+          (SubtitleTrack t) => t.id != 'no' && t.id != 'auto',
+        ),
+      ];
+      if (tracks.isEmpty) {
+        _snack('No captions in this stream');
+      } else {
+        final SubtitleTrack picked =
+            pickSubtitleTrack(tracks, _store.subtitleLanguage) ?? tracks.first;
+        await _player.setSubtitleTrack(picked);
+      }
+    }
+    if (mounted) setState(() {});
+    _pokeControls();
+  }
 
   void _showQualityPanel() => _openPanel(_PanelKind.quality);
 
@@ -4658,50 +4696,49 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     _RoundButton(
-                      icon: Icons.list_rounded,
+                      icon: Icons.playlist_play_rounded,
                       size: 38,
                       iconSize: 21,
                       accent: accent,
-                      tooltip: 'Episodes',
-                      onTap: _showEpisodeSheet,
+                      active: _store.autoplayNext,
+                      tooltip: _store.autoplayNext
+                          ? 'Autoplay is on'
+                          : 'Autoplay is off',
+                      onTap: () {
+                        _store.setAutoplayNext(!_store.autoplayNext);
+                        setState(() {});
+                        _pokeControls();
+                      },
                     ),
                     _RoundButton(
-                      icon: Icons.picture_in_picture_alt_rounded,
+                      icon: Icons.closed_caption_rounded,
                       size: 38,
                       iconSize: 21,
                       accent: accent,
-                      active: _inPip,
-                      tooltip: 'Picture-in-Picture',
-                      onTap: _inPip
-                          ? () async {
-                              final AnibeeMpvPip? bridge = _pipBridge;
-                              if (bridge != null) await bridge.exitPiP();
-                            }
-                          : _enterPip,
+                      active: _player.state.track.subtitle.id != 'no',
+                      tooltip: 'Closed captions',
+                      onTap: () => unawaited(_toggleCaptions()),
                     ),
                     _RoundButton(
-                      icon: _casting
-                          ? Icons.cast_connected_rounded
-                          : Icons.cast_rounded,
-                      size: 38,
-                      iconSize: 21,
-                      accent: accent,
-                      active: _casting,
-                      enabled: !_castConnecting,
-                      tooltip: _casting
-                          ? 'Stop casting${_castDeviceName == null ? '' : ' — ${_castDeviceName!}'}'
-                          : 'Cast to TV',
-                      onTap: _onCastButton,
-                    ),
-                    _RoundButton(
-                      icon: Icons.airplay,
+                      icon: _airplayActive
+                          ? Icons.airplay_rounded
+                          : Icons.airplay,
                       size: 38,
                       iconSize: 21,
                       accent: accent,
                       active: _airplayActive,
-                      tooltip:
-                          _airplayActive ? 'Stop AirPlay' : 'AirPlay to a TV',
+                      tooltip: _airplayActive
+                          ? 'Stop AirPlay'
+                          : 'AirPlay to a TV',
                       onTap: _onAirPlayTap,
+                    ),
+                    _RoundButton(
+                      icon: Icons.settings_rounded,
+                      size: 38,
+                      iconSize: 21,
+                      accent: accent,
+                      tooltip: 'Video settings',
+                      onTap: () => unawaited(_showPlayerToolsSheet()),
                     ),
                   ],
                 ),
@@ -4720,12 +4757,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// the tools sheet, so the bar no longer crams ten glyphs into the
   /// corner. Nothing here changed what the buttons DO.
   Widget _buildBottomBar(Color accent) {
-    final bool subtitlesOn = _player.state.track.subtitle.id != 'no';
     // The "More episodes" pill needs room beside the other buttons; a
     // narrow (portrait) full screen keeps the old row untouched.
     final bool showMorePill = MediaQuery.of(context).size.width >= 520;
-    final String rateLabel =
-        '${_rate.toStringAsFixed(_rate.truncateToDouble() == _rate ? 0 : 2)}x';
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -4839,76 +4873,50 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     const SizedBox(width: 8),
                   ],
                   _RoundButton(
-                    icon: Icons.closed_caption_rounded,
-                    size: 38,
-                    iconSize: 20,
-                    accent: accent,
-                    active: subtitlesOn,
-                    tooltip: 'Subtitles',
-                    onTap: _showSubtitlesPanel,
-                  ),
-                  const SizedBox(width: 4),
-                  _RoundButton(
-                    icon: Icons.music_note_rounded,
-                    size: 38,
-                    iconSize: 20,
-                    accent: accent,
-                    tooltip: 'Audio',
-                    onTap: _showAudioPanel,
-                  ),
-                  const SizedBox(width: 4),
-                  _RoundButton(
-                    icon: Icons.storage_rounded,
-                    size: 38,
-                    iconSize: 20,
-                    accent: accent,
-                    tooltip: 'Server',
-                    onTap: _showSourcesPanel,
-                  ),
-                  const Spacer(),
-                  _RoundButton(
-                    label: rateLabel,
-                    size: 36,
-                    accent: accent,
-                    tooltip: 'Playback speed',
-                    onTap: _cycleSpeed,
-                  ),
-                  const SizedBox(width: 2),
-                  _RoundButton(
-                    icon: Icons.tune_rounded,
-                    size: 38,
-                    iconSize: 20,
-                    accent: accent,
-                    tooltip: 'Playback options',
-                    onTap: () => unawaited(_showPlayerToolsSheet()),
-                  ),
-                  const SizedBox(width: 2),
-                  _RoundButton(
                     icon: Icons.lock_rounded,
                     size: 38,
                     iconSize: 19,
                     accent: accent,
                     tooltip: 'Lock controls',
-                    onTap: () {
-                      setState(() => _controlsLocked = true);
-                    },
+                    onTap: () => setState(() => _controlsLocked = true),
                   ),
-                  const SizedBox(width: 2),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      _RoundButton(
-                        icon: Icons.skip_next_rounded,
-                        size: 38,
-                        iconSize: 22,
-                        accent: accent,
-                        tooltip: 'Next episode',
-                        enabled: _nextEpisode != null,
-                        onTap: _nextEpisode == null
-                            ? null
-                            : () => _selectEpisode(_nextEpisode!),
-                      ),
-                      if (_nextEpisode != null)
+                  const Spacer(),
+                  if (_previousEpisode != null)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _RoundButton(
+                          icon: Icons.skip_previous_rounded,
+                          size: 38,
+                          iconSize: 22,
+                          accent: accent,
+                          tooltip: 'Previous episode',
+                          onTap: () => _selectEpisode(_previousEpisode!),
+                        ),
+                        Text(
+                          'EP ${_previousEpisode!.number}',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.7),
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(width: 10),
+                  if (_nextEpisode != null)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _RoundButton(
+                          icon: Icons.skip_next_rounded,
+                          size: 38,
+                          iconSize: 22,
+                          accent: accent,
+                          tooltip: 'Next episode',
+                          onTap: () => _selectEpisode(_nextEpisode!),
+                        ),
                         Text(
                           'NEXT · EP ${_nextEpisode!.number}',
                           style: TextStyle(
@@ -4918,8 +4926,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                             letterSpacing: 0.3,
                           ),
                         ),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
             ],
@@ -4928,6 +4936,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       ),
     );
   }
+
+  /// A quiet section label inside the settings sheet (0.2.57).
+  Widget _sheetHeader(String text, Color muted) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: muted,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+          ),
+        ),
+      );
 
   /// The gear sheet (0.2.40): quality, speed, volume, sleep timer and
   /// aspect ratio in one labelled list, instead of five more glyphs on
@@ -5056,6 +5078,79 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     _cycleAspect();
                   },
                 ),
+                const Divider(height: 1),
+                _sheetHeader('SUBTITLES', muted),
+                row(
+                  Icons.closed_caption_rounded,
+                  'Subtitles',
+                  _player.state.track.subtitle.id == 'no' ? 'Off' : 'On',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _showSubtitlesPanel();
+                  },
+                ),
+                _sheetHeader('AUDIO & SOURCE', muted),
+                row(
+                  Icons.music_note_rounded,
+                  'Audio',
+                  _audioLang,
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _showAudioPanel();
+                  },
+                ),
+                row(
+                  Icons.storage_rounded,
+                  'Server',
+                  widget.store.preferredServer,
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    _showSourcesPanel();
+                  },
+                ),
+                _sheetHeader('CONNECT', muted),
+                row(
+                  Icons.cast_rounded,
+                  'Cast to TV',
+                  _casting ? 'On' : 'Off',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_onCastButton());
+                  },
+                ),
+                row(
+                  Icons.airplay,
+                  'AirPlay',
+                  _airplayActive ? 'On' : 'Off',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_onAirPlayTap());
+                  },
+                ),
+                row(
+                  Icons.picture_in_picture_alt_rounded,
+                  'Picture in picture',
+                  _inPip ? 'On' : 'Off',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    final AnibeeMpvPip? bridge = _pipBridge;
+                    if (_inPip && bridge != null) {
+                      unawaited(bridge.exitPiP());
+                    } else {
+                      unawaited(_enterPip());
+                    }
+                  },
+                ),
+                _sheetHeader('CONTROLS', muted),
+                row(
+                  Icons.lock_rounded,
+                  'Lock controls',
+                  '',
+                  () {
+                    Navigator.of(sheetContext).pop();
+                    setState(() => _controlsLocked = true);
+                  },
+                ),
               ],
             ),
           ),
@@ -5084,26 +5179,22 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 class _RoundButton extends StatelessWidget {
   const _RoundButton({
     this.icon,
-    this.label,
     required this.size,
     this.iconSize = 22,
     required this.accent,
     this.active = false,
     this.accentIcon = false,
-    this.enabled = true,
     this.tooltip,
     this.onTap,
     this.onTapDown,
   });
 
   final IconData? icon;
-  final String? label;
   final double size;
   final double iconSize;
   final Color accent;
   final bool active;
   final bool accentIcon;
-  final bool enabled;
   final String? tooltip;
   final VoidCallback? onTap;
 
@@ -5116,37 +5207,17 @@ class _RoundButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool useAccent = active || accentIcon;
-    final Color iconColor = useAccent
-        ? accent
-        : enabled
-        ? Colors.white
-        : Colors.white38;
+    final Color iconColor = useAccent ? accent : Colors.white;
     final Widget content = SizedBox(
       width: size,
       height: size,
       child: Center(
-        child: label != null
-            ? Text(
-                label!,
-                style: TextStyle(
-                  color: accent,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                  shadows: const <Shadow>[
-                    Shadow(
-                      color: Colors.black54,
-                      blurRadius: 4,
-                      offset: Offset(0, 1),
-                    ),
-                  ],
-                ),
-              )
-            : _ShadowIcon(icon: icon!, size: iconSize, color: iconColor),
+        child: _ShadowIcon(icon: icon!, size: iconSize, color: iconColor),
       ),
     );
     final Widget button = InkWell(
-      onTap: enabled ? onTap : null,
-      onTapDown: enabled ? onTapDown : null,
+      onTap: onTap,
+      onTapDown: onTapDown,
       borderRadius: BorderRadius.circular(10),
       child: content,
     );

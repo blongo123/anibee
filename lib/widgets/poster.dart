@@ -156,7 +156,7 @@ class PosterCard extends StatelessWidget {
     required this.anime,
     required this.width,
     this.onTap,
-    this.showProgress = true,
+    this.showProgress = false,
     this.stillUrl,
   });
 
@@ -164,9 +164,10 @@ class PosterCard extends StatelessWidget {
   final double width;
   final VoidCallback? onTap;
 
-  /// Continue Watching keeps its progress bar + "Ep N • Mmin left".
-  /// A Collection LIST passes false (0.2.33): thumbnail and name only —
-  /// the episode / time-left line belongs to Continue Watching alone.
+  /// 0.2.57: a card shows the anime and its name ONLY. The old
+  /// "Ep 7 • 9min left" line is gone from Search and Home (it was
+  /// noise under every poster); pass true only on a surface that
+  /// deliberately wants watch progress.
   final bool showProgress;
 
   /// Episode still for the artwork (Collection lists).

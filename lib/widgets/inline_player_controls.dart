@@ -57,6 +57,17 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
   Timer? _hideTimer;
   StreamSubscription<bool>? _playingSub;
 
+  /// 0.2.57: double-tap feedback, YouTube's "-10 / +10" badge on the
+  /// half of the picture that was tapped twice.
+  bool? _flashLeft;
+  bool? _doubleTapLeft;
+  Timer? _flashTimer;
+
+  bool _isLeftHalf(double x) {
+    final double width = context.size?.width ?? MediaQuery.sizeOf(context).width;
+    return x < width / 2;
+  }
+
   static const Duration _visibleFor = Duration(seconds: 4);
 
   @override
@@ -79,8 +90,18 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _flashTimer?.cancel();
     _playingSub?.cancel();
     super.dispose();
+  }
+
+  /// Flash the seek badge on the tapped side for a moment.
+  void _flashSeek(bool left) {
+    _flashTimer?.cancel();
+    setState(() => _flashLeft = left);
+    _flashTimer = Timer(const Duration(milliseconds: 550), () {
+      if (mounted) setState(() => _flashLeft = null);
+    });
   }
 
   /// YouTube fades its controls out after a few seconds of playback.
@@ -117,11 +138,13 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
           behavior: HitTestBehavior.opaque,
           onTap: _toggleChrome,
           onDoubleTapDown: (TapDownDetails details) {
-            final double x = details.localPosition.dx;
-            final Size size = MediaQuery.sizeOf(context);
-            unawaited(_skip(x < size.width / 2 ? -10 : 10));
+            _doubleTapLeft = _isLeftHalf(details.localPosition.dx);
           },
-          onDoubleTap: () {},
+          onDoubleTap: () {
+            final bool left = _doubleTapLeft ?? false;
+            unawaited(_skip(left ? -10 : 10));
+            _flashSeek(left);
+          },
         ),
         IgnorePointer(
           ignoring: !_visible,
@@ -265,6 +288,48 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
             ),
           ),
         ),
+        // 0.2.57: the "-10 / +10" badge after a double-tap, exactly on
+        // the side YouTube puts it.
+        if (_flashLeft != null)
+          IgnorePointer(
+            child: Align(
+              alignment: _flashLeft!
+                  ? const Alignment(-0.62, 0)
+                  : const Alignment(0.62, 0),
+              child: Container(
+                width: 74,
+                height: 74,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.5),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.22),
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      _flashLeft!
+                          ? Icons.replay_10_rounded
+                          : Icons.forward_10_rounded,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                    Text(
+                      '10s',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

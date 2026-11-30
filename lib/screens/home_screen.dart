@@ -1157,12 +1157,6 @@ class _ContinueWatchingCard extends StatelessWidget {
     return '${seconds}s';
   }
 
-  String _left(int minutesLeft) {
-    if (minutesLeft >= 60) {
-      return '${minutesLeft ~/ 60}h ${minutesLeft % 60}m left';
-    }
-    return '${minutesLeft}m left';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1239,16 +1233,6 @@ class _ContinueWatchingCard extends StatelessWidget {
                               color: Colors.white,
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Episode ${entry.episode} · Resume · ${_left(entry.minutesLeft)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
                             ),
                           ),
                         ],
@@ -1507,7 +1491,7 @@ class _AiringCard extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            'EP ${entry.episode} · ${formatAiringCountdown(entry.airingAt)}',
+            formatAiringCountdown(entry.airingAt),
             style: TextStyle(
               color: accent,
               fontSize: 11,
