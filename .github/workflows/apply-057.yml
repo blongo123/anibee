@@ -1,0 +1,37 @@
+name: Apply 0.2.57
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Rebuild the patch
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/blongo123/anibee/lists-import
+          rm -f /tmp/p57.gz /tmp/p57.patch
+          for f in p57_0 p57_1 p57_2; do
+            curl -fsSL "$base/$f" >> /tmp/p57.gz
+          done
+          gzip -t /tmp/p57.gz
+          gzip -dc /tmp/p57.gz > /tmp/p57.patch
+          echo "2b2b91ddac25f6a36ad427c5a9cef628c37e775d070592c71873ae559538f547  /tmp/p57.patch" | sha256sum -c -
+          wc -c /tmp/p57.patch
+      - name: Apply and push
+        run: |
+          set -euo pipefail
+          git config user.name "AniBee Bot"
+          git config user.email "bot@anibee.local"
+          git apply --index /tmp/p57.patch
+          git commit -m "AniBee 0.2.57: YouTube full screen, thumb zones, cleaner cards"
+          git push origin HEAD:main
+      - name: Confirm
+        run: |
+          set -euo pipefail
+          git log --oneline -1
+          grep -m1 '^version:' pubspec.yaml
