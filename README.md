@@ -3,7 +3,8 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: **0.2.57** (`version: 0.2.57+61`).
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.58 as of
+this writing); the release tag matches the version, e.g. `v0.2.58`.
 
 ## Browse
 
@@ -91,7 +92,7 @@ on the player screens, the splash, the lock screen and dialogs.
 Push to `main` → GitHub Actions builds the unsigned IPA
 (`.github/workflows/ios.yml`, Flutter 3.47.7, Xcode latest-stable,
 `flutter build ios --release --no-codesign`). The IPA is published as a
-release asset tagged from `pubspec.yaml` (for example `v0.2.57`) and also
+release asset tagged from `pubspec.yaml` (for example `v0.2.58`) and also
 uploaded as a workflow artifact. Sign it with ESign and install.
 
 Releases are cut by small `apply-0NN.yml` workflows: the patch is uploaded
