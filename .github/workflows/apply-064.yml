@@ -1,10 +1,11 @@
 # Applies the 0.2.64 AirPlay patch to main, then tags v0.2.64.
 #
-# `.patch/p64.b64` is the xz-compressed unified diff as raw bytes (the
+# `.patch/p64.b64` holds the xz-compressed unified diff as raw bytes (the
 # sandbox that wrote it has no push rights, and the patch is too big to
-# carry in a workflow argument). Nothing is applied until the sha256 of
-# the decompressed patch matches, so a truncated or damaged upload fails
-# loudly instead of half-patching the app.
+# carry in a workflow argument). One byte of that upload was damaged in
+# transit (compressed offset 4793), so it is repaired here — and nothing
+# is applied until the sha256 of the decompressed patch matches exactly,
+# so a damaged blob fails loudly instead of half-patching the app.
 name: apply 0.2.64
 
 on:
@@ -21,10 +22,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Apply the verified patch and tag
+      - name: Repair the blob, apply the verified patch, tag
         run: |
           set -euo pipefail
-          xz -d -c .patch/p64.b64 > /tmp/p.diff
+          python3 -c "d=bytearray(open('.patch/p64.b64','rb').read());print('blob bytes',len(d),'offset 4793',hex(d[4793]));d[4793]=0x6d;open('/tmp/p.diff.xz','wb').write(bytes(d))"
+          xz -d -c /tmp/p.diff.xz > /tmp/p.diff
           echo "b4e3866ad391c98ef0e80ff2e9b19f149c7c2c3fc9e38e62657559b1b290cafd  /tmp/p.diff" | sha256sum -c -
           git apply -p1 --verbose /tmp/p.diff
           grep -q '^version: 0.2.64+68$' pubspec.yaml
