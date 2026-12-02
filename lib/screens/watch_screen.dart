@@ -111,7 +111,7 @@ class WatchScreen extends StatefulWidget {
 class _WatchScreenState extends State<WatchScreen> {
   final AirPlayService _airplay = AirPlayService();
   StreamSubscription<void>? _airplayStartedSub;
-  StreamSubscription<void>? _airplayClosedSub;
+  StreamSubscription<int>? _airplayClosedSub;
   StreamSubscription<String>? _airplayFailedSub;
   StreamSubscription<void>? _airplayStartingSub;
   bool _tvPlaying = false;
@@ -521,10 +521,17 @@ class _WatchScreenState extends State<WatchScreen> {
       unawaited(widget.trailer.player.pause());
       setState(() {});
     });
-    _airplayClosedSub = AirPlayService.closed.listen((void _) {
+    _airplayClosedSub = AirPlayService.closed.listen((int positionMs) {
       if (!mounted || !_tvPlaying) return;
       _tvPlaying = false;
       _tvConnecting = false;
+      // 0.2.64: resume at the TV's last position, not at the hand-off
+      // point (which looked like the episode starting over).
+      if (positionMs > 5000) {
+        unawaited(
+          widget.trailer.player.seek(Duration(milliseconds: positionMs)),
+        );
+      }
       unawaited(widget.trailer.player.play());
       setState(() {});
     });

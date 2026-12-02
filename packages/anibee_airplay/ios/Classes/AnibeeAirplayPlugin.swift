@@ -189,22 +189,38 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     language: String?,
     positionMs: Int
   ) {
-    if let current = videoPlayer,
-       let asset = current.currentItem?.asset as? AVURLAsset {
-      // 0.2.60: compare host + path, NOT the whole URL. The CDN URLs
-      // carry a token in the query string; a refreshed token is the
-      // SAME video and must never tear the TV session down.
-      let sameVideo = asset.url.host == url.host && asset.url.path == url.path
-      if !sameVideo {
-        // A different episode: the TV follows it from the start of the
-        // new stream, so the old remote player goes away first.
-        teardown(notify: true)
-      }
-    }
     preparedURL = url
     preparedHeaders = headers
     preparedLanguage = language
     preparedPositionMs = max(0, positionMs)
+    guard let current = videoPlayer,
+          let asset = current.currentItem?.asset as? AVURLAsset else {
+      return
+    }
+    // 0.2.60: compare host + path, NOT the whole URL. The CDN URLs
+    // carry a token in the query string; a refreshed token is the
+    // SAME video and must never tear the TV session down.
+    let sameVideo = asset.url.host == url.host && asset.url.path == url.path
+    if sameVideo { return }
+    // 0.2.64 — THE END-OF-EPISODE BUG. The next episode arrives while
+    // the TV owns the picture: replace the item on the SAME player.
+    // Tearing the player down dropped external playback for a moment,
+    // iOS fell back to the app's AUDIO route (the TV showed its
+    // music-note screen) and the phone's own player — paused at the
+    // hand-off point — restarted the episode that had just ended. A
+    // replaced item keeps the route, so picture and sound stay on the TV.
+    if startedOnTV {
+      replaceItem(
+        url: url,
+        headers: headers,
+        language: language,
+        positionMs: max(0, positionMs)
+      )
+      return
+    }
+    // Not on the TV yet: the old remote player has nothing worth keeping,
+    // so the next hand-off starts clean.
+    teardown(notify: true)
   }
 
   // MARK: - Hand-off
@@ -219,7 +235,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // the user kept hitting. If the hand-off fails, the app resumes.
     channel?.invokeMethod("starting", arguments: nil)
     player.play()
-    if !player.isExternalPlaybackActive {
+    if !player.isExternalPlaybackActive && !startedOnTV {
       armHandOffTimeout()
     }
   }
@@ -237,18 +253,11 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       return nil
     }
 
-    var options: [String: Any] = [:]
-    if !preparedHeaders.isEmpty {
-      options["AVURLAssetHTTPHeaderFieldsKey"] = preparedHeaders
-      if let agent = preparedHeaders["User-Agent"] {
-        options["AVURLAssetHTTPUserAgentKey"] = agent
-      }
-    }
-    let asset = AVURLAsset(url: url, options: options)
-    let item = AVPlayerItem(asset: asset)
-    // 0.2.60: let AVFoundation size its own buffer (a fixed 5 s starved
-    // the TV when the phone's relay was a segment behind).
-    item.preferredForwardBufferDuration = 0
+    let item = makeItem(
+      url: url,
+      headers: preparedHeaders,
+      language: preparedLanguage
+    )
 
     let newPlayer = AVPlayer(playerItem: item)
     newPlayer.allowsExternalPlayback = true
@@ -284,19 +293,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     host.insertSubview(box, at: 0)
     host.sendSubviewToBack(box)
 
-    selectSubtitles(item: item, asset: asset, language: preparedLanguage)
-
-    // A stream the system player cannot open must not leave the app
-    // paused forever: report it and let the in-app player resume.
-    statusObservation = item.observe(\.status, options: [.new]) {
-      [weak self] observed, _ in
-      guard observed.status == .failed else { return }
-      let message = observed.error?.localizedDescription
-        ?? "AirPlay could not play this episode."
-      DispatchQueue.main.async {
-        self?.handleItemFailure(message)
-      }
-    }
+    observeItem(item)
 
     // Remember where the TV is, so a failure resumes there instead of
     // dropping the whole session.
@@ -308,23 +305,6 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       let ms = Int(time.seconds * 1000)
       if ms > 0 { self.lastPositionMs = ms }
     }
-
-    // A stall / a failed end is recoverable: nudge the player on.
-    let stalled = NotificationCenter.default.addObserver(
-      forName: AVPlayerItem.playbackStalledNotification,
-      object: item,
-      queue: .main
-    ) { [weak self] _ in
-      self?.recoverPlayback()
-    }
-    let failedEnd = NotificationCenter.default.addObserver(
-      forName: AVPlayerItem.failedToPlayToEndTimeNotification,
-      object: item,
-      queue: .main
-    ) { [weak self] _ in
-      self?.recoverPlayback()
-    }
-    stallObservers = [stalled, failedEnd]
 
     // The only signal that the TV has the PICTURE, not just the sound.
     externalObservation = newPlayer.observe(
@@ -342,6 +322,119 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     startedOnTV = false
     retriedItem = false
     return newPlayer
+  }
+
+  // MARK: - Items (0.2.64)
+
+  /// One AVPlayerItem for [url], with the CDN's headers and the caption
+  /// track the app is showing.
+  private func makeItem(
+    url: URL,
+    headers: [String: String],
+    language: String?
+  ) -> AVPlayerItem {
+    var options: [String: Any] = [:]
+    if !headers.isEmpty {
+      options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+      if let agent = headers["User-Agent"] {
+        options["AVURLAssetHTTPUserAgentKey"] = agent
+      }
+    }
+    let asset = AVURLAsset(url: url, options: options)
+    let item = AVPlayerItem(asset: asset)
+    // 0.2.60: let AVFoundation size its own buffer (a fixed 5 s starved
+    // the TV when the phone's relay was a segment behind).
+    item.preferredForwardBufferDuration = 0
+    selectSubtitles(item: item, asset: asset, language: language)
+    return item
+  }
+
+  /// Everything that watches ONE item: a stream the system player cannot
+  /// open (reported instead of leaving the app paused forever), stalls, a
+  /// failed end, and — 0.2.64 — the end of the episode itself, which is
+  /// what lets AirPlay move on to the next one.
+  private func observeItem(_ item: AVPlayerItem) {
+    statusObservation = item.observe(\.status, options: [.new]) {
+      [weak self] observed, _ in
+      guard observed.status == .failed else { return }
+      let message = observed.error?.localizedDescription
+        ?? "AirPlay could not play this episode."
+      DispatchQueue.main.async {
+        self?.handleItemFailure(message)
+      }
+    }
+    // A stall / a failed end is recoverable: nudge the player on.
+    let stalled = NotificationCenter.default.addObserver(
+      forName: AVPlayerItem.playbackStalledNotification,
+      object: item,
+      queue: .main
+    ) { [weak self] _ in
+      self?.recoverPlayback()
+    }
+    let failedEnd = NotificationCenter.default.addObserver(
+      forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+      object: item,
+      queue: .main
+    ) { [weak self] _ in
+      self?.recoverPlayback()
+    }
+    let playedToEnd = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemDidPlayToEndTime,
+      object: item,
+      queue: .main
+    ) { [weak self] _ in
+      self?.itemPlayedToEnd()
+    }
+    stallObservers = [stalled, failedEnd, playedToEnd]
+  }
+
+  /// The episode finished ON THE TV. Flutter decides what happens next
+  /// (the up-next card, or straight on to the following episode); this
+  /// side stays alive so that decision never costs the AirPlay route.
+  private func itemPlayedToEnd() {
+    guard startedOnTV else { return }
+    let seconds = videoPlayer?.currentItem?.duration.seconds ?? 0
+    if seconds.isFinite && seconds > 0 {
+      lastPositionMs = Int(seconds * 1000)
+    }
+    channel?.invokeMethod("finished", arguments: ["positionMs": lastPositionMs])
+  }
+
+  /// Follow a new episode on the player the TV is already watching.
+  /// Replacing the item keeps external playback — and with it the
+  /// picture on the TV — instead of dropping back to the app's audio
+  /// route, which is what made the TV show its music-note screen while
+  /// the phone replayed the episode that had just ended.
+  private func replaceItem(
+    url: URL,
+    headers: [String: String],
+    language: String?,
+    positionMs: Int
+  ) {
+    guard let player = videoPlayer else { return }
+    handOffTimeout?.cancel()
+    handOffTimeout = nil
+    routeRecheck?.cancel()
+    routeRecheck = nil
+    for observer in stallObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    stallObservers = []
+    statusObservation?.invalidate()
+    statusObservation = nil
+    retriedItem = false
+    lastPositionMs = max(0, positionMs)
+    let item = makeItem(url: url, headers: headers, language: language)
+    observeItem(item)
+    player.replaceCurrentItem(with: item)
+    if positionMs > 0 {
+      player.seek(
+        to: CMTime(value: CMTimeValue(positionMs), timescale: 1000),
+        toleranceBefore: .zero,
+        toleranceAfter: .zero
+      )
+    }
+    player.play()
   }
 
   private func externalPlaybackChanged(_ player: AVPlayer) {
@@ -484,6 +577,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   }
 
   private func teardown(notify: Bool) {
+    let positionMs = lastPositionMs
     handOffTimeout?.cancel()
     handOffTimeout = nil
     routeRecheck?.cancel()
@@ -513,7 +607,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     surface?.removeFromSuperview()
     surface = nil
     if notify && hadPlayer && wasStarted {
-      channel?.invokeMethod("closed", arguments: nil)
+      // 0.2.64: say where the TV was, so the app's own player resumes
+      // the same second instead of restarting the episode.
+      channel?.invokeMethod("closed", arguments: ["positionMs": positionMs])
     }
   }
 

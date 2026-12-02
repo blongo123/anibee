@@ -24,6 +24,16 @@ import 'cast_relay.dart';
 ///     pauses only once the TV really has the picture, and resumes
 ///     where it left off when the TV stops.
 ///
+/// 0.2.64 — THE END-OF-EPISODE BUG. While the TV had the picture this
+/// app's own player (mpv) sat paused at the hand-off point, so it never
+/// reached the end of the episode: nothing advanced, the TV's session
+/// ended, and the phone restarted the same episode with its sound still
+/// going out over AirPlay — the TV's music-note screen next to a picture
+/// on the phone. The native side now reports `finished` when the TV
+/// reaches the end (this service forwards it), hands the next episode to
+/// the SAME player so the route is never dropped, and reports the TV's
+/// last position on `closed` so playback resumes where it really was.
+///
 /// 0.2.56 — THE 127.0.0.1 MISTAKE. 0.2.53 pointed the TV player at a
 /// LOOPBACK relay (`http://127.0.0.1:<port>/...`) so AVFoundation would
 /// not have to send the CDN's `Referer` / `User-Agent` itself. That can
@@ -69,13 +79,24 @@ class AirPlayService {
       StreamController<void>.broadcast();
   static final StreamController<String> _failedCtl =
       StreamController<String>.broadcast();
-  static final StreamController<void> _closedCtl =
-      StreamController<void>.broadcast();
+  static final StreamController<int> _closedCtl =
+      StreamController<int>.broadcast();
+
+  /// 0.2.64: the episode reached its end ON THE TV. Carries the TV's
+  /// position in milliseconds, so the app can record the finish and move
+  /// on to the next episode instead of letting its own player — paused
+  /// at the hand-off point — replay this one.
+  static final StreamController<int> _finishedCtl =
+      StreamController<int>.broadcast();
 
   static Stream<void> get starting => _startingCtl.stream;
   static Stream<void> get started => _startedCtl.stream;
   static Stream<String> get failed => _failedCtl.stream;
-  static Stream<void> get closed => _closedCtl.stream;
+  static Stream<int> get finished => _finishedCtl.stream;
+
+  /// The TV stopped (route lost, receiver asleep, AirPlay turned off).
+  /// Carries the TV's last position in milliseconds.
+  static Stream<int> get closed => _closedCtl.stream;
 
   static void _installHandler() {
     if (_handlerInstalled) return;
@@ -92,11 +113,21 @@ class AirPlayService {
               ? args['message'] as String
               : 'AirPlay could not play this episode.';
           _failedCtl.add(message);
+        case 'finished':
+          _finishedCtl.add(_positionMs(call.arguments));
         case 'closed':
-          _closedCtl.add(null);
+          _closedCtl.add(_positionMs(call.arguments));
       }
       return null;
     });
+  }
+
+  /// The position the native side attached to an event (0 when absent).
+  static int _positionMs(Object? args) {
+    if (args is Map && args['positionMs'] is num) {
+      return (args['positionMs'] as num).toInt();
+    }
+    return 0;
   }
 
   bool _supported = true;

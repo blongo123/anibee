@@ -3,8 +3,30 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.63 as of
-this writing); the release tag matches the version, e.g. `v0.2.63`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.64 as of
+this writing); the release tag matches the version, e.g. `v0.2.64`.
+
+## What 0.2.64 changed
+
+AirPlay, at the end of an episode. While a TV had the picture the
+phone's own player sat paused at the moment it handed over, so it never
+noticed the episode ending: the TV's session stopped and the phone
+restarted the same episode with its sound still going out over AirPlay —
+picture on the phone, music-note screen on the TV.
+
+- **The TV is asked what happened.** The native player now reports the
+  end of the episode, and where it ended, instead of silently running
+  out.
+- **The next episode goes to the same player.** It is swapped in rather
+  than rebuilt, so iOS never drops external playback: no music-note
+  screen, no doubled audio, picture and sound both stay on the TV.
+- **Autoplay keeps going.** With autoplay on the countdown runs and the
+  next episode loads onto the TV; with it off the Up-next card waits on
+  the phone exactly as it does locally. Continue Watching and the
+  AniList progress push both record the finish.
+- **Stopping AirPlay lands where the TV was.** Turning the TV off, or a
+  lost route, resumes the phone at the TV's position instead of at the
+  start of the episode.
 
 ## What 0.2.63 changed
 

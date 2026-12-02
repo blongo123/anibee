@@ -234,6 +234,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   StreamSubscription<void>? _airplayStartedSub;
   StreamSubscription<void>? _airplayClosedSub;
   StreamSubscription<String>? _airplayFailedSub;
+  StreamSubscription<int>? _airplayFinishedSub;
 
   /// 0.2.47: true while the episode is being handed to the mini
   /// player — the route is closing but playback must survive it.
@@ -628,6 +629,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       (void _) => _onAirPlayClosed(),
     );
     _airplayFailedSub = AirPlayService.failed.listen(_onAirPlayFailed);
+    // 0.2.64: the TV reached the end of the episode — advance instead of
+    // letting our own (paused) player replay it.
+    _airplayFinishedSub = AirPlayService.finished.listen(_onAirPlayFinished);
     _currentEpisode = widget.initialEpisode;
     _rate = _player.state.rate;
     _fallbackResolver = MiruroResolver();
@@ -771,6 +775,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _airplayStartedSub?.cancel();
     _airplayClosedSub?.cancel();
     _airplayFailedSub?.cancel();
+    _airplayFinishedSub?.cancel();
     _hideTimer?.cancel();
     _holdTimer?.cancel();
     _autoplayTimer?.cancel();
@@ -1642,9 +1647,17 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   /// The TV stopped (route lost, or the user stopped AirPlay): come
   /// back to the in-app player instead of leaving it paused forever.
-  void _onAirPlayClosed() {
+  ///
+  /// 0.2.64: at the TV's own position. The phone used to resume at the
+  /// hand-off point — usually the start — which looked like the same
+  /// episode playing again.
+  void _onAirPlayClosed(int positionMs) {
     if (!mounted) return;
     setState(() => _airplayActive = false);
+    if (positionMs > 5000) {
+      _resumeApplied = true;
+      unawaited(_player.seek(Duration(milliseconds: positionMs)));
+    }
     unawaited(_player.play());
   }
 
@@ -1782,8 +1795,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   void _selectEpisode(Episode episode) {
     if (episode.number == _currentEpisode.number) return;
     final Episode previous = _currentEpisode;
-    // Save the old episode's position before leaving it.
-    _saveProgress();
+    // Save the old episode's position before leaving it. While a TV has
+    // the picture our own player is paused at the hand-off point, so its
+    // position is meaningless — the TV's finish was already recorded.
+    if (!_airplayActive) _saveProgress();
     setState(() {
       _currentEpisode = episode;
       _autoplayShown = false;
@@ -1819,7 +1834,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             : Duration.zero,
       ),
     );
-    unawaited(_player.play());
+    if (!_airplayActive) unawaited(_player.play());
     _pokeControls();
   }
 
@@ -1860,7 +1875,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             : Duration.zero,
       ),
     );
-    unawaited(_player.play());
+    // 0.2.64: a TV has this episode — the phone stays paused so the
+    // sound does not double under the TV.
+    if (!_airplayActive) unawaited(_player.play());
     _pokeControls();
   }
 
@@ -1880,6 +1897,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     if (!mounted) return;
     unawaited(_player.pause());
     _saveProgress();
+    _handleEpisodeEnd();
+  }
+
+  /// Shared end-of-episode behaviour, for the phone and for the TV.
+  void _handleEpisodeEnd() {
+    if (!mounted) return;
     _pokeControls();
     // 0.2.11: sleep timer set to "end of episode" — stop here. No
     // Up-next card, no advance; the timer is spent.
@@ -1892,6 +1915,28 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     if (_nextEpisode == null) return;
     _autoplayShown = true;
     _showAutoplayOverlay(withCountdown: _store.autoplayNext);
+  }
+
+  /// 0.2.64 — the TV finished the episode (AirPlay).
+  ///
+  /// The phone's own player is PAUSED while a TV plays, so it never sees
+  /// the end of the episode; the TV's end used to leave the app with
+  /// nothing to do, the AirPlay session dropped, and the phone replayed
+  /// the episode it had just watched with the sound still going to the
+  /// TV. Now the finish is recorded here and the same up-next path the
+  /// phone uses takes over — with autoplay on, the next episode loads
+  /// and the TV keeps going.
+  void _onAirPlayFinished(int positionMs) {
+    if (!mounted) return;
+    unawaited(_player.pause());
+    final int endMs = positionMs > 0
+        ? positionMs
+        : _player.state.duration.inMilliseconds;
+    if (endMs > 0) {
+      final Duration at = Duration(milliseconds: endMs);
+      _saveProgressAt(at, at);
+    }
+    _handleEpisodeEnd();
   }
 
   void _showAutoplayOverlay({bool withCountdown = true}) {
