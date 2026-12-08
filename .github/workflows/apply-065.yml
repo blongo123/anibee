@@ -1,0 +1,45 @@
+# Applies the 0.2.65 change set (captions on the TV + one-tap TV) and
+# pushes it to main.
+#
+# The change set lives on the p65 branch as four parts. They are joined
+# and checksummed BEFORE anything is applied, so a damaged part can
+# never half-patch the app: the job stops instead.
+name: Apply 0.2.65 change set
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    name: Apply and push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Assemble and verify the change set
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/blongo123/anibee/p65/.patch"
+          for i in 0 1 2 3; do
+            curl -fsSL --retry 5 --retry-delay 3 -o "/tmp/c${i}.patch" "${base}/c0${i}.patch"
+          done
+          cat /tmp/c0.patch /tmp/c1.patch /tmp/c2.patch /tmp/c3.patch > /tmp/p65.patch
+          echo "a6803793d7c55603597d3ce4a0cf1841dc0ae42030f36a4ddad9b43911de5204  /tmp/p65.patch" | sha256sum -c -
+          git apply --check -p1 /tmp/p65.patch
+          echo "change set verified"
+
+      - name: Commit to main
+        run: |
+          set -euo pipefail
+          git apply -p1 /tmp/p65.patch
+          git config user.name "anibee-bot"
+          git config user.email "anibee-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "0.2.65: subtitles on the TV, one tap to a connected TV"
+          git push origin HEAD:main
