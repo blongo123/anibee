@@ -30,7 +30,9 @@ import 'package:flutter/foundation.dart';
 ///   app backgrounds — the TV will stall (not crash) until the app
 ///   returns; the existing load-verdict / idle-error handling ends
 ///   the cast cleanly if the stall persists.
-/// - Subtitles still do NOT show on the TV (app-drawn overlay).
+/// - Subtitles: the AirPlay hand-off publishes the caption track on
+///   screen as a WebVTT rendition inside the master playlist (0.2.65);
+///   the Chromecast path still does not send captions.
 /// - This does not fix a source whose CDN blocks the PHONE too —
 ///   the relay can only forward what the phone itself can fetch.
 /// - The relay binds an ephemeral port on the LAN and serves only
@@ -91,6 +93,136 @@ String castRelayRefererForUrl(String url) {
 /// playlist, which lists segments. Pure — unit-tested.
 bool castRelayIsMasterPlaylist(String playlistBody) =>
     playlistBody.contains('#EXT-X-STREAM-INF');
+
+/// One caption track offered to the TV (0.2.65).
+///
+/// The app's own player (mpv) shows the subtitle file it loaded in a
+/// Flutter overlay — that overlay can never appear on a TV, which is
+/// why captions went missing the moment an episode was handed over.
+/// HLS, though, has a place for them: a master playlist can list a
+/// WebVTT subtitle rendition, and the television then renders the
+/// captions itself. That is what this carries.
+class RelaySubtitle {
+  const RelaySubtitle({
+    required this.label,
+    required this.language,
+    required this.webVtt,
+  });
+
+  /// Shown in the TV's own caption menu, e.g. "English".
+  final String label;
+
+  /// ISO language code, e.g. "en".
+  final String language;
+
+  /// The cues as WebVTT text.
+  final String webVtt;
+}
+
+/// Convert a subtitle file to WebVTT, or null when it cannot be
+/// converted. WebVTT passes through; SubRip (.srt) is converted;
+/// anything else (ASS/SSA, encrypted tracks, markup that is not
+/// timed) returns null — the TV then simply plays without captions,
+/// exactly as before. Pure — unit-tested.
+String? castRelayToWebVtt(String body) {
+  final String normalized = body.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  if (normalized.trim().isEmpty) return null;
+  // ASS/SSA cannot be mapped onto WebVTT without a full parser, and a
+  // wrong guess would show cue numbers as dialogue on the TV.
+  if (normalized.contains('[Script Info]') ||
+      normalized.contains('[V4+ Styles]') ||
+      normalized.contains('Dialogue:')) {
+    return null;
+  }
+  final bool isWebVtt = normalized.trimLeft().toUpperCase().startsWith('WEBVTT');
+  if (isWebVtt) {
+    if (!normalized.contains('-->')) return null;
+    return normalized.trimLeft().startsWith('WEBVTT')
+        ? normalized.trimLeft()
+        : 'WEBVTT\n\n${normalized.trimLeft()}';
+  }
+  // SubRip: cue numbers on their own line, then `00:00:01,000 --> ...`.
+  final List<String> out = <String>[];
+  bool sawTiming = false;
+  for (final String rawLine in normalized.split('\n')) {
+    final String line = rawLine.trimRight();
+    if (RegExp(r'^\d+$').hasMatch(line.trim())) continue;
+    if (line.contains('-->')) {
+      sawTiming = true;
+      out.add(line.replaceAll(',', '.'));
+      continue;
+    }
+    out.add(line);
+  }
+  if (!sawTiming) return null;
+  return 'WEBVTT\n\n${out.join('\n')}';
+}
+
+/// The WebVTT file served to the TV: the cues, plus the HLS timestamp
+/// map that says they start at the beginning of the episode. Pure —
+/// unit-tested.
+String castRelaySubtitleFile(String webVtt) {
+  String cues = webVtt.replaceAll('\r\n', '\n');
+  if (cues.trimLeft().startsWith('WEBVTT')) {
+    final int newline = cues.indexOf('\n');
+    cues = newline < 0 ? '' : cues.substring(newline + 1);
+  }
+  cues = cues.replaceAll(RegExp(r'X-TIMESTAMP-MAP=[^\n]*\n?'), '');
+  return 'WEBVTT\n'
+      'X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n'
+      '${cues.replaceFirst(RegExp(r'^\n+'), '')}';
+}
+
+/// The subtitle playlist the TV loads — one WebVTT segment covering
+/// the episode. Pure — unit-tested.
+String castRelaySubtitlePlaylist({required int durationSeconds}) {
+  final int total = durationSeconds.clamp(60, 6 * 60 * 60);
+  return '#EXTM3U\n'
+      '#EXT-X-VERSION:3\n'
+      '#EXT-X-PLAYLIST-TYPE:VOD\n'
+      '#EXT-X-TARGETDURATION:$total\n'
+      '#EXT-X-MEDIA-SEQUENCE:0\n'
+      '#EXTINF:$total.000,\n'
+      'subs.vtt\n'
+      '#EXT-X-ENDLIST\n';
+}
+
+/// Add [subtitle] to a rewritten master playlist as an HLS subtitle
+/// rendition, and point every variant at it. Returns the playlist
+/// unchanged when it lists no variants (a media playlist has nowhere
+/// to declare captions) or already declares them. Pure — unit-tested.
+String castRelayWithSubtitleRendition(String master, RelaySubtitle subtitle) {
+  if (!master.contains('#EXT-X-STREAM-INF')) return master;
+  if (master.contains('TYPE=SUBTITLES')) return master;
+  final String name = subtitle.label.replaceAll('"', '').trim();
+  final String language = subtitle.language.replaceAll('"', '').trim();
+  final String media =
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",'
+      'NAME="${name.isEmpty ? 'English' : name}",'
+      'DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,'
+      '${language.isEmpty ? '' : 'LANGUAGE="$language",'}'
+      'URI="subs.m3u8"';
+  final List<String> lines = master.replaceAll('\r\n', '\n').split('\n');
+  final bool hasVersion = master.contains('#EXT-X-VERSION');
+  final StringBuffer out = StringBuffer();
+  bool inserted = false;
+  for (final String raw in lines) {
+    final String line = raw.trimRight();
+    if (line.startsWith('#EXT-X-STREAM-INF') && !line.contains('SUBTITLES=')) {
+      out.writeln('$line,SUBTITLES="subs"');
+      continue;
+    }
+    out.writeln(line);
+    if (!inserted && line.startsWith('#EXTM3U')) {
+      if (!hasVersion) out.writeln('#EXT-X-VERSION:4');
+      out.writeln(media);
+      inserted = true;
+    }
+  }
+  final String body = out.toString();
+  if (inserted) return body;
+  return '#EXTM3U\n#EXT-X-VERSION:4\n$media\n$body';
+}
 
 /// First variant URI of a master playlist, resolved against [base].
 /// Null when the body lists no variant. Pure — unit-tested.
@@ -379,6 +511,12 @@ class CastRelay {
   Map<String, String> _extraHeaders = const <String, String>{};
   String _token = '';
 
+  /// Captions to offer the TV (0.2.65) — set by the AirPlay hand-off
+  /// before a session starts. Empty means "no captions", which is what
+  /// a stream without subtitles gets.
+  List<RelaySubtitle> _subtitles = const <RelaySubtitle>[];
+  int _subtitleDurationSeconds = 1440;
+
   /// The LAN IP the (last) session binds its URL to, and the
   /// interface it came from. Kept after `stop()` — they are part
   /// of the diagnostics record (see [snapshot]).
@@ -409,6 +547,21 @@ class CastRelay {
 
   /// Cached segment bytes for tests (count of warmed segments).
   int get cachedSegmentCountForTest => _segmentCache.length;
+
+  /// 0.2.65: offer [subtitles] to the television. The AirPlay hand-off
+  /// calls this with the caption track the phone is showing (or with an
+  /// empty list) BEFORE it starts a session, so the playlist it serves
+  /// already carries them. [durationSeconds] sizes the caption playlist.
+  void setSubtitles(
+    List<RelaySubtitle> subtitles, {
+    int durationSeconds = 1440,
+  }) {
+    _subtitles = subtitles;
+    _subtitleDurationSeconds = durationSeconds > 0 ? durationSeconds : 1440;
+  }
+
+  /// The captions currently offered — a test seam.
+  List<RelaySubtitle> get subtitlesForTest => _subtitles;
 
   /// True while the server is up.
   bool get isRunning => _server != null;
@@ -653,6 +806,15 @@ class CastRelay {
         );
         return;
       }
+      // 0.2.65: the caption rendition the master playlist points at.
+      if (segments.length == 3 && segments[2] == 'subs.m3u8') {
+        await _serveSubtitles(request, playlist: true);
+        return;
+      }
+      if (segments.length == 3 && segments[2] == 'subs.vtt') {
+        await _serveSubtitles(request, playlist: false);
+        return;
+      }
       if (segments.length == 3 && segments[2] == 'u') {
         response.statusCode = HttpStatus.notFound;
         await response.close();
@@ -707,15 +869,47 @@ class CastRelay {
       await response.close();
       return;
     }
-    final String rewritten = rewriteHlsPlaylist(
+    String rewritten = rewriteHlsPlaylist(
       body,
       playlistBase,
       '${_relayBase(server)}/u',
     );
+    // 0.2.65: after the rewrite (so the caption URIs stay inside this
+    // relay's own path), add the caption rendition the TV will show.
+    if (_subtitles.isNotEmpty) {
+      rewritten = castRelayWithSubtitleRendition(rewritten, _subtitles.first);
+    }
     final List<int> bytes = utf8.encode(rewritten);
     response.statusCode = HttpStatus.ok;
     response.headers.contentType =
         ContentType('application', 'vnd.apple.mpegurl');
+    response.headers.set('Cache-Control', 'no-store');
+    response.contentLength = bytes.length;
+    response.add(bytes);
+    await response.close();
+  }
+
+  /// Serve the caption playlist / WebVTT file (0.2.65). Both come from
+  /// memory — no upstream fetch, because the captions are the app's own
+  /// subtitle file, converted to WebVTT on the way in.
+  Future<void> _serveSubtitles(
+    HttpRequest request, {
+    required bool playlist,
+  }) async {
+    final HttpResponse response = request.response;
+    if (_subtitles.isEmpty) {
+      response.statusCode = HttpStatus.notFound;
+      await response.close();
+      return;
+    }
+    final String body = playlist
+        ? castRelaySubtitlePlaylist(durationSeconds: _subtitleDurationSeconds)
+        : castRelaySubtitleFile(_subtitles.first.webVtt);
+    final List<int> bytes = utf8.encode(body);
+    response.statusCode = HttpStatus.ok;
+    response.headers.contentType = playlist
+        ? ContentType('application', 'vnd.apple.mpegurl')
+        : ContentType('text', 'vtt');
     response.headers.set('Cache-Control', 'no-store');
     response.contentLength = bytes.length;
     response.add(bytes);

@@ -3,8 +3,39 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.64 as of
-this writing); the release tag matches the version, e.g. `v0.2.64`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.65 as of
+this writing); the release tag matches the version, e.g. `v0.2.65`.
+
+## What 0.2.65 changed
+
+Subtitles on AirPlay, and one tap to play on a TV that is already
+connected.
+
+- **Captions reach the TV.** mpv draws subtitles in a Flutter overlay,
+  which cannot appear on a television — so every episode handed over
+  played without captions however they looked on the phone. The relay
+  that already serves the episode to the TV now publishes the caption
+  track on screen as a WebVTT subtitle rendition inside the HLS master
+  playlist, and the TV renders the captions itself. `.srt` and `.vtt`
+  tracks are converted on the way in; a track that cannot be expressed
+  as WebVTT (ASS/SSA, encrypted) still plays on the phone only. With
+  captions off, the TV gets none — as before.
+- **The TV picks the caption track automatically.** The native side no
+  longer requires a language match to take a caption track: a stream
+  with exactly one caption rendition shows it, whichever language the
+  TV itself is set to.
+- **One tap when the TV is already connected.** The TV button used to
+  open Apple's device list every single time, even with the TV already
+  picked — so "play on my TV" read as "choose a TV again". A connected
+  TV now gets the episode straight from the tap, captions included,
+  and the app shows the TV's own name ("Playing on [LG] webOS TV …").
+  With no TV connected it opens Apple's list, which is the only place
+  iOS lets a TV be chosen.
+
+0.2.64 never produced an installable build: it shipped a compile error
+(a handler called with no argument after `closed` started carrying the
+TV's position), so the build died at the analyse step. That is fixed
+here, so this release carries the end-of-episode AirPlay fix as well.
 
 ## What 0.2.64 changed
 

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import 'cast_relay.dart';
 
@@ -23,6 +25,15 @@ import 'cast_relay.dart';
 ///  3. reports `started` / `failed` / `closed` so the in-app player
 ///     pauses only once the TV really has the picture, and resumes
 ///     where it left off when the TV stops.
+///
+/// 0.2.65 — CAPTIONS ON THE TV. mpv draws subtitles into a Flutter
+/// overlay, and an overlay on the phone can never appear on the TV, so
+/// every episode handed over played without captions even though the
+/// phone was showing them. The relay now publishes the caption track
+/// the phone is showing as a WebVTT subtitle rendition inside the HLS
+/// master playlist it serves, and the television renders the captions
+/// itself. Pass the active track's [subtitleUrl] to [prepare] / [play];
+/// a stream with captions off simply gets none.
 ///
 /// 0.2.64 — THE END-OF-EPISODE BUG. While the TV had the picture this
 /// app's own player (mpv) sat paused at the hand-off point, so it never
@@ -166,6 +177,20 @@ class AirPlayService {
     }
   }
 
+  /// 0.2.65 — the name of the TV the phone is playing to, or null when
+  /// no AirPlay route is active (the system owns route discovery; this
+  /// only reports the one that is connected).
+  Future<String?> currentRouteName() async {
+    try {
+      return await _channel.invokeMethod<String>('routeName');
+    } on MissingPluginException {
+      _supported = false;
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   /// 0.2.49 — register the stream that is playing RIGHT NOW as the one
   /// to hand to a TV. Nothing visible happens; the native side keeps it
   /// and, the moment the user picks a TV/AirPlay receiver, it starts
@@ -175,7 +200,17 @@ class AirPlayService {
     Map<String, String> headers = const <String, String>{},
     String? language,
     int positionMs = 0,
+    String? subtitleUrl,
+    String subtitleLabel = 'English',
+    int durationMs = 0,
   }) async {
+    await _registerSubtitles(
+      subtitleUrl: subtitleUrl,
+      subtitleLabel: subtitleLabel,
+      language: language,
+      headers: headers,
+      durationMs: durationMs,
+    );
     final ({String url, Map<String, String> headers}) target =
         await _videoTarget(url, headers);
     try {
@@ -199,7 +234,17 @@ class AirPlayService {
     Map<String, String> headers = const <String, String>{},
     String? language,
     int positionMs = 0,
+    String? subtitleUrl,
+    String subtitleLabel = 'English',
+    int durationMs = 0,
   }) async {
+    await _registerSubtitles(
+      subtitleUrl: subtitleUrl,
+      subtitleLabel: subtitleLabel,
+      language: language,
+      headers: headers,
+      durationMs: durationMs,
+    );
     final ({String url, Map<String, String> headers}) target =
         await _videoTarget(url, headers);
     try {
@@ -241,6 +286,52 @@ class AirPlayService {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  /// 0.2.65 — fetch the caption track the phone is showing and hand it
+  /// to the relay, so the TV gets the same captions. Best-effort in every
+  /// direction: no URL, a failed fetch or a format WebVTT cannot express
+  /// all mean "no captions on the TV", never a failed hand-off.
+  Future<void> _registerSubtitles({
+    required String? subtitleUrl,
+    required String subtitleLabel,
+    required String? language,
+    required Map<String, String> headers,
+    required int durationMs,
+  }) async {
+    if (subtitleUrl == null || subtitleUrl.isEmpty) {
+      _relay.setSubtitles(const <RelaySubtitle>[]);
+      return;
+    }
+    try {
+      final http.Response response = await http
+          .get(Uri.parse(subtitleUrl), headers: headers)
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        _relay.setSubtitles(const <RelaySubtitle>[]);
+        return;
+      }
+      final String? vtt = castRelayToWebVtt(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (vtt == null) {
+        _relay.setSubtitles(const <RelaySubtitle>[]);
+        return;
+      }
+      final String code = (language ?? 'en').split('-').first.toLowerCase();
+      _relay.setSubtitles(
+        <RelaySubtitle>[
+          RelaySubtitle(
+            label: subtitleLabel.trim().isEmpty ? 'English' : subtitleLabel,
+            language: code.isEmpty ? 'en' : code,
+            webVtt: vtt,
+          ),
+        ],
+        durationSeconds: durationMs > 0 ? durationMs ~/ 1000 : 1440,
+      );
+    } catch (_) {
+      _relay.setSubtitles(const <RelaySubtitle>[]);
     }
   }
 

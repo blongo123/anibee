@@ -231,20 +231,16 @@ class _WatchScreenState extends State<WatchScreen> {
         : _savedResume;
     // 0.2.49: AirPlay-ready as soon as the episode is up, even before
     // the user ever opens it full screen.
-    unawaited(
-      _airplay.prepare(
-        url: stream.url,
-        headers: stream.headers,
-        language: widget.store.subtitleLanguage,
-        positionMs: startAt.inMilliseconds,
-      ),
-    );
+    unawaited(_prepareAirPlay(stream, positionMs: startAt.inMilliseconds));
     await widget.trailer.loadStream(
       stream,
       muted: false,
       subtitleLanguage: _storeSubtitleLanguage,
       startAt: startAt,
     );
+    // 0.2.65: now that the caption track is picked, register it too —
+    // the TV shows the same captions the phone does.
+    if (mounted) unawaited(_prepareAirPlay(stream));
     if (!mounted) return;
     setState(() {
       _resolving = false;
@@ -882,18 +878,66 @@ class _WatchScreenState extends State<WatchScreen> {
       TopNotification.show(context, 'Still finding sources…', neutral: true);
       return;
     }
-    await _airplay.prepare(
-      url: stream.url,
-      headers: stream.headers,
-      language: widget.store.subtitleLanguage,
-      positionMs: widget.trailer.player.state.position.inMilliseconds,
-    );
+    // 0.2.65: a TV that is already connected gets the picture on this
+    // one tap — no list asking which TV it is.
+    if (await _airplay.isActive()) {
+      final ({String url, String label, String language})? sub =
+          _activeSubtitleForTv();
+      final bool sent = await _airplay.play(
+        url: stream.url,
+        headers: stream.headers,
+        language: sub?.language ?? widget.store.subtitleLanguage,
+        positionMs: widget.trailer.player.state.position.inMilliseconds,
+        subtitleUrl: sub?.url,
+        subtitleLabel: sub?.label ?? 'English',
+        durationMs: widget.trailer.player.state.duration.inMilliseconds,
+      );
+      if (!mounted) return;
+      if (sent) return;
+    }
+    await _prepareAirPlay(stream);
     if (!mounted) return;
     final bool shown = await _airplay.showPicker();
     if (!mounted) return;
     if (!shown) {
       TopNotification.show(context, 'AirPlay is not available on this device');
     }
+  }
+
+  /// 0.2.65 — the caption track this page is showing, as a URL the TV
+  /// can be given (see the full player's twin of this helper).
+  ({String url, String label, String language})? _activeSubtitleForTv() {
+    final SubtitleTrack track =
+        widget.trailer.player.state.track.subtitle;
+    if (track.id == 'no' || track.id == 'auto') return null;
+    if (!track.id.startsWith('http')) return null;
+    final String label = (track.title ?? track.language ?? 'English').trim();
+    final String language =
+        (track.language ?? 'en').split('-').first.toLowerCase();
+    return (
+      url: track.id,
+      label: label.isEmpty ? 'English' : label,
+      language: language.isEmpty ? 'en' : language,
+    );
+  }
+
+  /// Register [stream] (and the caption track on screen) for AirPlay.
+  Future<void> _prepareAirPlay(
+    ResolvedStream stream, {
+    int? positionMs,
+  }) async {
+    final ({String url, String label, String language})? sub =
+        _activeSubtitleForTv();
+    await _airplay.prepare(
+      url: stream.url,
+      headers: stream.headers,
+      language: sub?.language ?? widget.store.subtitleLanguage,
+      positionMs: positionMs ??
+          widget.trailer.player.state.position.inMilliseconds,
+      subtitleUrl: sub?.url,
+      subtitleLabel: sub?.label ?? 'English',
+      durationMs: widget.trailer.player.state.duration.inMilliseconds,
+    );
   }
 
   /// The gear on the inline player (0.2.56): speed, subtitles, audio and

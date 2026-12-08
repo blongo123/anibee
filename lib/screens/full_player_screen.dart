@@ -231,6 +231,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// play over each other.
   final AirPlayService _airplay = AirPlayService();
   bool _airplayActive = false;
+
+  /// 0.2.65: the TV's own name ("[LG] webOS TV UM6900PUA") once it is
+  /// connected, so the button says where the picture is going.
+  String? _airplayTvName;
   StreamSubscription<void>? _airplayStartedSub;
   StreamSubscription<void>? _airplayClosedSub;
   StreamSubscription<String>? _airplayFailedSub;
@@ -625,9 +629,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _airplayStartedSub = AirPlayService.started.listen(
       (void _) => _onAirPlayStarted(),
     );
-    _airplayClosedSub = AirPlayService.closed.listen(
-      (void _) => _onAirPlayClosed(),
-    );
+    _airplayClosedSub = AirPlayService.closed.listen(_onAirPlayClosed);
     _airplayFailedSub = AirPlayService.failed.listen(_onAirPlayFailed);
     // 0.2.64: the TV reached the end of the episode — advance instead of
     // letting our own (paused) player replay it.
@@ -1533,26 +1535,42 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.35: a dub keeps (or drops) its captions per the setting, and
     // an active AirPlay session follows the new episode/stream.
     unawaited(_applyDubSubtitles());
-    if (_airplayActive) {
-      // The TV follows the new episode/stream.
-      unawaited(
-        _airplay.prepare(
-          url: stream.url,
-          headers: stream.headers,
-          language: 'en',
-        ),
-      );
-    } else {
-      // 0.2.49: every loaded episode is AirPlay-ready, so choosing the
-      // TV from Now Playing goes straight to the TV.
-      unawaited(
-        _airplay.prepare(
-          url: stream.url,
-          headers: stream.headers,
-          language: 'en',
-        ),
-      );
-    }
+    // 0.2.49: every loaded episode is AirPlay-ready, so choosing the TV
+    // from Now Playing goes straight to the TV (and an active session
+    // follows the new episode/stream).
+    unawaited(_prepareAirPlay(stream));
+  }
+
+  /// 0.2.65 — the caption track the phone is showing, as a URL the TV
+  /// can be given. Only external tracks (mpv stores their URL in `id`)
+  /// can be published; "off"/"auto" and embedded tracks return null.
+  ({String url, String label, String language})? _activeSubtitleForTv() {
+    final SubtitleTrack track = _player.state.track.subtitle;
+    if (track.id == 'no' || track.id == 'auto') return null;
+    if (!track.id.startsWith('http')) return null;
+    final String label = (track.title ?? track.language ?? 'English').trim();
+    final String language =
+        (track.language ?? 'en').split('-').first.toLowerCase();
+    return (
+      url: track.id,
+      label: label.isEmpty ? 'English' : label,
+      language: language.isEmpty ? 'en' : language,
+    );
+  }
+
+  /// Register [stream] (plus the caption track on screen) for AirPlay.
+  Future<void> _prepareAirPlay(ResolvedStream stream) async {
+    final ({String url, String label, String language})? sub =
+        _activeSubtitleForTv();
+    await _airplay.prepare(
+      url: stream.url,
+      headers: stream.headers,
+      language: sub?.language ?? 'en',
+      positionMs: _player.state.position.inMilliseconds,
+      subtitleUrl: sub?.url,
+      subtitleLabel: sub?.label ?? 'English',
+      durationMs: _player.state.duration.inMilliseconds,
+    );
   }
 
   /// 0.2.35 — "Subtitles on dub". Honours the Settings switch whenever
@@ -1612,17 +1630,38 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _snack('Nothing to send to the TV yet');
       return;
     }
+    final ({String url, String label, String language})? sub =
+        _activeSubtitleForTv();
+    final int positionMs = _player.state.position.inMilliseconds;
+    final int durationMs = _player.state.duration.inMilliseconds;
+    // 0.2.65 — ONE TAP WHEN THE TV IS ALREADY CONNECTED. The old flow
+    // always opened Apple's list, even with the TV already picked, so
+    // "play on my TV" looked like "choose a TV again". A connected TV
+    // now gets the picture straight away.
+    if (await _airplay.isActive()) {
+      final bool sent = await _airplay.play(
+        url: stream.url,
+        headers: stream.headers,
+        language: sub?.language ?? 'en',
+        positionMs: positionMs,
+        subtitleUrl: sub?.url,
+        subtitleLabel: sub?.label ?? 'English',
+        durationMs: durationMs,
+      );
+      if (!mounted) return;
+      if (sent) {
+        _snack(_airplayTvName == null
+            ? 'Playing on your TV'
+            : 'Playing on $_airplayTvName');
+        return;
+      }
+    }
     // 0.2.50: the button only asks WHICH TV. Picking one hands the
     // episode over automatically — the app keeps its own screen.
     // 0.2.53: awaited, and with the current position — the picker
     // needs the loopback stream registered BEFORE it opens, and the
     // TV should continue where the phone is, not at 00:00.
-    await _airplay.prepare(
-      url: stream.url,
-      headers: stream.headers,
-      language: 'en',
-      positionMs: _player.state.position.inMilliseconds,
-    );
+    await _prepareAirPlay(stream);
     if (!mounted) return;
     final bool shown = await _airplay.showPicker();
     if (!mounted) return;
@@ -1635,12 +1674,26 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     if (!mounted) return;
     unawaited(_player.pause());
     setState(() => _airplayActive = true);
-    _snack('Playing on your TV');
+    // 0.2.65: name the TV it is playing on, so the button reads like
+    // "your TV" rather than a generic AirPlay icon.
+    unawaited(
+      _airplay.currentRouteName().then((String? name) {
+        if (mounted && name != null && name.isNotEmpty) {
+          setState(() => _airplayTvName = name);
+        }
+      }),
+    );
+    _snack(_airplayTvName == null
+        ? 'Playing on your TV'
+        : 'Playing on $_airplayTvName');
   }
 
   void _onAirPlayFailed(String message) {
     if (!mounted) return;
-    setState(() => _airplayActive = false);
+    setState(() {
+      _airplayActive = false;
+      _airplayTvName = null;
+    });
     unawaited(_player.play());
     _snack(message);
   }
@@ -1653,7 +1706,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// episode playing again.
   void _onAirPlayClosed(int positionMs) {
     if (!mounted) return;
-    setState(() => _airplayActive = false);
+    setState(() {
+      _airplayActive = false;
+      _airplayTvName = null;
+    });
     if (positionMs > 5000) {
       _resumeApplied = true;
       unawaited(_player.seek(Duration(milliseconds: positionMs)));
@@ -4901,8 +4957,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                       accent: accent,
                       active: _airplayActive,
                       tooltip: _airplayActive
-                          ? 'Stop AirPlay'
-                          : 'AirPlay to a TV',
+                          ? 'Stop AirPlay${_airplayTvName == null ? '' : ' — $_airplayTvName'}'
+                          : 'Play on your TV',
                       onTap: _onAirPlayTap,
                     ),
                     _RoundButton(

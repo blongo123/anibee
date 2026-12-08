@@ -98,6 +98,10 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       result(videoPlayer?.isExternalPlaybackActive ?? false)
     case "showPicker":
       showPicker(result: result)
+    // 0.2.65: the TV's own name, so the app can say where the picture is
+    // going instead of showing an anonymous AirPlay icon.
+    case "routeName":
+      result(currentRouteName())
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -627,12 +631,18 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   /// one. With a single legible option that is the only choice there
   /// is, so it is taken — a TV showing no captions at all is the worse
   /// outcome for an anime episode.
+  ///
+  /// 0.2.65: the relay now publishes the app's own subtitle file as
+  /// that single legible rendition, so this is also what puts the
+  /// captions on the TV. It no longer needs a language to act: a stream
+  /// with exactly one caption track shows it, whatever the TV's own
+  /// language settings say (a TV set to another language would
+  /// otherwise leave the captions off — the report this fixes).
   private func selectSubtitles(
     item: AVPlayerItem,
     asset: AVURLAsset,
     language: String?
   ) {
-    guard let language = language, !language.isEmpty else { return }
     asset.loadValuesAsynchronously(
       forKeys: ["availableMediaCharacteristicsWithMediaSelectionOptions"]
     ) {
@@ -640,15 +650,18 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
         guard
           let group = asset.mediaSelectionGroup(
             forMediaCharacteristic: .legible
-          )
+          ),
+          !group.options.isEmpty
         else { return }
-        let matches = AVMediaSelectionGroup.mediaSelectionOptions(
-          from: group.options,
-          with: Locale(identifier: language)
-        )
-        if let option = matches.first {
-          item.select(option, in: group)
-          return
+        if let language = language, !language.isEmpty {
+          let matches = AVMediaSelectionGroup.mediaSelectionOptions(
+            from: group.options,
+            with: Locale(identifier: language)
+          )
+          if let option = matches.first {
+            item.select(option, in: group)
+            return
+          }
         }
         if group.options.count == 1, let only = group.options.first {
           item.select(only, in: group)
@@ -742,6 +755,15 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private func isAirPlayRouteActive() -> Bool {
     let route = AVAudioSession.sharedInstance().currentRoute
     return route.outputs.contains { $0.portType == .airPlay }
+  }
+
+  /// The name of the AirPlay receiver currently playing, e.g.
+  /// "[LG] webOS TV UM6900PUA". nil when no TV is connected. iOS owns
+  /// route discovery, so this reports the connected one; it cannot pick
+  /// a different one on the app's behalf.
+  private func currentRouteName() -> String? {
+    let route = AVAudioSession.sharedInstance().currentRoute
+    return route.outputs.first { $0.portType == .airPlay }?.portName
   }
 
   /// The Flutter view controller's view: the video layer belongs there,

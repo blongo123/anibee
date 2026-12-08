@@ -1,0 +1,141 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:anibee/services/cast_relay.dart';
+
+/// 0.2.65 — captions on the TV.
+///
+/// mpv draws subtitles into a Flutter overlay, so a TV playing the
+/// episode itself showed none. The relay publishes the caption track on
+/// screen as a WebVTT rendition inside the HLS master playlist it serves.
+/// These are the pure pieces: the conversion, the master-playlist edit,
+/// the caption playlist and the caption file.
+void main() {
+  const String srt = '1\n'
+      '00:00:01,000 --> 00:00:03,500\n'
+      'Hello there\n'
+      '\n'
+      '2\n'
+      '00:00:04,000 --> 00:00:06,000\n'
+      'Second line\n';
+
+  group('castRelayToWebVtt', () {
+    test('converts SubRip to WebVTT and drops the cue numbers', () {
+      final String? vtt = castRelayToWebVtt(srt);
+      expect(vtt, isNotNull);
+      expect(vtt!, startsWith('WEBVTT'));
+      expect(vtt, contains('00:00:01.000 --> 00:00:03.500'));
+      expect(vtt, contains('Hello there'));
+      expect(vtt, contains('00:00:04.000 --> 00:00:06.000'));
+      // A bare cue number left in WebVTT would be shown on the TV.
+      expect(vtt, isNot(matches(RegExp(r'\n1\n'))));
+      expect(vtt, isNot(contains(',500')));
+    });
+
+    test('passes WebVTT through unchanged in substance', () {
+      const String webvtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n';
+      final String? vtt = castRelayToWebVtt(webvtt);
+      expect(vtt, isNotNull);
+      expect(vtt!, startsWith('WEBVTT'));
+      expect(vtt, contains('00:00:01.000 --> 00:00:02.000'));
+      expect(vtt, contains('Hi'));
+    });
+
+    test('refuses what WebVTT cannot express, so the TV just plays', () {
+      expect(
+        castRelayToWebVtt(
+          '[Script Info]\nTitle: x\n\n[Events]\n'
+          'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n',
+        ),
+        isNull,
+      );
+      expect(castRelayToWebVtt(''), isNull);
+      expect(castRelayToWebVtt('not a subtitle file at all'), isNull);
+    });
+  });
+
+  group('castRelayWithSubtitleRendition', () {
+    const String master = '#EXTM3U\n'
+        '#EXT-X-VERSION:3\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n'
+        'low/index.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720\n'
+        'high/index.m3u8\n';
+
+    const RelaySubtitle subtitle = RelaySubtitle(
+      label: 'English',
+      language: 'en',
+      webVtt: 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n',
+    );
+
+    test('adds a subtitles group and points every variant at it', () {
+      final String out = castRelayWithSubtitleRendition(master, subtitle);
+      expect(
+        out,
+        contains(
+          '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English"',
+        ),
+      );
+      expect(out, contains('URI="subs.m3u8"'));
+      expect(out, contains('LANGUAGE="en"'));
+      expect(out, contains('DEFAULT=YES'));
+      expect(
+        RegExp('SUBTITLES="subs"').allMatches(out).length,
+        2,
+        reason: 'both variants must point at the caption track',
+      );
+      // The variant URIs themselves are untouched.
+      expect(out, contains('\nlow/index.m3u8'));
+      expect(out, contains('\nhigh/index.m3u8'));
+    });
+
+    test('leaves a media playlist alone (nowhere to declare captions)', () {
+      const String media = '#EXTM3U\n'
+          '#EXTINF:4.0,\n'
+          'seg0.ts\n'
+          '#EXT-X-ENDLIST\n';
+      expect(castRelayWithSubtitleRendition(media, subtitle), media);
+    });
+
+    test('never adds the group twice', () {
+      final String once = castRelayWithSubtitleRendition(master, subtitle);
+      final String twice = castRelayWithSubtitleRendition(once, subtitle);
+      expect(twice, once);
+    });
+  });
+
+  group('caption files', () {
+    test('the playlist is a one-segment VOD track with the episode length',
+        () {
+      final String playlist =
+          castRelaySubtitlePlaylist(durationSeconds: 1440);
+      expect(playlist, startsWith('#EXTM3U'));
+      expect(playlist, contains('#EXT-X-PLAYLIST-TYPE:VOD'));
+      expect(playlist, contains('#EXT-X-TARGETDURATION:1440'));
+      expect(playlist, contains('#EXTINF:1440.000,'));
+      expect(playlist, contains('subs.vtt'));
+      expect(playlist, contains('#EXT-X-ENDLIST'));
+    });
+
+    test('an unknown duration still yields a usable playlist', () {
+      final String playlist = castRelaySubtitlePlaylist(durationSeconds: 0);
+      expect(playlist, contains('#EXTINF:60.000,'));
+    });
+
+    test('the WebVTT file carries the HLS timestamp map', () {
+      final String file = castRelaySubtitleFile(
+        'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n',
+      );
+      expect(file, startsWith('WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0'));
+      expect(file, contains('00:00:01.000 --> 00:00:02.000'));
+      expect('WEBVTT'.allMatches(file).length, 1);
+    });
+
+    test('an existing timestamp map is replaced, not duplicated', () {
+      final String file = castRelaySubtitleFile(
+        'WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n'
+        '00:00:01.000 --> 00:00:02.000\nHi\n',
+      );
+      expect('X-TIMESTAMP-MAP'.allMatches(file).length, 1);
+      expect(file, contains('MPEGTS:0'));
+    });
+  });
+}
