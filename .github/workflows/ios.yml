@@ -16,10 +16,10 @@
 #
 # Trigger: every push to main, or manual Run workflow.
 #
-# 0.2.63: `runner` input. GitHub's macos-latest pool sometimes accepts a
-# job and then cancels it before a single step runs ("not acquired by
-# Runner of type hosted"). Re-dispatching with runner=macos-14 uses the
-# ARM image instead of waiting out the same pool again.
+# 0.2.65: a manual run can name the Mac image it wants (`runner`).
+# macos-latest has repeatedly sat queued for 15 minutes and then been
+# cancelled without ever acquiring a machine; macos-15 is a separate
+# pool, so the same build can be asked for there instead.
 
 name: Build AniBee iOS (Unsigned IPA)
 
@@ -29,9 +29,9 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'Runner image (macos-latest or macos-14)'
+        description: Mac image to build on (macos-15, macos-14, macos-latest)
         required: false
-        default: 'macos-latest'
+        default: macos-latest
 
 permissions:
   contents: write
@@ -42,7 +42,7 @@ env:
 jobs:
   ios:
     name: iOS Build (Unsigned)
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ github.event.inputs.runner || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
