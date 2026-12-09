@@ -39,12 +39,22 @@ void main() {
       expect(vtt, contains('Hi'));
     });
 
+    test('converts ASS dialogue and drops its style overrides', () {
+      final String? vtt = castRelayToWebVtt(
+        '[Script Info]\nTitle: x\n\n[V4+ Styles]\nFormat: Name\n\n'
+        '[Events]\n'
+        'Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n'
+        'Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\an8}Hi\\Nthere\n',
+      );
+      expect(vtt, isNotNull);
+      expect(vtt!, contains('00:00:01.000 --> 00:00:02.500'));
+      expect(vtt, contains('Hi\nthere'));
+      expect(vtt, isNot(contains('\\an8')));
+    });
+
     test('refuses what WebVTT cannot express, so the TV just plays', () {
       expect(
-        castRelayToWebVtt(
-          '[Script Info]\nTitle: x\n\n[Events]\n'
-          'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n',
-        ),
+        castRelayToWebVtt('[Script Info]\nTitle: x\n\n[Events]\n'),
         isNull,
       );
       expect(castRelayToWebVtt(''), isNull);
@@ -99,6 +109,30 @@ void main() {
       final String once = castRelayWithSubtitleRendition(master, subtitle);
       final String twice = castRelayWithSubtitleRendition(once, subtitle);
       expect(twice, once);
+    });
+
+    // 0.2.66: the resolvers hand over the best VARIANT, not the master,
+    // so the relay used to serve a media playlist at master.m3u8 — with
+    // nowhere to declare captions and the TV showed none at all.
+    test('wraps a media-playlist source in a master with captions', () {
+      final String wrapped = castRelayMediaMasterWithSubtitle(subtitle);
+      expect(wrapped, startsWith('#EXTM3U'));
+      expect(wrapped, contains('TYPE=SUBTITLES'));
+      expect(wrapped, contains('URI="subs.m3u8"'));
+      expect(wrapped, contains('#EXT-X-STREAM-INF:BANDWIDTH='));
+      expect(wrapped, contains('SUBTITLES="subs"'));
+      expect(wrapped, contains('\nv.m3u8'));
+      // No segment lines: the variant playlist itself is not inline.
+      expect(wrapped, isNot(contains('.ts')));
+    });
+
+    test('the caption media line is the same one the master edit adds', () {
+      final String line = castRelaySubtitleMediaLine(subtitle);
+      expect(line, startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES'));
+      expect(
+        castRelayWithSubtitleRendition(master, subtitle),
+        contains(line),
+      );
     });
   });
 

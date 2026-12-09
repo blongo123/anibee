@@ -1603,6 +1603,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       if (english == null) return;
       await _player.setSubtitleTrack(english);
       if (mounted) setState(() {});
+      _syncTvCaptions();
     } catch (_) {
       // Captions are best-effort; playback continues without them.
     }
@@ -1695,7 +1696,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _airplayTvName = null;
     });
     unawaited(_player.play());
-    _snack(message);
+    // 0.2.66: add what the relay saw. "The TV never reached this phone"
+    // and "the source refused this phone" look the same on screen but
+    // need opposite fixes.
+    final String? note = _airplay.lastHandOffNote();
+    _snack(note == null ? message : '$message $note');
+  }
+
+  /// 0.2.66 — the caption track changed while a TV has the picture:
+  /// publish the new one to the relay, so the TV's next hand-off (and
+  /// its caption menu) carries the captions the phone is showing.
+  void _syncTvCaptions() {
+    final ResolvedStream? stream = _currentStream;
+    if (!_airplayActive || stream == null) return;
+    unawaited(_prepareAirPlay(stream));
   }
 
   /// The TV stopped (route lost, or the user stopped AirPlay): come
@@ -2838,6 +2852,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       }
     }
     if (mounted) setState(() {});
+    _syncTvCaptions();
     _pokeControls();
   }
 
@@ -3202,6 +3217,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                 onTap: () async {
                   await _player.setSubtitleTrack(SubtitleTrack.no());
                   if (mounted) setState(() {});
+                  _syncTvCaptions();
                 },
               ),
               for (final SubtitleTrack t in list)
@@ -3220,6 +3236,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   onTap: () async {
                     await _player.setSubtitleTrack(t);
                     if (mounted) setState(() {});
+                    _syncTvCaptions();
                     unawaited(_loadSubtitleDiagnostics());
                   },
                 ),

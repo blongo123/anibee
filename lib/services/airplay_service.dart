@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -305,16 +306,12 @@ class AirPlayService {
       return;
     }
     try {
-      final http.Response response = await http
-          .get(Uri.parse(subtitleUrl), headers: headers)
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200) {
+      final String? body = await _subtitleBody(subtitleUrl, headers);
+      if (body == null) {
         _relay.setSubtitles(const <RelaySubtitle>[]);
         return;
       }
-      final String? vtt = castRelayToWebVtt(
-        utf8.decode(response.bodyBytes, allowMalformed: true),
-      );
+      final String? vtt = castRelayToWebVtt(body);
       if (vtt == null) {
         _relay.setSubtitles(const <RelaySubtitle>[]);
         return;
@@ -333,6 +330,46 @@ class AirPlayService {
     } catch (_) {
       _relay.setSubtitles(const <RelaySubtitle>[]);
     }
+  }
+
+  /// The caption file's text: fetched from the CDN, or read from the
+  /// phone's own storage for an offline download (`file://`). Null when
+  /// it cannot be read. Best-effort — captions never fail a hand-off.
+  static Future<String?> _subtitleBody(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    try {
+      if (url.startsWith('file://')) {
+        final File file = File(Uri.parse(url).toFilePath());
+        if (!await file.exists()) return null;
+        return await file.readAsString();
+      }
+      final http.Response response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return null;
+      return utf8.decode(response.bodyBytes, allowMalformed: true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 0.2.66 — one short line explaining the last hand-off failure, from
+  /// what the relay itself saw. "The TV never reached this phone" and
+  /// "the source refused the phone" look identical on screen otherwise,
+  /// and they need opposite fixes. Null when there is nothing to add.
+  String? lastHandOffNote() {
+    final CastRelayDiagnostics diag = _relay.snapshot();
+    if (!diag.running) return 'The stream relay did not start.';
+    final int? status = diag.lastUpstreamStatus;
+    if (status != null && status != 200) {
+      return 'The source refused this phone (HTTP $status).';
+    }
+    if (diag.requestCount == 0) {
+      return 'Your TV never asked this phone for the video — check that both are on the same Wi-Fi.';
+    }
+    return null;
   }
 
   /// The URL the TV player should load.

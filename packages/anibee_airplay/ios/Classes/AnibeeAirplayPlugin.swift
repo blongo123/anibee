@@ -268,6 +268,10 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     newPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
     newPlayer.preventsDisplaySleepDuringVideoPlayback = true
     newPlayer.automaticallyWaitsToMinimizeStalling = true
+    // 0.2.66: the app decides which caption track the TV shows. Without
+    // this iOS re-applies the user's system language preference on top
+    // of the selection made below, and the TV ended up with no captions.
+    newPlayer.appliesMediaSelectionCriteriaAutomatically = false
     // Never heard on top of the app's own audio: it unmutes itself the
     // moment the TV really has the picture.
     newPlayer.isMuted = true
@@ -360,6 +364,15 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private func observeItem(_ item: AVPlayerItem) {
     statusObservation = item.observe(\.status, options: [.new]) {
       [weak self] observed, _ in
+      // 0.2.66: the caption group can appear only once the item is
+      // ready. A selection made while it was still loading was lost, so
+      // the TV played the episode with no captions at all.
+      if observed.status == .readyToPlay {
+        DispatchQueue.main.async {
+          self?.reapplySubtitleSelection(item: observed)
+        }
+        return
+      }
       guard observed.status == .failed else { return }
       let message = observed.error?.localizedDescription
         ?? "AirPlay could not play this episode."
@@ -667,6 +680,39 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
           item.select(only, in: group)
         }
       }
+    }
+  }
+
+  /// 0.2.66 — select the caption track once the item is READY.
+  ///
+  /// `selectSubtitles` runs while the item is still loading, where the
+  /// media selection group is often not built yet; the selection then did
+  /// nothing and the television showed no captions. This runs from the
+  /// status observer, when the group really exists.
+  private func reapplySubtitleSelection(item: AVPlayerItem) {
+    guard
+      let group = item.asset.mediaSelectionGroup(
+        forMediaCharacteristic: .legible
+      ),
+      !group.options.isEmpty
+    else { return }
+    // Already chosen (the early selection worked) — leave it alone.
+    if item.currentMediaSelection.selectedMediaOption(in: group) != nil {
+      return
+    }
+    if let language = preparedLanguage, !language.isEmpty {
+      let matches = AVMediaSelectionGroup.mediaSelectionOptions(
+        from: group.options,
+        with: Locale(identifier: language)
+      )
+      if let option = matches.first {
+        item.select(option, in: group)
+        return
+      }
+    }
+    // One caption track is the only choice there is: take it.
+    if let first = group.options.first {
+      item.select(first, in: group)
     }
   }
 

@@ -3,8 +3,36 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.65 as of
-this writing); the release tag matches the version, e.g. `v0.2.65`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.66 as of
+this writing); the release tag matches the version, e.g. `v0.2.66`.
+
+## What 0.2.66 changed
+
+0.2.65's captions never reached the TV. One thing was wrong, and it was
+enough to hide every caption:
+
+- **The relay served a playlist that had nowhere to put captions.** In
+  HLS only a MASTER playlist can declare caption tracks, and every
+  source hands the app the best VARIANT (a media playlist) instead of
+  the master. The relay served that variant at `master.m3u8`, so the
+  caption track was silently dropped and the TV received the episode
+  with no captions at all. The relay now wraps such a source in a
+  one-variant master (`v.m3u8`) that carries the caption rendition, so
+  the television really does receive one.
+- **ASS/SSA subtitles convert now.** Several sources ship `.ass`, which
+  0.2.65 refused outright — those episodes now get captions too (the
+  dialogue is kept; styling, fonts and positions are dropped).
+- **The caption track is selected when the TV player is READY.** The
+  selection used to run while the item was still loading, where iOS has
+  not built the caption list yet, so it did nothing. It is re-applied
+  once the item is ready, and iOS no longer overrides it with the
+  device's own language preference.
+- **Offline downloads can send captions too** — the caption file is read
+  from the phone instead of downloaded for those.
+- **A failed hand-off now says why**, from what the relay itself saw:
+  "your TV never asked this phone for the video" (both devices are not
+  on the same Wi-Fi) versus "the source refused this phone" (HTTP
+  status). Those two need opposite fixes and looked identical before.
 
 ## What 0.2.65 changed
 

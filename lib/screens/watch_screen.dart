@@ -537,7 +537,10 @@ class _WatchScreenState extends State<WatchScreen> {
       _tvConnecting = false;
       unawaited(widget.trailer.player.play());
       setState(() {});
-      TopNotification.show(context, message);
+      // 0.2.66: add what the relay saw — a TV that never reached this
+      // phone and a source that refused it need opposite fixes.
+      final String? note = _airplay.lastHandOffNote();
+      TopNotification.show(context, note == null ? message : '$message $note');
     });
   }
 

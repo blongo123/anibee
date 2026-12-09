@@ -127,12 +127,12 @@ class RelaySubtitle {
 String? castRelayToWebVtt(String body) {
   final String normalized = body.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   if (normalized.trim().isEmpty) return null;
-  // ASS/SSA cannot be mapped onto WebVTT without a full parser, and a
-  // wrong guess would show cue numbers as dialogue on the TV.
+  // 0.2.66: ASS/SSA is converted too — several sources ship `.ass`, and
+  // refusing it meant those episodes reached the TV with no captions.
   if (normalized.contains('[Script Info]') ||
       normalized.contains('[V4+ Styles]') ||
       normalized.contains('Dialogue:')) {
-    return null;
+    return castRelayAssToWebVtt(normalized);
   }
   final bool isWebVtt = normalized.trimLeft().toUpperCase().startsWith('WEBVTT');
   if (isWebVtt) {
@@ -156,6 +156,52 @@ String? castRelayToWebVtt(String body) {
   }
   if (!sawTiming) return null;
   return 'WEBVTT\n\n${out.join('\n')}';
+}
+
+/// Convert an Advanced SubStation Alpha (`.ass` / `.ssa`) script to
+/// WebVTT, or null when it carries no timed dialogue (0.2.66).
+///
+/// Only the dialogue is kept: style overrides such as `{\an8}` are
+/// dropped, `\N` becomes a line break, and the times are rewritten in
+/// WebVTT form. Positions and fonts are lost — a caption the TV shows at
+/// the right time beats an episode with none. Pure — unit-tested.
+String? castRelayAssToWebVtt(String body) {
+  final List<String> out = <String>[];
+  for (final String raw in body.replaceAll('\r\n', '\n').split('\n')) {
+    final String line = raw.trimRight();
+    if (!line.startsWith('Dialogue:')) continue;
+    // Dialogue: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,
+    // Effect,Text — the text itself may contain commas.
+    final List<String> parts = line.substring('Dialogue:'.length).split(',');
+    if (parts.length < 10) continue;
+    final String? start = _assTime(parts[1]);
+    final String? end = _assTime(parts[2]);
+    if (start == null || end == null) continue;
+    String text = parts.sublist(9).join(',').trim();
+    text = text.replaceAll(RegExp(r'\{[^}]*\}'), '');
+    text = text.replaceAll(RegExp(r'\\[Nn]'), '\n');
+    text = text.replaceAll(RegExp(r'\\h'), ' ');
+    text = text.trim();
+    if (text.isEmpty) continue;
+    out.add('$start --> $end');
+    out.add(text);
+    out.add('');
+  }
+  if (out.isEmpty) return null;
+  return 'WEBVTT\n\n${out.join('\n')}';
+}
+
+/// `0:00:01.23` (ASS, centiseconds) → `00:00:01.230` (WebVTT). Null when
+/// the value is not a time. Pure — unit-tested.
+String? _assTime(String raw) {
+  final Match? m = RegExp(
+    r'^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\s*$',
+  ).firstMatch(raw);
+  if (m == null) return null;
+  String two(String value) => value.padLeft(2, '0');
+  final String frac = (m.group(4) ?? '0').padRight(3, '0');
+  return '${two(m.group(1)!)}:${two(m.group(2)!)}:${two(m.group(3)!)}'
+      '.${frac.substring(0, 3)}';
 }
 
 /// The WebVTT file served to the TV: the cues, plus the HLS timestamp
@@ -194,14 +240,7 @@ String castRelaySubtitlePlaylist({required int durationSeconds}) {
 String castRelayWithSubtitleRendition(String master, RelaySubtitle subtitle) {
   if (!master.contains('#EXT-X-STREAM-INF')) return master;
   if (master.contains('TYPE=SUBTITLES')) return master;
-  final String name = subtitle.label.replaceAll('"', '').trim();
-  final String language = subtitle.language.replaceAll('"', '').trim();
-  final String media =
-      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",'
-      'NAME="${name.isEmpty ? 'English' : name}",'
-      'DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,'
-      '${language.isEmpty ? '' : 'LANGUAGE="$language",'}'
-      'URI="subs.m3u8"';
+  final String media = castRelaySubtitleMediaLine(subtitle);
   final List<String> lines = master.replaceAll('\r\n', '\n').split('\n');
   final bool hasVersion = master.contains('#EXT-X-VERSION');
   final StringBuffer out = StringBuffer();
@@ -222,6 +261,36 @@ String castRelayWithSubtitleRendition(String master, RelaySubtitle subtitle) {
   final String body = out.toString();
   if (inserted) return body;
   return '#EXTM3U\n#EXT-X-VERSION:4\n$media\n$body';
+}
+
+/// The `#EXT-X-MEDIA` line that declares [subtitle] as a caption
+/// rendition of the master playlist the relay serves. Pure — unit-tested.
+String castRelaySubtitleMediaLine(RelaySubtitle subtitle) {
+  final String name = subtitle.label.replaceAll('"', '').trim();
+  final String language = subtitle.language.replaceAll('"', '').trim();
+  return '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",'
+      'NAME="${name.isEmpty ? 'English' : name}",'
+      'DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,'
+      '${language.isEmpty ? '' : 'LANGUAGE="$language",'}'
+      'URI="subs.m3u8"';
+}
+
+/// A one-variant master playlist for a source that is ITSELF a media
+/// playlist (0.2.66).
+///
+/// The resolvers hand over the best VARIANT, not the master (see
+/// `ResolvedStream.url`), and a media playlist has nowhere to declare a
+/// caption track — so the relay used to serve one and the television
+/// saw no captions at all, however carefully they were prepared. This
+/// wraps that media playlist in a master that has exactly one variant
+/// (`v.m3u8`, served by the relay) and the caption rendition. Pure —
+/// unit-tested.
+String castRelayMediaMasterWithSubtitle(RelaySubtitle subtitle) {
+  return '#EXTM3U\n'
+      '#EXT-X-VERSION:4\n'
+      '${castRelaySubtitleMediaLine(subtitle)}\n'
+      '#EXT-X-STREAM-INF:BANDWIDTH=5000000,SUBTITLES="subs"\n'
+      'v.m3u8\n';
 }
 
 /// First variant URI of a master playlist, resolved against [base].
@@ -803,6 +872,17 @@ class CastRelay {
           request,
           Uri.parse(_sourceUrl!),
           playlistBase: Uri.parse(_sourceUrl!),
+          wrapMediaAsMaster: true,
+        );
+        return;
+      }
+      // 0.2.66: the variant behind the master the relay synthesizes for
+      // a source that is itself a media playlist.
+      if (segments.length == 3 && segments[2] == 'v.m3u8') {
+        await _servePlaylist(
+          request,
+          Uri.parse(_sourceUrl!),
+          playlistBase: Uri.parse(_sourceUrl!),
         );
         return;
       }
@@ -851,6 +931,7 @@ class CastRelay {
     HttpRequest request,
     Uri target, {
     required Uri playlistBase,
+    bool wrapMediaAsMaster = false,
   }) async {
     final HttpResponse response = request.response;
     final HttpClientResponse upstream = await _fetchUpstream(target);
@@ -876,8 +957,18 @@ class CastRelay {
     );
     // 0.2.65: after the rewrite (so the caption URIs stay inside this
     // relay's own path), add the caption rendition the TV will show.
+    // 0.2.66: a source that is a media playlist has nowhere to put the
+    // rendition, so that playlist is wrapped in a one-variant master —
+    // without it the TV never received any captions.
     if (_subtitles.isNotEmpty) {
-      rewritten = castRelayWithSubtitleRendition(rewritten, _subtitles.first);
+      if (castRelayIsMasterPlaylist(rewritten)) {
+        rewritten = castRelayWithSubtitleRendition(
+          rewritten,
+          _subtitles.first,
+        );
+      } else if (wrapMediaAsMaster) {
+        rewritten = castRelayMediaMasterWithSubtitle(_subtitles.first);
+      }
     }
     final List<int> bytes = utf8.encode(rewritten);
     response.statusCode = HttpStatus.ok;
