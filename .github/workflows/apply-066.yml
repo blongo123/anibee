@@ -1,0 +1,33 @@
+name: apply 0.2.66
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Reassemble, verify and apply the tested patch
+        run: |
+          set -euo pipefail
+          git fetch origin p66 --depth=1
+          git checkout FETCH_HEAD -- .patch
+          cat .patch/c00 .patch/c01 > /tmp/p.b64
+          base64 -d /tmp/p.b64 > /tmp/p.gz
+          gunzip -c /tmp/p.gz > /tmp/p.patch
+          echo "dd9fe12e43beb4772153354761cb7bc984414323101e6068d1fb847acdd34b2e  /tmp/p.patch" | sha256sum -c -
+          git apply --check /tmp/p.patch
+          git apply /tmp/p.patch
+          rm -rf .patch
+          git config user.name anibee-bot
+          git config user.email bot@anibee.local
+          git add -A
+          git commit -m "0.2.66: captions really reach the TV"
+          git push origin HEAD:main
