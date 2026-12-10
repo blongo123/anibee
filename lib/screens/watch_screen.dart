@@ -170,7 +170,7 @@ class _WatchScreenState extends State<WatchScreen> {
     super.initState();
     // 0.2.56: the episode page is one of the two places without the
     // navigation bar (the other is the full-screen player).
-    AppChrome.instance.hideNav();
+    AppChrome.instance.hideNav(this);
     _episode = widget.initialEpisode;
     _subDub = widget.subDub;
     _stream = widget.stream;
@@ -493,6 +493,9 @@ class _WatchScreenState extends State<WatchScreen> {
   /// is what made the window black and silent before).
   @override
   void dispose() {
+    // 0.2.68: restore the bar FIRST — a failure later in this clean-up
+    // must never leave the user without navigation.
+    AppChrome.instance.showNav(this);
     _progressSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
@@ -518,7 +521,7 @@ class _WatchScreenState extends State<WatchScreen> {
     // hand-off rather than leaving a TV playing behind a mini window.
     unawaited(_airplay.stop());
     _handOffToMini();
-    AppChrome.instance.showNav();
+    AppChrome.instance.showNav(this);
     // Nobody else is left to clean up the player on this route.
     if (widget.ownsPlayer &&
         !identical(MiniPlayerController.instance.player, widget.trailer) &&

@@ -624,7 +624,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   void initState() {
     super.initState();
     // 0.2.56: no navigation bar in full screen.
-    AppChrome.instance.hideNav();
+    AppChrome.instance.hideNav(this);
     // 0.2.47: the full player owns the picture again. A mini window
     // of ANOTHER session must not keep playing behind it.
     unawaited(MiniPlayerController.instance.closeIfOther(widget.trailer));
@@ -770,6 +770,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   @override
   void dispose() {
+    // 0.2.68: restore the bar FIRST — a failure later in this clean-up
+    // must never leave the user without navigation.
+    AppChrome.instance.showNav(this);
     _stallTimer?.cancel();
     _stallSub?.cancel();
     unawaited(_airplay.stop());
@@ -819,8 +822,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       DeviceOrientation.portraitUp,
     ]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    // 0.2.56: back to the normal chrome once the player is gone.
-    AppChrome.instance.showNav();
+    // 0.2.56: back to the normal chrome once the player is gone (the
+    // call at the top of this method already did it; removing again is
+    // harmless).
+    AppChrome.instance.showNav(this);
     super.dispose();
   }
 

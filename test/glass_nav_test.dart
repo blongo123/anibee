@@ -99,6 +99,26 @@ void main() {
     expect(GlassNavBar.blurryBlurSigma, 4.0);
   });
 
+  // 0.2.68: the animetsu bar — a flat surface with icon + label and no
+  // blur, rounding or floating margin.
+  testWidgets('flat: the animetsu bar, no blur and every label shown',
+      (WidgetTester tester) async {
+    await pumpNav(tester, navStyle: 'flat', isDark: true);
+    expect(find.byType(LiquidGlassNavBar), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    for (final String label in <String>[
+      'Home',
+      'Search',
+      'Collection',
+      'Downloads',
+      'You',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final Rect rect = tester.getRect(find.byType(GlassNavBar));
+    expect(rect.height, greaterThanOrEqualTo(GlassNavBar.flatBarHeight));
+  });
+
   /// 0.2.14 REGRESSION ("navigation hi gayeb?", user 2026-11-24
   /// 01:00): the 0.2.13 glass branch wrapped the package bar in a
   /// Stack whose children were ALL positioned (the bar's root

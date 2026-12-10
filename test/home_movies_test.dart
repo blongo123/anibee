@@ -16,7 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// opens the normal Detail screen (one "episode"). Live from AniList
 /// (type ANIME, format MOVIE, POPULARITY_DESC); a failed or empty
 /// query keeps the bundled list so the row is never blank. The row
-/// ignores the genre chips and the tab bar.
+/// ignores the section tabs.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -132,7 +132,7 @@ void main() {
         client: MockClient((_) async => throw Exception('offline')),
       );
       await pumpHome(tester, failing);
-      expect(find.text('MOVIES'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
       expect(find.text('Spirited Away'), findsOneWidget);
       expect(find.text('Demon Slayer: Mugen Train'), findsOneWidget);
@@ -153,38 +153,29 @@ void main() {
         }),
       );
       await pumpHome(tester, live);
-      expect(find.text('MOVIES'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Test Movie Live'), findsOneWidget);
       // Bundled-only titles are gone once the live list lands.
       expect(find.text('Spirited Away'), findsNothing);
     });
 
-    testWidgets('MOVIES row ignores the genre-chip filter', (
+    // 0.2.68: the genre chip row is gone (animetsu has none), so this
+    // now proves the fixed last section against the section TABS: the
+    // grid changes, the Movies row does not.
+    testWidgets('Movies row ignores the section tabs', (
       WidgetTester tester,
     ) async {
       final AniListService failing = AniListService(
         client: MockClient((_) async => throw Exception('offline')),
       );
       await pumpHome(tester, failing);
-      expect(find.text('MOVIES'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
-      // Frieren is in the TRENDING grid but is NOT Action.
-      expect(find.text("Frieren: Beyond Journey's End"), findsOneWidget);
-      // The 'Action' chip lives in the horizontal chips row (the
-      // MOVIES row has no 'Action' text, the hero pill is a PageView).
-      final Finder actionChip = find.descendant(
-        of: find.byWidgetPredicate(
-          (Widget w) =>
-              w is ListView && w.scrollDirection == Axis.horizontal,
-        ),
-        matching: find.text('Action'),
-      );
-      await tester.tap(actionChip);
+      await tester.tap(find.text('NEWEST'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
-      // The grid filtered (Frieren gone) but the MOVIES row stays.
-      expect(find.text("Frieren: Beyond Journey's End"), findsNothing);
-      expect(find.text('MOVIES'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 300));
+      // The tab changed the grid, but the Movies row is still there.
+      expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
     });
 

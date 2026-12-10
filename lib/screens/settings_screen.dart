@@ -183,7 +183,8 @@ class SettingsScreen extends StatelessWidget {
             SafeArea(
               bottom: false,
               child: ListView(
-                padding: const EdgeInsets.only(bottom: 34),
+                // 0.2.68: room for the flat bar, which stays on this page.
+                padding: const EdgeInsets.only(bottom: 120),
                 children: <Widget>[
                   // 0.2.61: Settings has its own header with a way back
                   // to Home, because it is the one page without the
@@ -403,8 +404,13 @@ class SettingsScreen extends StatelessWidget {
                       _chooser(
                         context,
                         title: 'Navigation style',
-                        subtitle: 'The pill at the bottom of the app',
+                        subtitle: 'The bar at the bottom of the app',
                         choices: pillRow(<Widget>[
+                          _NavStylePill(
+                            label: 'Flat',
+                            selected: store.navStyle == 'flat',
+                            onTap: () => store.setNavStyle('flat'),
+                          ),
                           _NavStylePill(
                             label: 'Liquid Glass',
                             selected: store.navStyle == 'glass',

@@ -115,7 +115,7 @@ void main() {
   testWidgets('long-press -> Remove from Continue Watching drops the card',
       (WidgetTester tester) async {
     final SettingsStore store = await pumpHome(tester);
-    expect(find.text('CONTINUE WATCHING'), findsOneWidget);
+    expect(find.text('Continue Watching'), findsOneWidget);
     expect(find.text(summoner.title), findsOneWidget);
     expect(store.watchHistory, hasLength(1));
 
@@ -125,7 +125,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // Card gone from the row immediately...
-    expect(find.text('CONTINUE WATCHING'), findsNothing);
+    expect(find.text('Continue Watching'), findsNothing);
     expect(find.text(summoner.title), findsNothing);
     expect(store.watchHistory, isEmpty);
     // ...and stays gone after a restart (persisted prefs).

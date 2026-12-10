@@ -74,7 +74,6 @@ class _HomeScreenState extends State<HomeScreen> {
   final PageController _pageController = PageController();
   Timer? _autoTimer;
   int _page = 0;
-  String _genre = 'All';
   int _tab = 2; // TRENDING, like the reference.
 
   /// MOVIES row (0.2.9, last section on Home): starts on the bundled
@@ -243,16 +242,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Anime> get _heroItems => _catalogue.sublist(0, 6);
 
-  List<String> get _genres {
-    final List<String> out = <String>['All'];
-    for (final Anime a in _catalogue) {
-      for (final String g in a.genres) {
-        if (!out.contains(g)) out.add(g);
-      }
-    }
-    return out.take(13).toList();
-  }
-
   List<Anime> get _gridItems {
     List<Anime> list;
     switch (_tab) {
@@ -267,9 +256,6 @@ class _HomeScreenState extends State<HomeScreen> {
       case 2: // TRENDING
       default:
         list = _catalogue.sublist(1, 13);
-    }
-    if (_genre != 'All') {
-      list = list.where((Anime a) => a.genres.contains(_genre)).toList();
     }
     return list;
   }
@@ -378,12 +364,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final Color secondaryText = isDark
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
-    final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
-
     final List<Anime> gridItems = _gridItems;
 
-    // Header + genre chips are PINNED: they stay fixed at the top
-    // while only the content below scrolls (Anilili home behaviour).
+    // Header is PINNED: it stays fixed at the top while only the
+    // content below scrolls (animetsu keeps its wordmark in place).
     return Column(
       children: <Widget>[
         // Header: AniBee wordmark left, bell right. (0.2.25: the
@@ -446,48 +430,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-        // Genre chips.
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: _genres.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (BuildContext context, int index) {
-              final String genre = _genres[index];
-              final bool selected = genre == _genre;
-              return InkWell(
-                onTap: () => setState(() => _genre = genre),
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected ? accent : card,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    genre,
-                    style: TextStyle(
-                      color: selected
-                          ? Colors.white
-                          : (isDark
-                                ? AppTheme.textSecondaryDark
-                                : AppTheme.textSecondaryLight),
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 14),
+        // 0.2.68: the genre chip row is gone — animetsu goes straight
+        // from the wordmark to the artwork, so the page opens on the
+        // posters instead of a row of tumblers.
+        const SizedBox(height: 2),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 110),
@@ -551,22 +497,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Row(
                           children: <Widget>[
-                            Container(
-                              width: 4,
-                              height: 18,
-                              decoration: BoxDecoration(
-                                color: accent,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
                             Text(
-                              'CONTINUE WATCHING',
+                              'Continue Watching',
                               style: TextStyle(
                                 color: primaryText,
-                                fontSize: 16,
+                                fontSize: 19,
                                 fontWeight: FontWeight.w800,
-                                letterSpacing: 0.5,
+                                letterSpacing: -0.3,
                               ),
                             ),
                             const Spacer(),
@@ -625,27 +562,45 @@ class _HomeScreenState extends State<HomeScreen> {
                             left: i == 0 ? 0 : 3,
                             right: i == _tabs.length - 1 ? 0 : 3,
                           ),
+                          // 0.2.68: animetsu tabs — plain labels with a
+                          // short accent line under the active one, no
+                          // filled pill.
                           child: InkWell(
                             onTap: () => setState(() => _tab = i),
-                            borderRadius: BorderRadius.circular(10),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              decoration: BoxDecoration(
-                                color: i == _tab ? accent : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                _tabs[i],
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: i == _tab
-                                      ? Colors.white
-                                      : secondaryText,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Text(
+                                    _tabs[i],
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: i == _tab
+                                          ? primaryText
+                                          : secondaryText,
+                                      fontSize: 12,
+                                      fontWeight: i == _tab
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  AnimatedContainer(
+                                    duration: const Duration(
+                                      milliseconds: 180,
+                                    ),
+                                    curve: Curves.easeOut,
+                                    height: 2,
+                                    width: i == _tab ? 18 : 0,
+                                    decoration: BoxDecoration(
+                                      color: accent,
+                                      borderRadius: BorderRadius.circular(1),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -663,22 +618,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
                     children: <Widget>[
-                      Container(
-                        width: 4,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: accent,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Text(
-                        'FOR YOU',
+                        'For You',
                         style: TextStyle(
                           color: primaryText,
-                          fontSize: 16,
+                          fontSize: 19,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
+                          letterSpacing: -0.3,
                         ),
                       ),
                     ],
@@ -711,7 +657,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 32),
                   child: Center(
                     child: Text(
-                      'No $_genre titles here yet',
+                      'Nothing here yet',
                       style: TextStyle(color: secondaryText, fontSize: 14),
                     ),
                   ),
@@ -753,22 +699,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
                     children: <Widget>[
-                      Container(
-                        width: 4,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: accent,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Text(
-                        'AIRING SOON',
+                        'Airing Soon',
                         style: TextStyle(
                           color: primaryText,
-                          fontSize: 16,
+                          fontSize: 19,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
+                          letterSpacing: -0.3,
                         ),
                       ),
                       const Spacer(),
@@ -845,22 +782,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: <Widget>[
-                    Container(
-                      width: 4,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
                     Text(
-                      'MOVIES',
+                      'Movies',
                       style: TextStyle(
                         color: primaryText,
-                        fontSize: 16,
+                        fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5,
+                        letterSpacing: -0.3,
                       ),
                     ),
                   ],
@@ -1270,7 +1198,6 @@ class _GridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final int score = (anime.rating * 10).round();
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -1278,69 +1205,43 @@ class _GridCard extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  PosterArt(anime: anime, borderRadius: 0, showTitle: false),
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const Icon(
-                            Icons.star_rounded,
-                            color: Colors.white,
-                            size: 13,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            '$score%',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+              // 0.2.68: animetsu tiles are rounder and carry no score
+              // badge — the artwork is the card.
+              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+              child: PosterArt(
+                anime: anime,
+                borderRadius: 0,
+                showTitle: false,
               ),
             ),
           ),
           const SizedBox(height: 8),
+          // animetsu puts the small grey line (year • episodes) ABOVE
+          // the title, so the title is the last thing the eye reads.
+          Text(
+            '${anime.year}${anime.episodeCount > 0 ? '  •  ${anime.episodeCount} eps' : ''}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isDark
+                  ? AppTheme.textSecondaryDark
+                  : AppTheme.textSecondaryLight,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 3),
           Text(
             anime.title,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: isDark
                   ? AppTheme.textPrimaryDark
                   : AppTheme.textPrimaryLight,
               fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${anime.year} • ${anime.episodeCount} eps',
-            style: TextStyle(
-              color: isDark
-                  ? AppTheme.textSecondaryDark
-                  : AppTheme.textSecondaryLight,
-              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
             ),
           ),
         ],
@@ -1361,7 +1262,6 @@ class _MovieCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final int score = (anime.rating * 10).round();
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -1369,69 +1269,39 @@ class _MovieCard extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  PosterArt(anime: anime, borderRadius: 0, showTitle: false),
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const Icon(
-                            Icons.star_rounded,
-                            color: Colors.white,
-                            size: 13,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            '$score%',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+              child: PosterArt(
+                anime: anime,
+                borderRadius: 0,
+                showTitle: false,
               ),
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            anime.title,
+            '${anime.year}  •  Movie',
             maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isDark
+                  ? AppTheme.textSecondaryDark
+                  : AppTheme.textSecondaryLight,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            anime.title,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: isDark
                   ? AppTheme.textPrimaryDark
                   : AppTheme.textPrimaryLight,
               fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${anime.year} • Movie',
-            style: TextStyle(
-              color: isDark
-                  ? AppTheme.textSecondaryDark
-                  : AppTheme.textSecondaryLight,
-              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
             ),
           ),
         ],

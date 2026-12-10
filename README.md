@@ -3,8 +3,34 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.67 as of
-this writing); the release tag matches the version, e.g. `v0.2.67`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.68 as of
+this writing); the release tag matches the version, e.g. `v0.2.68`.
+
+## What 0.2.68 changed
+
+Two things: the bar, and the Home page.
+
+- **The navigation bar looks like animetsu's.** One flat surface across
+  the full width, a hairline along the top edge, icon over label for
+  every destination, white for the current tab and grey for the rest.
+  No pill, no blur, no floating margin. It is the default style;
+  Settings → Style → Navigation style still offers the old pill shapes.
+- **The bar comes back when you leave a show.** The bar was hidden with
+  a running number that each screen raised and lowered. One missed
+  lower (a failed clean-up, a double hide) left the number above zero
+  for the rest of the session, and the bar never returned. Each screen
+  now hides under its own name, and the counter is cleared whenever the
+  app is back on a tab. The bar is also restored at the START of a
+  screen's close, so a failure later in that clean-up cannot keep it
+  away.
+- **Home wears the animetsu look.** The genre chip row is gone — the
+  wordmark is followed by artwork. Section titles are plain white text
+  ("Continue Watching", "For You", "Airing Soon", "Movies") instead of
+  uppercase labels with an accent bar. The NEWEST / POPULAR / TRENDING /
+  TOP RATED tabs are plain labels with a short accent line under the
+  active one. Posters are rounder, carry no score badge, and read meta
+  line (year • episodes) above the title, two lines of title below —
+  the animetsu card.
 
 ## What 0.2.67 changed
 

@@ -24,6 +24,11 @@ import 'widgets/glass_nav.dart';
 /// one tab without the floating navigation pill (0.2.61).
 const int kSettingsTab = 4;
 
+/// The animetsu navigation bar (0.2.68): a flat, full-width black bar
+/// with icon + label, flush with the bottom edge. It is the default
+/// style; the old floating pill styles stay available in Settings.
+const String kFlatNavStyle = 'flat';
+
 class AppChrome extends ChangeNotifier {
   AppChrome._();
 
@@ -35,15 +40,27 @@ class AppChrome extends ChangeNotifier {
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
   int _tab = 0;
-  int _hides = 0;
   bool _pageOnTop = true;
   bool _suspended = true;
+
+  /// 0.2.68: WHY A SET AND NOT A COUNTER. The bar used to be hidden by a
+  /// number that each screen raised in `initState` and lowered in
+  /// `dispose`. If any `dispose` skipped its one `showNav` (an exception
+  /// in the clean-up above it, or two hides for one show), the number
+  /// stayed above zero for the rest of the session — which is exactly the
+  /// "navigation bar disappears when you exit a show" report. Now each
+  /// screen names itself, so hiding twice is one hide, and showing is
+  /// safe to call in any order.
+  final Set<Object> _hides = <Object>{};
+
+  /// A hide that no screen owns (tests, one-off calls).
+  static final Object _appLevel = Object();
 
   /// The selected tab (Home … You).
   int get tab => _tab;
 
-  /// True when the pill should be on screen.
-  bool get navVisible => !_suspended && _pageOnTop && _hides == 0;
+  /// True when the bar should be on screen.
+  bool get navVisible => !_suspended && _pageOnTop && _hides.isEmpty;
 
   void setTab(int index) {
     if (_tab == index) return;
@@ -52,15 +69,24 @@ class AppChrome extends ChangeNotifier {
   }
 
   /// A screen asked for the whole display (episode page, full player).
-  void hideNav() {
-    _hides++;
+  /// Pass the caller (`this`) so a second call from the same screen
+  /// cannot stack up another hide.
+  void hideNav([Object? owner]) {
+    if (!_hides.add(owner ?? _appLevel)) return;
     notifyListeners();
   }
 
   /// That screen went away.
-  void showNav() {
-    if (_hides == 0) return;
-    _hides--;
+  void showNav([Object? owner]) {
+    if (!_hides.remove(owner ?? _appLevel)) return;
+    notifyListeners();
+  }
+
+  /// Back at the tab shell: nothing can own a hide there, so clear them
+  /// all. A safety net for a screen that never reached its `showNav`.
+  void resetHides() {
+    if (_hides.isEmpty) return;
+    _hides.clear();
     notifyListeners();
   }
 
@@ -110,12 +136,20 @@ class ChromeRouteObserver extends NavigatorObserver {
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPop(route, previousRoute);
     AppChrome.instance.routeChanged(pageOnTop: _isPage(previousRoute));
+    // 0.2.68: back at the shell — a hide left behind by the page that
+    // just closed must not keep the bar off screen.
+    if (previousRoute == null || previousRoute.isFirst) {
+      AppChrome.instance.resetHides();
+    }
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didRemove(route, previousRoute);
     AppChrome.instance.routeChanged(pageOnTop: _isPage(previousRoute));
+    if (previousRoute == null || previousRoute.isFirst) {
+      AppChrome.instance.resetHides();
+    }
   }
 
   @override
@@ -143,18 +177,59 @@ class GlobalNavBar extends StatelessWidget {
       listenable: Listenable.merge(<Listenable>[AppChrome.instance, store]),
       builder: (BuildContext context, Widget? _) {
         final AppChrome chrome = AppChrome.instance;
-        // The keyboard owns the bottom of the screen: the pill would
+        // The keyboard owns the bottom of the screen: the bar would
         // sit on top of the search results, so it steps out until the
         // keyboard closes (same rule the shell used).
         final bool keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-        // 0.2.61: Settings is a full, quiet page with its own back arrow
-        // — the pill does not sit over it (it used to cover the last
-        // rows of the list). Every other tab keeps it.
+        // 0.2.68: the animetsu bar sits on every tab, Settings ("You")
+        // included — that is how animetsu looks. Only the old floating
+        // pill still steps off the Settings page (0.2.61), because it
+        // floated over the last rows of the list.
+        final bool flat = store.navStyle == kFlatNavStyle;
         final bool show =
-            chrome.navVisible && !keyboard && chrome.tab != kSettingsTab;
+            chrome.navVisible &&
+            !keyboard &&
+            (flat || chrome.tab != kSettingsTab);
         final bool wide = isWideScreen(context);
         final bool isDark = Theme.of(context).brightness == Brightness.dark;
         final Color accent = Theme.of(context).colorScheme.primary;
+        final Widget bar = GlassNavBar(
+          currentIndex: chrome.tab,
+          onTap: chrome.selectTab,
+          accent: accent,
+          isDark: isDark,
+          navStyle: store.navStyle,
+          navTint: store.navTint,
+          // 0.2.61: the bar's avatar is whichever provider the profile
+          // card is showing.
+          avatarUrl: store.profileProvider == 'mal'
+              ? (store.malAvatarUrl ?? store.anilistAvatarUrl)
+              : (store.anilistAvatarUrl ?? store.malAvatarUrl),
+        );
+        if (flat) {
+          // Full width, flush with the bottom edge, over the page (not
+          // inside it) — the animetsu bar. It draws its own black
+          // surface and its own home-indicator padding.
+          return Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !show,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                offset: show ? Offset.zero : const Offset(0, 1.1),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  opacity: show ? 1 : 0,
+                  child: bar,
+                ),
+              ),
+            ),
+          );
+        }
         return Positioned.fill(
           child: IgnorePointer(
             ignoring: !show,
@@ -178,19 +253,7 @@ class GlobalNavBar extends StatelessWidget {
                       constraints: BoxConstraints(
                         maxWidth: wide ? 620 : double.infinity,
                       ),
-                      child: GlassNavBar(
-                        currentIndex: chrome.tab,
-                        onTap: chrome.selectTab,
-                        accent: accent,
-                        isDark: isDark,
-                        navStyle: store.navStyle,
-                        navTint: store.navTint,
-                        // 0.2.61: the pill's avatar is whichever
-                        // provider the profile card is showing.
-                        avatarUrl: store.profileProvider == 'mal'
-                            ? (store.malAvatarUrl ?? store.anilistAvatarUrl)
-                            : (store.anilistAvatarUrl ?? store.malAvatarUrl),
-                      ),
+                      child: bar,
                     ),
                   ),
                 ),

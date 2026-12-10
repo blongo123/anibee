@@ -155,7 +155,7 @@ void main() {
       expect(find.textContaining('EP 4 · in'), findsOneWidget);
       // The section sits above MOVIES.
       final Offset airingTop = tester.getTopLeft(find.text('AIRING SOON'));
-      final Offset moviesTop = tester.getTopLeft(find.text('MOVIES'));
+      final Offset moviesTop = tester.getTopLeft(find.text('Movies'));
       expect(airingTop.dy, lessThan(moviesTop.dy));
 
       await tester.tap(find.text('Airing Show One'));
@@ -182,7 +182,7 @@ void main() {
         onOpen: (_) {},
       );
       expect(find.text('AIRING SOON'), findsNothing);
-      expect(find.text('MOVIES'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
     });
 
     testWidgets('offline: section hidden, Home still works', (
@@ -193,7 +193,7 @@ void main() {
       );
       await pumpHome(tester, failing, onOpen: (_) {});
       expect(find.text('AIRING SOON'), findsNothing);
-      expect(find.text('MOVIES'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
     });
   });

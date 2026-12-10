@@ -90,10 +90,50 @@ class GlassNavBar extends StatelessWidget {
     onTap(index);
   }
 
+  /// Height of the flat (animetsu) bar, above the home-indicator area.
+  static const double flatBarHeight = 58.0;
+
   @override
   Widget build(BuildContext context) {
+    if (navStyle == 'flat') return _buildFlat(context);
     if (navStyle == 'glass') return _buildLiquidGlass(context);
     return _buildBlurry(clear: navStyle == 'clear');
+  }
+
+  /// The animetsu bar (0.2.68): a flat surface across the full width, a
+  /// hairline along its top edge, five icon + label destinations and no
+  /// rounding, blur or floating margin. Active destination is white
+  /// (dark mode) with a heavier label; the rest are grey. The bar pads
+  /// itself for the home indicator and sits flush with the bottom edge.
+  Widget _buildFlat(BuildContext context) {
+    final Color surface = isDark ? const Color(0xFF000000) : Colors.white;
+    final Color hairline = isDark
+        ? Colors.white.withValues(alpha: 0.09)
+        : Colors.black.withValues(alpha: 0.09);
+    return Container(
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border(top: BorderSide(color: hairline, width: 0.7)),
+      ),
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+      child: SizedBox(
+        height: flatBarHeight,
+        child: Row(
+          children: <Widget>[
+            for (int i = 0; i < _items.length; i++)
+              Expanded(
+                child: _FlatNavButton(
+                  item: _items[i],
+                  selected: i == currentIndex,
+                  isDark: isDark,
+                  avatarUrl: i == 4 ? avatarUrl : null,
+                  onTap: () => _select(i),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// The pill's colour for the frosted / clear styles (0.2.48), so the
@@ -512,6 +552,59 @@ class _NavButton extends StatelessWidget {
             style: TextStyle(
               color: color,
               fontSize: 11,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              // 0.2.59: no underline under the nav labels.
+              decoration: TextDecoration.none,
+              decorationColor: Colors.transparent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One destination in the flat (animetsu) bar: icon over a small label,
+/// centred, white when it is the current destination and grey when not.
+class _FlatNavButton extends StatelessWidget {
+  const _FlatNavButton({
+    required this.item,
+    required this.selected,
+    required this.isDark,
+    required this.onTap,
+    this.avatarUrl,
+  });
+
+  final _NavItem item;
+  final bool selected;
+  final bool isDark;
+  final VoidCallback onTap;
+  final String? avatarUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color active = isDark ? Colors.white : const Color(0xFF111118);
+    final Color color = selected ? active : const Color(0xFF8A8A94);
+    return InkWell(
+      onTap: onTap,
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          if (avatarUrl != null)
+            _AvatarDot(url: avatarUrl!, color: color, selected: selected)
+          else
+            ReiconIcon(item.icon, size: 23, color: color),
+          const SizedBox(height: 4),
+          Text(
+            item.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: color,
+              fontSize: 10.5,
+              height: 1.0,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               // 0.2.59: no underline under the nav labels.
               decoration: TextDecoration.none,

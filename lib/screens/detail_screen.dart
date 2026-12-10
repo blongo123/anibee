@@ -148,7 +148,7 @@ class _DetailScreenState extends State<DetailScreen> {
     // 0.2.61: this page is only ever seen for the second it takes to
     // resolve the episode (Continue Watching replaces it), and it used
     // to show the navigation pill floating over the loading card.
-    if (widget.resumeDirectly) AppChrome.instance.hideNav();
+    if (widget.resumeDirectly) AppChrome.instance.hideNav(this);
     unawaited(_viewer.load());
     unawaited(_loadDetails());
     _seasonsFuture = _loadSeasons();
@@ -539,7 +539,7 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void dispose() {
     _connectTimer?.cancel();
-    if (widget.resumeDirectly) AppChrome.instance.showNav();
+    if (widget.resumeDirectly) AppChrome.instance.showNav(this);
     if (!_trailerHandedOff && !_playerGivenAway) _trailer.dispose();
     super.dispose();
   }

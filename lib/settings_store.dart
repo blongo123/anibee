@@ -574,7 +574,17 @@ class SettingsStore extends ChangeNotifier {
       _ => ThemeMode.dark,
     };
     accentIndex = _prefs.getInt('accent_index') ?? 0;
-    navStyle = _prefs.getString('nav_style') ?? 'blurry';
+    // 0.2.68: the bar is the flat animetsu bar by default.
+    navStyle = _prefs.getString('nav_style') ?? 'flat';
+    // 0.2.68: once, move a device that never chose a bar style from the
+    // old default (the floating pill) to the flat bar. A style the user
+    // picked in Settings stays exactly as it is.
+    const String navBeeDone = 'nav_bee_style_268';
+    if (!(_prefs.getBool(navBeeDone) ?? false)) {
+      if (navStyle == 'blurry') navStyle = 'flat';
+      _save('nav_style', navStyle).ignore();
+      _save(navBeeDone, true).ignore();
+    }
     navTint = _prefs.getString('nav_tint') ?? 'auto';
     profileProvider = _prefs.getString('profile_provider') ?? 'anilist';
     bgStyle = _prefs.getString('bg_style') ?? 'onyx';
