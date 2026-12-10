@@ -1,0 +1,27 @@
+name: apply-070
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Apply 0.2.7 and push to main
+        run: |
+          set -euo pipefail
+          if head -c 6 .patch/p070.xz | grep -q P070XZ; then
+            tail -n +2 .patch/p070.xz | tr -d '\n' | base64 -d > /tmp/p070.xz
+          else
+            cp .patch/p070.xz /tmp/p070.xz
+          fi
+          xz -dc /tmp/p070.xz > /tmp/p070.patch
+          git apply --index -v /tmp/p070.patch
+          git rm -q .patch/p070.xz
+          git rm -q .github/workflows/apply-070.yml
+          git -c user.name="anibee-bot" -c user.email="bot@anibee.app" commit -m "0.2.7: next season, AirPlay follow-on, captions on the TV, nothing cut off"
+          git push origin HEAD:main
