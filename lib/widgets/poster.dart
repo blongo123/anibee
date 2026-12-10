@@ -12,7 +12,7 @@ class PosterArt extends StatelessWidget {
   const PosterArt({
     super.key,
     required this.anime,
-    this.borderRadius = 12,
+    this.borderRadius = AppTheme.radiusTile,
     this.showTitle = true,
     this.stillUrl,
   });
@@ -45,77 +45,85 @@ class PosterArt extends StatelessWidget {
           colors: anime.gradient,
         ),
       ),
+      // 0.2.67: the art is its own repaint layer — a poster row can
+      // slide past without redrawing a single decoded image.
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (url != null)
-              // 0.2.62: disk-backed artwork. Every poster used to be
-              // re-downloaded on each launch; now the one you have
-              // already seen fills in from the phone itself. Decoded at
-              // tile size (0.2.56) so a grid stays light.
-              FastImage(
-                url,
-                fit: BoxFit.cover,
-                cacheWidth: 600,
-                // While the poster loads (or if it fails), the gradient
-                // underneath shows — never a blank tile.
-                placeholder: const SizedBox.shrink(),
-                errorWidget: const SizedBox.shrink(),
-              ),
-            // 0.2.33: the episode still on top of the cover.
-            if (stillUrl != null && stillUrl!.isNotEmpty)
-              FastImage(
-                stillUrl!,
-                fit: BoxFit.cover,
-                cacheWidth: 600,
-                placeholder: const SizedBox.shrink(),
-                errorWidget: const SizedBox.shrink(),
-              ),
-            if (url == null)
-              Positioned(
-                right: 8,
-                top: 8,
-                child: Text(
-                  initials,
-                  style: TextStyle(
-                    fontSize: 44,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white.withValues(alpha: 0.18),
-                  ),
+        child: RepaintBoundary(
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (url != null)
+                // 0.2.62: disk-backed artwork. Every poster used to be
+                // re-downloaded on each launch; now the one you have
+                // already seen fills in from the phone itself. Decoded at
+                // tile size (0.2.56) so a grid stays light.
+                FastImage(
+                  url,
+                  fit: BoxFit.cover,
+                  cacheWidth: 600,
+                  // While the poster loads (or if it fails), the gradient
+                  // underneath shows — never a blank tile.
+                  placeholder: const SizedBox.shrink(),
+                  errorWidget: const SizedBox.shrink(),
                 ),
-              ),
-            if (showTitle)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: url == null ? 0 : 0.55),
-                      ],
-                    ),
-                  ),
+              // 0.2.33: the episode still on top of the cover.
+              if (stillUrl != null && stillUrl!.isNotEmpty)
+                FastImage(
+                  stillUrl!,
+                  fit: BoxFit.cover,
+                  cacheWidth: 600,
+                  placeholder: const SizedBox.shrink(),
+                  errorWidget: const SizedBox.shrink(),
+                ),
+              if (url == null)
+                Positioned(
+                  right: 8,
+                  top: 8,
                   child: Text(
-                    anime.title.toUpperCase(),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
+                    initials,
+                    style: TextStyle(
+                      fontSize: 44,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white.withValues(alpha: 0.18),
                     ),
                   ),
                 ),
-              ),
-          ],
+              if (showTitle)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          Colors.transparent,
+                          Colors.black.withValues(
+                            alpha: url == null ? 0 : 0.55,
+                          ),
+                        ],
+                      ),
+                    ),
+                    child: Text(
+                      anime.title.toUpperCase(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -175,7 +183,7 @@ class PosterCard extends StatelessWidget {
                   child: Container(
                     width: cardWidth,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
                       border: Border.all(
                         color: isDark
                             ? Colors.white.withValues(alpha: 0.08)
@@ -183,7 +191,7 @@ class PosterCard extends StatelessWidget {
                       ),
                     ),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
                       child: PosterArt(anime: anime, stillUrl: stillUrl),
                     ),
                   ),
@@ -198,7 +206,9 @@ class PosterCard extends StatelessWidget {
                         ? AppTheme.textPrimaryDark
                         : AppTheme.textPrimaryLight,
                     fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.1,
+                    height: 1.2,
                   ),
                 ),
                 if (showProgress && anime.currentEpisode != null) ...<Widget>[
@@ -267,8 +277,9 @@ class AnimeRow extends StatelessWidget {
                   color: isDark
                       ? AppTheme.textPrimaryDark
                       : AppTheme.textPrimaryLight,
-                  fontSize: 17,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
                 ),
               ),
               Text(

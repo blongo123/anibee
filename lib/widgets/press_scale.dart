@@ -15,7 +15,7 @@ class PressScale extends StatefulWidget {
     required this.child,
     this.onTap,
     this.scale = 0.96,
-    this.duration = const Duration(milliseconds: 110),
+    this.duration = const Duration(milliseconds: 130),
   });
 
   final Widget child;
@@ -52,10 +52,13 @@ class _PressScaleState extends State<PressScale> {
               Haptics.tap();
               widget.onTap!();
             },
+      // 0.2.67: a slightly longer, eased dip — the old linear-ish
+      // 110 ms read as a twitch on a fast tap. The child stays a
+      // transform, so the grid cell never moves.
       child: AnimatedScale(
         scale: _down ? widget.scale : 1.0,
         duration: widget.duration,
-        curve: Curves.easeOut,
+        curve: Curves.easeOutCubic,
         child: widget.child,
       ),
     );

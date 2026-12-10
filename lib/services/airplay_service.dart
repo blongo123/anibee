@@ -204,6 +204,7 @@ class AirPlayService {
     String? subtitleUrl,
     String subtitleLabel = 'English',
     int durationMs = 0,
+    int subtitleDelayMs = 0,
   }) async {
     await _registerSubtitles(
       subtitleUrl: subtitleUrl,
@@ -211,6 +212,7 @@ class AirPlayService {
       language: language,
       headers: headers,
       durationMs: durationMs,
+      subtitleDelayMs: subtitleDelayMs,
     );
     final ({String url, Map<String, String> headers}) target =
         await _videoTarget(url, headers);
@@ -238,6 +240,7 @@ class AirPlayService {
     String? subtitleUrl,
     String subtitleLabel = 'English',
     int durationMs = 0,
+    int subtitleDelayMs = 0,
   }) async {
     await _registerSubtitles(
       subtitleUrl: subtitleUrl,
@@ -245,6 +248,7 @@ class AirPlayService {
       language: language,
       headers: headers,
       durationMs: durationMs,
+      subtitleDelayMs: subtitleDelayMs,
     );
     final ({String url, Map<String, String> headers}) target =
         await _videoTarget(url, headers);
@@ -300,6 +304,7 @@ class AirPlayService {
     required String? language,
     required Map<String, String> headers,
     required int durationMs,
+    int subtitleDelayMs = 0,
   }) async {
     if (subtitleUrl == null || subtitleUrl.isEmpty) {
       _relay.setSubtitles(const <RelaySubtitle>[]);
@@ -326,6 +331,9 @@ class AirPlayService {
           ),
         ],
         durationSeconds: durationMs > 0 ? durationMs ~/ 1000 : 1440,
+        // 0.2.67: the same Delay the phone's captions use, so a laptop
+        // and a TV title land on the same word.
+        delayMs: subtitleDelayMs,
       );
     } catch (_) {
       _relay.setSubtitles(const <RelaySubtitle>[]);

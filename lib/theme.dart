@@ -26,6 +26,28 @@ class AppTheme {
 
   static const Color success = Color(0xFF34C759);
 
+  // 0.2.67 — shape + lift tokens. Cards drifted between 12, 14, 16 and
+  // 20 pt radii; these three are the only card shapes the app draws, so
+  // every surface tightens together instead of one screen at a time.
+  // (Animetsu reference: its cards are visibly rounder than AniBee's
+  // old 12 pt tiles, and the extra radius is most of the difference a
+  // person actually notices.)
+  static const double radiusCard = 20;
+  static const double radiusTile = 16;
+  static const double radiusChip = 12;
+
+  /// The soft lift under a card. In dark mode a near-black card on a
+  /// near-black page reads as a hole without it, so it stays a hint of
+  /// depth; in light mode it is a real shadow. Cheap: a static
+  /// decoration, painted once per card, never animated.
+  static List<BoxShadow> cardShadow(bool isDark) => <BoxShadow>[
+    BoxShadow(
+      color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.07),
+      blurRadius: isDark ? 18 : 14,
+      offset: const Offset(0, 6),
+    ),
+  ];
+
   static ThemeData dark(Color accent) {
     return ThemeData(
       brightness: Brightness.dark,
@@ -65,7 +87,9 @@ class AppTheme {
       textTheme: const TextTheme(
         titleLarge: TextStyle(
           color: textPrimaryDark,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.2,
+          height: 1.2,
           decoration: TextDecoration.none,
         ),
         bodyMedium: TextStyle(
@@ -114,7 +138,9 @@ class AppTheme {
       textTheme: const TextTheme(
         titleLarge: TextStyle(
           color: textPrimaryLight,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.2,
+          height: 1.2,
           decoration: TextDecoration.none,
         ),
         bodyMedium: TextStyle(

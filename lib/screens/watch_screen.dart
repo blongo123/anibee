@@ -114,11 +114,21 @@ class _WatchScreenState extends State<WatchScreen> {
   StreamSubscription<int>? _airplayClosedSub;
   StreamSubscription<String>? _airplayFailedSub;
   StreamSubscription<void>? _airplayStartingSub;
+  StreamSubscription<int>? _airplayFinishedSub;
   bool _tvPlaying = false;
+
+  /// 0.2.67 — set while a TV session is being closed on purpose, so the
+  /// close handler can hand its last position back to the caller that
+  /// is about to reload the episode (see [_tvPositionBeforeStop]).
+  Completer<int>? _tvStopWait;
 
   /// 0.2.56: a TV was picked and the picture is on its way — the
   /// picture shows a short "Connecting" state instead of nothing.
   bool _tvConnecting = false;
+
+  /// 0.2.67: the full player is open over this page. It owns AirPlay
+  /// events while it is up (see [_onTvFinished]).
+  bool _fullScreenOpen = false;
   StreamSubscription<Duration>? _progressSub;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   late Episode _episode;
@@ -194,7 +204,10 @@ class _WatchScreenState extends State<WatchScreen> {
 
   /// Load the current episode into the shared player. With
   /// [useExisting] the stream Detail already resolved is reused.
-  Future<void> _openInline({bool useExisting = false}) async {
+  Future<void> _openInline({
+    bool useExisting = false,
+    Duration? startAt,
+  }) async {
     ResolvedStream? stream = useExisting ? _stream : null;
     if (stream == null) {
       setState(() {
@@ -225,18 +238,20 @@ class _WatchScreenState extends State<WatchScreen> {
     // start every episode at 00:00 (only the full player resumed), which
     // is why Continue Watching looked like it "went back to the
     // beginning". A player that is already running keeps its spot.
+    // 0.2.67: a reload that was told where to start (Sub ↔ Dub, another
+    // server, or the TV's position) keeps that exact second.
     final Duration running = widget.trailer.player.state.position;
-    final Duration startAt = running > const Duration(seconds: 1)
-        ? running
-        : _savedResume;
+    final Duration resumeFrom =
+        startAt ??
+        (running > const Duration(seconds: 1) ? running : _savedResume);
     // 0.2.49: AirPlay-ready as soon as the episode is up, even before
     // the user ever opens it full screen.
-    unawaited(_prepareAirPlay(stream, positionMs: startAt.inMilliseconds));
+    unawaited(_prepareAirPlay(stream, positionMs: resumeFrom.inMilliseconds));
     await widget.trailer.loadStream(
       stream,
       muted: false,
       subtitleLanguage: _storeSubtitleLanguage,
-      startAt: startAt,
+      startAt: resumeFrom,
     );
     // 0.2.65: now that the caption track is picked, register it too —
     // the TV shows the same captions the phone does.
@@ -413,6 +428,13 @@ class _WatchScreenState extends State<WatchScreen> {
     );
     if (!mounted) return;
     // Any pick — a new server, audio or debrid — means a new stream.
+    // 0.2.67: and the same second it was at (the TV's, when it has the
+    // picture) instead of 00:00.
+    final Duration tvAt = await _tvPositionBeforeStop();
+    final Duration here = tvAt > const Duration(seconds: 1)
+        ? tvAt
+        : widget.trailer.player.state.position;
+    if (!mounted) return;
     setState(() {
       _subDub = picked.subDub;
       _debrid = picked.debrid;
@@ -420,7 +442,7 @@ class _WatchScreenState extends State<WatchScreen> {
     });
     await widget.trailer.stop();
     if (!mounted) return;
-    await _openInline();
+    await _openInline(startAt: here);
   }
 
   Future<void> _toggleDownload(Episode episode) async {
@@ -477,14 +499,21 @@ class _WatchScreenState extends State<WatchScreen> {
     _stallTimer?.cancel();
     _scroll.dispose();
     // Last save: whatever the user was at when they left.
-    _saveSpot(
-      widget.trailer.player.state.position,
-      widget.trailer.player.state.duration,
-    );
+    // 0.2.67: while a TV has the picture the local player is paused at
+    // the hand-off point — saving that would pull the resume spot back
+    // to where the picture left the phone. The TV's own position was
+    // stored the moment its session ended.
+    if (!_tvPlaying) {
+      _saveSpot(
+        widget.trailer.player.state.position,
+        widget.trailer.player.state.duration,
+      );
+    }
     _airplayStartingSub?.cancel();
     _airplayStartedSub?.cancel();
     _airplayClosedSub?.cancel();
     _airplayFailedSub?.cancel();
+    _airplayFinishedSub?.cancel();
     // The TV session belongs to this page: leaving it ends the
     // hand-off rather than leaving a TV playing behind a mini window.
     unawaited(_airplay.stop());
@@ -521,6 +550,27 @@ class _WatchScreenState extends State<WatchScreen> {
       if (!mounted || !_tvPlaying) return;
       _tvPlaying = false;
       _tvConnecting = false;
+      // 0.2.67: the TV's position is the REAL one, and the local player
+      // is paused at the hand-off point. Store it before anything else
+      // touches the player, so reopening this episode (Continue
+      // Watching, Sub ↔ Dub, back from the page) resumes where the TV
+      // was instead of at 00:00 / the hand-off point.
+      if (positionMs > 5000) {
+        final Duration dur = widget.trailer.player.state.duration;
+        _saveSpot(
+          Duration(milliseconds: positionMs),
+          dur > Duration.zero ? dur : Duration(milliseconds: positionMs),
+        );
+      }
+      // A deliberate stop (a reload is waiting for this number): hand
+      // the position over and leave the seek/play to the caller.
+      final Completer<int>? wait = _tvStopWait;
+      _tvStopWait = null;
+      if (wait != null) {
+        if (!wait.isCompleted) wait.complete(positionMs);
+        setState(() {});
+        return;
+      }
       // 0.2.64: resume at the TV's last position, not at the hand-off
       // point (which looked like the episode starting over).
       if (positionMs > 5000) {
@@ -542,6 +592,63 @@ class _WatchScreenState extends State<WatchScreen> {
       final String? note = _airplay.lastHandOffNote();
       TopNotification.show(context, note == null ? message : '$message $note');
     });
+    // 0.2.67: the TV reached the end of the episode. Only this page
+    // answers while the full player is not open over it — that screen
+    // has its own end-of-episode path, and two advances would skip an
+    // episode.
+    _airplayFinishedSub = AirPlayService.finished.listen((int positionMs) {
+      if (!mounted || _fullScreenOpen) return;
+      unawaited(_onTvFinished(positionMs));
+    });
+  }
+
+  /// 0.2.67 — the television finished the episode.
+  ///
+  /// While a TV has the picture this page's player is paused, so its
+  /// "completed" event never fired: the episode ended on the TV and the
+  /// app sat there with nothing queued. The finish is recorded, then the
+  /// following episode is loaded into the SAME TV session (prepare()
+  /// replaces the item on the player the TV is already watching, so the
+  /// picture never leaves the TV).
+  Future<void> _onTvFinished(int positionMs) async {
+    final Duration dur = widget.trailer.player.state.duration;
+    final Duration at =
+        positionMs > 0 ? Duration(milliseconds: positionMs) : dur;
+    if (dur > Duration.zero) _saveSpot(at, dur);
+    _onCompleted(true);
+    final Episode? next = _nextEpisode();
+    if (!widget.store.autoplayNext || next == null) {
+      if (mounted) {
+        setState(() {
+          _tvPlaying = false;
+          _tvConnecting = false;
+        });
+      }
+      return;
+    }
+    await _selectEpisode(next);
+  }
+
+  /// 0.2.67 — where the TV really was, asked BEFORE its session ends.
+  ///
+  /// A reload (Sub ↔ Dub, another server) must continue at the TV's
+  /// second, but the phone's own player is paused at the hand-off point
+  /// while the TV plays. Closing the TV session reports its position
+  /// through `AirPlayService.closed`; this waits for that one number.
+  /// Returns zero when no TV is playing (or the answer never came).
+  Future<Duration> _tvPositionBeforeStop() async {
+    if (!_tvPlaying) return Duration.zero;
+    final Completer<int> wait = Completer<int>();
+    _tvStopWait = wait;
+    await _airplay.stop();
+    if (!mounted) return Duration.zero;
+    try {
+      final int ms = await wait.future.timeout(const Duration(seconds: 3));
+      return Duration(milliseconds: ms);
+    } on TimeoutException {
+      _tvStopWait = null;
+      return Duration.zero;
+    }
   }
 
   void _handOffToMini() {
@@ -624,6 +731,9 @@ class _WatchScreenState extends State<WatchScreen> {
     // trip. A page scrolled past its video would send the shrink-off
     // into nothing.
     if (_scroll.hasClients && _scroll.offset > 4) _scroll.jumpTo(0);
+    // 0.2.67: the full player answers the TV's end-of-episode event while
+    // it is up, so this page stays quiet for that stretch.
+    _fullScreenOpen = true;
     final PlayerExit exit =
         await Navigator.of(context).push<PlayerExit>(
               // Cross-fade, not a sideways slide: the video's own Hero
@@ -659,6 +769,8 @@ class _WatchScreenState extends State<WatchScreen> {
               ),
             ) ??
             PlayerExit.closed;
+    // 0.2.67: the full player is gone — this page owns the TV again.
+    _fullScreenOpen = false;
     if (!mounted) return;
     if (exit == PlayerExit.inline) {
       // 0.2.49: dragged down — the stream never stopped, so show the
@@ -894,6 +1006,8 @@ class _WatchScreenState extends State<WatchScreen> {
         subtitleUrl: sub?.url,
         subtitleLabel: sub?.label ?? 'English',
         durationMs: widget.trailer.player.state.duration.inMilliseconds,
+        // 0.2.67: the TV gets the same Delay the phone's captions use.
+        subtitleDelayMs: widget.store.subDelayMs,
       );
       if (!mounted) return;
       if (sent) return;
@@ -940,6 +1054,8 @@ class _WatchScreenState extends State<WatchScreen> {
       subtitleUrl: sub?.url,
       subtitleLabel: sub?.label ?? 'English',
       durationMs: widget.trailer.player.state.duration.inMilliseconds,
+      // 0.2.67: the TV gets the same Delay the phone's captions use.
+      subtitleDelayMs: widget.store.subDelayMs,
     );
   }
 
@@ -1066,13 +1182,23 @@ class _WatchScreenState extends State<WatchScreen> {
                               onTap: () async {
                                 Navigator.of(sheetContext).pop();
                                 if (lang == _subDub) return;
+                                // 0.2.67: keep the exact second. While a
+                                // TV has the picture the phone's player
+                                // is paused, so the TV is asked first.
+                                final Duration tvAt =
+                                    await _tvPositionBeforeStop();
+                                final Duration here =
+                                    tvAt > const Duration(seconds: 1)
+                                    ? tvAt
+                                    : widget.trailer.player.state.position;
+                                if (!mounted) return;
                                 setState(() {
                                   _subDub = lang;
                                   _stream = null;
                                 });
                                 await widget.trailer.stop();
                                 if (!mounted) return;
-                                await _openInline();
+                                await _openInline(startAt: here);
                               },
                             ),
                         ],

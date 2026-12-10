@@ -232,6 +232,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   final AirPlayService _airplay = AirPlayService();
   bool _airplayActive = false;
 
+  /// 0.2.67 — set while the TV session is being closed on purpose, so
+  /// [_onAirPlayClosed] can hand its last position to the reload that
+  /// asked for it (see [_tvPositionBeforeStop]).
+  Completer<int>? _tvStopWait;
+
   /// 0.2.65: the TV's own name ("[LG] webOS TV UM6900PUA") once it is
   /// connected, so the button says where the picture is going.
   String? _airplayTvName;
@@ -795,7 +800,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _saveCastProgress(_castState.position);
       final CastService? cast = widget.castService ?? _castService;
       if (cast != null) unawaited(cast.disconnect());
-    } else {
+    } else if (!_airplayActive) {
+      // 0.2.67: while a TV has the picture the local player is paused at
+      // the hand-off point — saving that would pull the resume spot back
+      // to where the picture left the phone. The TV's position was saved
+      // when its session ended (_onAirPlayClosed).
       _saveProgress();
     }
     // 0.2.21: never leave the relay server running after the
@@ -1525,10 +1534,24 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   }
 
   /// Load a resolved stream into the shared player (unmuted).
-  Future<void> _loadStream(ResolvedStream stream) async {
+  ///
+  /// 0.2.67: [startAt] carries the position the reload must continue
+  /// from (a Sub ↔ Dub switch, another server, the TV's own second).
+  /// The target is fed into the same resume machinery the open path
+  /// uses, so the verify-and-retry rule in [_onPosition] applies to it
+  /// as well — a seek that mpv drops no longer restarts the episode.
+  Future<void> _loadStream(ResolvedStream stream, {Duration? startAt}) async {
+    if (startAt != null && startAt > const Duration(seconds: 5)) {
+      _resumeApplied = true;
+      _resumeTarget = startAt.inSeconds.toDouble();
+      _resumeSeekAt = DateTime.now();
+      _resumeSeekRetried = false;
+      _lastProgressSave = DateTime.now();
+    }
     await widget.trailer.loadStream(
       stream,
       subtitleLanguage: _store.subtitleLanguage,
+      startAt: startAt ?? Duration.zero,
     );
     _englishFetchTried = false;
     unawaited(_maybeFetchEnglishSubtitles(stream));
@@ -1538,7 +1561,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.49: every loaded episode is AirPlay-ready, so choosing the TV
     // from Now Playing goes straight to the TV (and an active session
     // follows the new episode/stream).
-    unawaited(_prepareAirPlay(stream));
+    // 0.2.67: at the same second, not at 00:00.
+    unawaited(
+      _prepareAirPlay(
+        stream,
+        positionMs: startAt != null && startAt > Duration.zero
+            ? startAt.inMilliseconds
+            : null,
+      ),
+    );
   }
 
   /// 0.2.65 — the caption track the phone is showing, as a URL the TV
@@ -1559,17 +1590,21 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   }
 
   /// Register [stream] (plus the caption track on screen) for AirPlay.
-  Future<void> _prepareAirPlay(ResolvedStream stream) async {
+  /// [positionMs] overrides the local player's position — a reload
+  /// knows its start second before the player does (0.2.67).
+  Future<void> _prepareAirPlay(ResolvedStream stream, {int? positionMs}) async {
     final ({String url, String label, String language})? sub =
         _activeSubtitleForTv();
     await _airplay.prepare(
       url: stream.url,
       headers: stream.headers,
       language: sub?.language ?? 'en',
-      positionMs: _player.state.position.inMilliseconds,
+      positionMs: positionMs ?? _player.state.position.inMilliseconds,
       subtitleUrl: sub?.url,
       subtitleLabel: sub?.label ?? 'English',
       durationMs: _player.state.duration.inMilliseconds,
+      // 0.2.67: the TV gets the same Delay the phone's captions use.
+      subtitleDelayMs: _store.subDelayMs,
     );
   }
 
@@ -1648,6 +1683,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         subtitleUrl: sub?.url,
         subtitleLabel: sub?.label ?? 'English',
         durationMs: durationMs,
+        subtitleDelayMs: _store.subDelayMs,
       );
       if (!mounted) return;
       if (sent) {
@@ -1724,11 +1760,48 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _airplayActive = false;
       _airplayTvName = null;
     });
+    // 0.2.67: store the TV's position — the local player is paused at
+    // the hand-off point, so without this the next open of this episode
+    // (Continue Watching, Sub ↔ Dub) restarted at the old spot.
+    if (positionMs > 5000) {
+      final Duration at = Duration(milliseconds: positionMs);
+      final Duration dur = _player.state.duration;
+      _saveProgressAt(at, dur > Duration.zero ? dur : at);
+    }
+    // A deliberate stop (a reload is waiting for this number): hand the
+    // position over and leave the seek/play to the caller.
+    final Completer<int>? wait = _tvStopWait;
+    _tvStopWait = null;
+    if (wait != null) {
+      if (!wait.isCompleted) wait.complete(positionMs);
+      return;
+    }
     if (positionMs > 5000) {
       _resumeApplied = true;
       unawaited(_player.seek(Duration(milliseconds: positionMs)));
     }
     unawaited(_player.play());
+  }
+
+  /// 0.2.67 — where the TV really was, asked BEFORE its session ends.
+  /// A reload (Sub ↔ Dub, another server) must continue at the TV's
+  /// second, but the phone's own player is paused at the hand-off point
+  /// while the TV plays. Closing the TV session reports its position
+  /// through `AirPlayService.closed`; this waits for that one number.
+  /// Zero when no TV is playing (or the answer never came).
+  Future<Duration> _tvPositionBeforeStop() async {
+    if (!_airplayActive) return Duration.zero;
+    final Completer<int> wait = Completer<int>();
+    _tvStopWait = wait;
+    await _airplay.stop();
+    if (!mounted) return Duration.zero;
+    try {
+      final int ms = await wait.future.timeout(const Duration(seconds: 3));
+      return Duration(milliseconds: ms);
+    } on TimeoutException {
+      _tvStopWait = null;
+      return Duration.zero;
+    }
   }
 
   /// 0.2.27 — the pause + background repro (user, 2026-11-25
@@ -1931,20 +2004,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _pokeControls();
       return;
     }
-    await _loadStream(stream);
-    if (!mounted) return;
-    setState(() => _resolving = false);
+    // 0.2.67: the episode's own saved spot travels with the load, so the
+    // seek can be verified instead of silently dropped.
     final double? saved = _store.resumePositionFor(
       widget.anime,
       episode.number,
     );
-    unawaited(
-      _player.seek(
-        saved != null && saved > 10
-            ? Duration(seconds: saved.round())
-            : Duration.zero,
-      ),
+    await _loadStream(
+      stream,
+      startAt: saved != null && saved > 10
+          ? Duration(seconds: saved.round())
+          : Duration.zero,
     );
+    if (!mounted) return;
+    setState(() => _resolving = false);
     // 0.2.64: a TV has this episode — the phone stays paused so the
     // sound does not double under the TV.
     if (!_airplayActive) unawaited(_player.play());
@@ -2006,6 +2079,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       final Duration at = Duration(milliseconds: endMs);
       _saveProgressAt(at, at);
     }
+    // 0.2.67 — THE TV'S END IS THE END. The phone's player is paused at
+    // the hand-off point, so the "3 s before the end" trigger that opens
+    // the up-next card never fired on the phone; on a second episode it
+    // could also already be marked shown. Start the card fresh here, or
+    // the TV simply stopped between episodes (the report: "it doesn't
+    // auto play to the next episode on AirPlay").
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    _autoplayShown = false;
     _handleEpisodeEnd();
   }
 
@@ -3070,7 +3152,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // audio on the server that is already playing.
     if (sameServer && nextAudio == _audioLang) return;
     final String previousAudio = _audioLang;
-    final Duration pos = _player.state.position;
+    // 0.2.67: while a TV has the picture the phone's player is paused at
+    // the hand-off point — the TV's own second is the one to continue
+    // from, so it is asked before the session is replaced.
+    final Duration tvAt = await _tvPositionBeforeStop();
+    final Duration pos = tvAt > const Duration(seconds: 1)
+        ? tvAt
+        : _player.state.position;
     await widget.onServerChanged?.call(picked.server, nextAudio, picked.debrid);
     if (!mounted || widget.onResolveEpisode == null) return;
     setState(() {
@@ -3092,10 +3180,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       return;
     }
     _currentStream = stream;
-    await _loadStream(stream);
+    // 0.2.67: the start position travels with the load (a bare seek right
+    // after it could be dropped by mpv — the episode restarted at 00:00).
+    await _loadStream(stream, startAt: pos);
     if (!mounted) return;
-    unawaited(_player.seek(pos));
-    unawaited(_player.play());
+    // Never unmute this phone's sound under a TV that has the picture.
+    if (!_airplayActive) unawaited(_player.play());
     _pokeControls();
   }
 

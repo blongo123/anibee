@@ -124,6 +124,16 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
 
   private func routeChanged() {
     if isAirPlayRouteActive() {
+      // 0.2.67: a TV was picked but this app has no stream registered —
+      // without a word the tap looked dead. Say what is missing instead
+      // (the app then reloads the episode and can be sent again).
+      if preparedURL == nil {
+        channel?.invokeMethod(
+          "failed",
+          arguments: ["message": "Your TV is connected, but nothing is playing yet. Start the episode, then tap the TV button again."]
+        )
+        return
+      }
       startHandOff()
     } else if videoPlayer != nil {
       // The TV route went away (or the user switched back to the
@@ -409,7 +419,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   /// (the up-next card, or straight on to the following episode); this
   /// side stays alive so that decision never costs the AirPlay route.
   private func itemPlayedToEnd() {
-    guard startedOnTV else { return }
+    // 0.2.67: report the end even when the flag never flipped — the app
+    // decides what to do with it, and a missing "finished" is exactly
+    // why the TV stopped after one episode with no next one queued.
     let seconds = videoPlayer?.currentItem?.duration.seconds ?? 0
     if seconds.isFinite && seconds > 0 {
       lastPositionMs = Int(seconds * 1000)
@@ -729,11 +741,28 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // route change has something to hand the picture to. (On iOS the
     // picker cannot be bound to a player — `AVRoutePickerView.player`
     // is macOS-only; `allowsExternalPlayback` does the hand-off.)
-    guard ensureVideoPlayer() != nil else {
+    guard let player = ensureVideoPlayer() else {
       result(false)
       return
     }
     configureAudioSession()
+    // 0.2.67 — "NOT PLAYING" IN THE DEVICE LIST. Console showed a plain
+    // "Not Playing" card above the TV list, and picking a TV from that
+    // card did nothing: iOS moves the picture only for a player that is
+    // actually PLAYING, and the hand-off player was created paused and
+    // silent. Start it here (muted, so the phone makes no sound) and the
+    // card shows the episode, and the pick moves the whole picture.
+    player.isMuted = true
+    if preparedPositionMs > 0, (player.currentItem?.currentTime().seconds ?? 0) < 1 {
+      player.seek(
+        to: CMTime(value: CMTimeValue(preparedPositionMs), timescale: 1000),
+        toleranceBefore: .zero,
+        toleranceAfter: .zero
+      )
+    }
+    if player.timeControlStatus == .paused {
+      player.play()
+    }
 
     let picker = AVRoutePickerView(frame: .zero)
     picker.prioritizesVideoDevices = true

@@ -286,11 +286,15 @@ class SettingsStore extends ChangeNotifier {
   // 'solid'); the bool getter below keeps player_settings_screen.dart
   // working unchanged. Outline/opacity/encoding/auto-adjust/manual
   // position drive the Zeus-style subtitle editor in the player.
-  String subBackgroundMode = 'dark';
+  // 0.2.67: the default look is Crunchyroll's — bold white words with an
+  // outline and NO box behind them. The old default (a translucent black
+  // box, not bold) is the black bar the user asked to remove; both stay
+  // changeable in the player's subtitle panel.
+  String subBackgroundMode = 'off';
   bool get subBackground => subBackgroundMode != 'off';
   String subPosition = 'Bottom';
   int subDelayMs = 200;
-  bool subBold = false;
+  bool subBold = true;
   String subOutline = 'medium';
   int subOpacity = 100;
   String subEncoding = 'auto';
@@ -581,12 +585,25 @@ class SettingsStore extends ChangeNotifier {
     // Migrate the old bool ('sub_background'): dark when it was on.
     subBackgroundMode =
         _prefs.getString('sub_background_mode') ??
-        ((_prefs.getBool('sub_background') ?? true) ? 'dark' : 'off');
+        ((_prefs.getBool('sub_background') ?? false) ? 'dark' : 'off');
     subPosition = _prefs.getString('sub_position') ?? 'Bottom';
     subDelayMs = _prefs.getInt('sub_delay_ms') ?? 200;
-    subBold = _prefs.getBool('sub_bold') ?? false;
+    subBold = _prefs.getBool('sub_bold') ?? true;
     subOutline = _prefs.getString('sub_outline') ?? 'medium';
-    subOpacity = _prefs.getInt('sub_opacity') ?? 100;
+    // 0.2.67: once, move a device that never chose a caption look from
+    // the old default (black box, plain weight) to the new one (bold, no
+    // box). A look the user picked stays exactly as it is.
+    const String beeStyleDone = 'sub_bee_style_267';
+    if (!(_prefs.getBool(beeStyleDone) ?? false)) {
+      if (subBackgroundMode == 'dark') subBackgroundMode = 'off';
+      if (!(_prefs.getBool('sub_bold') ?? false)) subBold = true;
+      // _readAll is synchronous; the writes are fire-and-forget and the
+      // in-memory values above are already the ones the UI reads.
+      _save('sub_background_mode', subBackgroundMode).ignore();
+      _save('sub_background', false).ignore();
+      _save('sub_bold', subBold).ignore();
+      _save(beeStyleDone, true).ignore();
+    }  subOpacity = _prefs.getInt('sub_opacity') ?? 100;
     subEncoding = _prefs.getString('sub_encoding') ?? 'auto';
     subAutoAdjust = _prefs.getBool('sub_auto_adjust') ?? true;
     subManualPercent = _prefs.getDouble('sub_manual_percent') ?? 0;

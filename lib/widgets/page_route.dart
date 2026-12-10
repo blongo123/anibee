@@ -26,27 +26,36 @@ class SmoothPageRoute<T> extends CupertinoPageRoute<T> {
 class FadePageRoute<T> extends PageRouteBuilder<T> {
   FadePageRoute({required WidgetBuilder builder, super.settings})
     : super(
-        transitionDuration: const Duration(milliseconds: 280),
-        reverseTransitionDuration: const Duration(milliseconds: 240),
-        pageBuilder:
-            (
-              BuildContext context,
-              Animation<double> animation,
-              Animation<double> secondaryAnimation,
-            ) => builder(context),
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (
+          BuildContext context,
+          Animation<double> animation,
+          Animation<double> secondaryAnimation,
+        ) => builder(context),
         transitionsBuilder:
             (
               BuildContext context,
               Animation<double> animation,
               Animation<double> secondaryAnimation,
               Widget child,
-            ) => FadeTransition(
-              opacity: CurvedAnimation(
+            ) {
+              // 0.2.67: the fade carries a 0.985 → 1.0 settle, the way
+              // iOS sheets arrive. It is small enough that nothing looks
+              // like it zoomed, but the eye reads the page as arriving
+              // rather than blinking into place.
+              final CurvedAnimation eased = CurvedAnimation(
                 parent: animation,
                 curve: Curves.easeOutCubic,
                 reverseCurve: Curves.easeInCubic,
-              ),
-              child: child,
-            ),
+              );
+              return FadeTransition(
+                opacity: eased,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.985, end: 1.0).animate(eased),
+                  child: child,
+                ),
+              );
+            },
       );
 }

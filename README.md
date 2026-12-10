@@ -3,8 +3,41 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.66 as of
-this writing); the release tag matches the version, e.g. `v0.2.66`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.67 as of
+this writing); the release tag matches the version, e.g. `v0.2.67`.
+
+## What 0.2.67 changed
+
+Five fixes from one report, plus a look pass:
+
+- **The next episode now follows the TV's end.** The TV's "finished"
+  event is reported even when the route flag never flipped, and the
+  full player and the episode page both start the up-next card fresh —
+  the phone's own player is paused while a TV plays, so its "3 s before
+  the end" trigger never fired and the TV stopped between episodes.
+- **The TV button works when the device list says "Not Playing".** iOS
+  moves the PICTURE only for a player that is actually playing, and the
+  hand-off player was created paused and silent — so the list showed
+  "Not Playing" and picking a TV did nothing. The player now plays
+  muted while the list is open, so the card shows the episode and the
+  pick moves the picture. A TV picked with nothing registered says so
+  instead of doing nothing.
+- **Captions look like Crunchyroll's.** The TV's own settings put a
+  black box behind every line; a WebVTT `STYLE` block now travels with
+  the caption track and asks for bold white words with a dark edge and
+  no box. The phone's captions default to the same look (bold, no box)
+  once, on update — Settings → Player still overrides it.
+- **The Delay setting reaches the TV.** Cue times are shifted by the
+  same Delay the phone's player uses, so both pictures agree.
+- **Watching resumes where you stopped.** The inline player's `startAt`
+  seek was dropped by mpv right after opening (it now re-applies once),
+  Sub ↔ Dub and another server keep the exact second (the TV's one when
+  a TV has the picture), and the TV's position is stored when its
+  session ends — Continue Watching no longer starts from the beginning.
+- **Look and feel** (Animetsu reference): 20 px cards, soft lift under
+  dark cards, bolder titles, 16 px posters and tiles, a gentler press
+  dip and a slightly slower page fade; poster and thumbnail images sit
+  in their own repaint layer.
 
 ## What 0.2.66 changed
 

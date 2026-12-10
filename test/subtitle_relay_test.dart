@@ -172,4 +172,62 @@ void main() {
       expect(file, contains('MPEGTS:0'));
     });
   });
+
+  // 0.2.67 — the look of the words on the TV.
+  group('caption look', () {
+    test('the file asks for bold words and no background box', () {
+      final String file = castRelaySubtitleFile(
+        'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n',
+      );
+      expect(file, contains('STYLE\n::cue {'));
+      expect(file, contains('background-color: transparent'));
+      expect(file, contains('font-weight: 700'));
+      // The style block comes before the first cue, never after it.
+      expect(
+        file.indexOf('STYLE'),
+        lessThan(file.indexOf('00:00:01.000')),
+      );
+    });
+  });
+
+  // 0.2.67 — the Delay setting moves the TV's words too.
+  group('caption delay', () {
+    const String cues = 'WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nHi\n';
+
+    test('zero keeps the cue times', () {
+      final String file = castRelaySubtitleFile(cues);
+      expect(file, contains('00:00:10.000 --> 00:00:12.000'));
+    });
+
+    test('a positive delay pushes the cues later', () {
+      final String file = castRelaySubtitleFile(cues, delayMs: 500);
+      expect(file, contains('00:00:10.500 --> 00:00:12.500'));
+    });
+
+    test('a negative delay pulls the cues earlier', () {
+      final String file = castRelaySubtitleFile(cues, delayMs: -1500);
+      expect(file, contains('00:00:08.500 --> 00:00:10.500'));
+    });
+
+    test('a cue pushed before zero is dropped with its text', () {
+      final String shifted =
+          castRelayShiftVtt('00:00:00.500 --> 00:00:02.000\nEarly\n\n'
+              '00:00:09.000 --> 00:00:11.000\nLater\n', -1000);
+      expect(shifted, isNot(contains('Early')));
+      expect(shifted, isNot(contains('00:00:00.500')));
+      expect(shifted, contains('00:00:08.000 --> 00:00:10.000'));
+      expect(shifted, contains('Later'));
+    });
+
+    test('the relay passes the delay through to the caption file', () {
+      final CastRelay relay = CastRelay(loopback: true, prefetch: false);
+      relay.setSubtitles(
+        const <RelaySubtitle>[
+          RelaySubtitle(label: 'English', language: 'en', webVtt: cues),
+        ],
+        delayMs: 250,
+      );
+      expect(relay.subtitleDelayForTest, 250);
+    });
+  });
 }

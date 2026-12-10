@@ -22,8 +22,10 @@ import 'fast_image.dart';
 /// Everything is width-driven: rows flex, nothing has a fixed column
 /// count, and text ellipsizes instead of overflowing.
 
-const double kTileRadius = 14;
-const double kCardRadius = 16;
+// 0.2.67: the app's two card shapes, sourced from the theme so a new
+// surface cannot pick a third radius by accident.
+const double kTileRadius = AppTheme.radiusTile;
+const double kCardRadius = AppTheme.radiusCard;
 
 /// Theme-aware pair of text colours (dark / light).
 class UiColors {
@@ -45,7 +47,8 @@ class UiColors {
   final bool isDark;
 
   Color get chip => isDark ? const Color(0xFF24242F) : const Color(0xFFECECF2);
-  Color get skeleton => isDark ? const Color(0xFF24242F) : const Color(0xFFE6E6EE);
+  Color get skeleton =>
+      isDark ? const Color(0xFF24242F) : const Color(0xFFE6E6EE);
 }
 
 /// Network image with the app's placeholder behaviour: the skeleton
@@ -86,8 +89,15 @@ class NetImage extends StatelessWidget {
             placeholder: fallback,
             errorWidget: fallback,
           );
-    if (radius <= 0) return image;
-    return ClipRRect(borderRadius: BorderRadius.circular(radius), child: image);
+    // 0.2.67: a picture never repaints the card around it — the shield
+    // is what keeps a long list scrolling at the frame rate while the
+    // images are still decoding.
+    final Widget shielded = RepaintBoundary(child: image);
+    if (radius <= 0) return shielded;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: shielded,
+    );
   }
 }
 
@@ -116,6 +126,14 @@ class UiCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: color ?? c.card,
         borderRadius: BorderRadius.circular(radius),
+        // 0.2.67: a hairline + a soft lift, so a card reads as a card on
+        // a near-black page instead of melting into the background.
+        border: Border.all(
+          color: c.isDark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.black.withValues(alpha: 0.05),
+        ),
+        boxShadow: AppTheme.cardShadow(c.isDark),
       ),
       child: child,
     );
@@ -157,8 +175,12 @@ class SectionHeading extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: c.primary,
-                fontSize: 18,
+                fontSize: 20,
                 fontWeight: FontWeight.w800,
+                // Bigger headings sit better with the letters pulled in
+                // a touch (the reference's display type does this).
+                letterSpacing: -0.3,
+                height: 1.2,
               ),
             ),
           ),
@@ -213,12 +235,12 @@ class InfoChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
     final Color accentColor = Theme.of(context).colorScheme.primary;
-    final Color bg = color ??
+    final Color bg =
+        color ??
         (accent
             ? accentColor.withValues(alpha: 0.18)
             : (muted ? Colors.transparent : c.chip));
-    final Color fg = textColor ??
-        (accent ? accentColor : c.primary);
+    final Color fg = textColor ?? (accent ? accentColor : c.primary);
     final Widget body = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
@@ -229,11 +251,7 @@ class InfoChip extends StatelessWidget {
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: fg,
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-        ),
+        style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w600),
       ),
     );
     if (onTap == null) return body;
@@ -314,7 +332,11 @@ class PrimaryPill extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             if (icon != null) ...<Widget>[
-              Icon(icon, size: dense ? 15 : 19, color: accent ? fg : Colors.black),
+              Icon(
+                icon,
+                size: dense ? 15 : 19,
+                color: accent ? fg : Colors.black,
+              ),
               const SizedBox(width: 6),
             ],
             Text(
@@ -427,8 +449,9 @@ class TabStrip extends StatelessWidget {
                         style: TextStyle(
                           color: i == index ? c.primary : c.secondary,
                           fontSize: 15,
-                          fontWeight:
-                              i == index ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: i == index
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                         ),
                       ),
                     ),
@@ -482,8 +505,10 @@ class PillTabStrip extends StatelessWidget {
                 onTap: () => onChanged(i),
                 borderRadius: BorderRadius.circular(22),
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: i == index ? Colors.white : c.chip,
                     borderRadius: BorderRadius.circular(22),
@@ -519,8 +544,9 @@ class MetaStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    final List<MetaCell> shown =
-        cells.where((MetaCell m) => m.value.trim().isNotEmpty).toList();
+    final List<MetaCell> shown = cells
+        .where((MetaCell m) => m.value.trim().isNotEmpty)
+        .toList();
     if (shown.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
@@ -568,8 +594,9 @@ class SpecTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    final List<MetaCell> shown =
-        rows.where((MetaCell r) => r.label.trim().isNotEmpty).toList();
+    final List<MetaCell> shown = rows
+        .where((MetaCell r) => r.label.trim().isNotEmpty)
+        .toList();
     if (shown.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -866,11 +893,7 @@ class CharacterRow extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             child: Row(
               children: <Widget>[
-                SizedBox(
-                  width: 96,
-                  height: 96,
-                  child: NetImage(url: imageUrl),
-                ),
+                SizedBox(width: 96, height: 96, child: NetImage(url: imageUrl)),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -915,10 +938,7 @@ class CharacterRow extends StatelessWidget {
                           voiceActor!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: c.primary,
-                            fontSize: 13.5,
-                          ),
+                          style: TextStyle(color: c.primary, fontSize: 13.5),
                         ),
                         const SizedBox(height: 4),
                         Text(
@@ -938,10 +958,7 @@ class CharacterRow extends StatelessWidget {
                             voiceActorEnglish!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: c.primary,
-                              fontSize: 12,
-                            ),
+                            style: TextStyle(color: c.primary, fontSize: 12),
                           ),
                           Text(
                             'ENGLISH',

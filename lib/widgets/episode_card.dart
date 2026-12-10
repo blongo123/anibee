@@ -46,10 +46,12 @@ class EpisodeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
-    final Color primaryText =
-        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
-    final Color secondaryText =
-        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color primaryText = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
     final Color accent = Theme.of(context).colorScheme.primary;
     final String key = '${anime.id}:${episode.number}';
     final String? status = store.downloadStatus[key];
@@ -59,17 +61,20 @@ class EpisodeCard extends StatelessWidget {
     final bool completed = store.isEpisodeCompleted(anime, episode);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      // 0.2.67: the same card shape as every other surface (16 pt), and
+      // the still is its own repaint layer so a long episode list scrolls
+      // without redrawing its pictures.
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTheme.radiusTile),
         child: Container(
           decoration: BoxDecoration(
             color: card,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppTheme.radiusTile),
             border: selected ? Border.all(color: accent, width: 1.5) : null,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppTheme.radiusTile),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -92,25 +97,24 @@ class EpisodeCard extends StatelessWidget {
                               // poster stays underneath — while the
                               // thumbnail loads (or if it fails),
                               // the poster shows, never a blank tile.
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: <Widget>[
-                                  PosterArt(
-                                    anime: anime,
-                                    showTitle: false,
-                                  ),
-                                  if (episode.thumbnailUrl != null)
-                                    // 0.2.62: stills come off the disk
-                                    // once seen, so scrolling an episode
-                                    // list never re-downloads them.
-                                    FastImage(
-                                      episode.thumbnailUrl!,
-                                      fit: BoxFit.cover,
-                                      cacheWidth: 320,
-                                      placeholder: const SizedBox.shrink(),
-                                      errorWidget: const SizedBox.shrink(),
-                                    ),
-                                ],
+                              child: RepaintBoundary(
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: <Widget>[
+                                    PosterArt(anime: anime, showTitle: false),
+                                    if (episode.thumbnailUrl != null)
+                                      // 0.2.62: stills come off the disk
+                                      // once seen, so scrolling an episode
+                                      // list never re-downloads them.
+                                      FastImage(
+                                        episode.thumbnailUrl!,
+                                        fit: BoxFit.cover,
+                                        cacheWidth: 320,
+                                        placeholder: const SizedBox.shrink(),
+                                        errorWidget: const SizedBox.shrink(),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -170,7 +174,8 @@ class EpisodeCard extends StatelessWidget {
                               style: TextStyle(
                                 color: primaryText,
                                 fontSize: 14,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.1,
                               ),
                             ),
                             // 0.2.31: no fake synopsis — when Kitsu has

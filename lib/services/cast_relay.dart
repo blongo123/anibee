@@ -204,19 +204,111 @@ String? _assTime(String raw) {
       '.${frac.substring(0, 3)}';
 }
 
-/// The WebVTT file served to the TV: the cues, plus the HLS timestamp
-/// map that says they start at the beginning of the episode. Pure —
-/// unit-tested.
-String castRelaySubtitleFile(String webVtt) {
+/// 0.2.67 — the look of the captions on the TV: bold white words with
+/// a thin dark edge and NO background box, like Crunchyroll.
+///
+/// The television's own caption settings put a black box behind every
+/// line (the default "Background & Border" style), which is the black
+/// bar the user reported. A WebVTT `STYLE` block travels WITH the caption
+/// track, so the receiver styles the words the way this file asks
+/// instead of the way its settings ask. An engine that does not support
+/// `::cue` ignores the block and behaves exactly as before — this cannot
+/// make captions worse. Pure — unit-tested.
+const String kCastRelayCueStyle =
+    'STYLE\n'
+    '::cue {\n'
+    '  background-color: transparent;\n'
+    '  color: #FFFFFF;\n'
+    '  font-weight: 700;\n'
+    '  text-shadow: 0 0 4px #000, 2px 0 3px #000, -2px 0 3px #000, '
+    '0 2px 3px #000, 0 -2px 3px #000;\n'
+    '}\n';
+
+/// The WebVTT file served to the TV: the cue look, the cues, and the HLS
+/// timestamp map that says they start at the beginning of the episode.
+/// [delayMs] shifts every cue (positive = captions appear later) by the
+/// same Delay the phone's own player uses, so the two pictures agree.
+/// Pure — unit-tested.
+String castRelaySubtitleFile(String webVtt, {int delayMs = 0}) {
   String cues = webVtt.replaceAll('\r\n', '\n');
   if (cues.trimLeft().startsWith('WEBVTT')) {
     final int newline = cues.indexOf('\n');
     cues = newline < 0 ? '' : cues.substring(newline + 1);
   }
   cues = cues.replaceAll(RegExp(r'X-TIMESTAMP-MAP=[^\n]*\n?'), '');
+  if (delayMs != 0) cues = castRelayShiftVtt(cues, delayMs);
   return 'WEBVTT\n'
       'X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n'
+      '$kCastRelayCueStyle\n'
       '${cues.replaceFirst(RegExp(r'^\n+'), '')}';
+}
+
+/// Shift every cue of a WebVTT body by [delayMs] milliseconds (positive
+/// = later, negative = earlier), dropping the cues that would start
+/// before zero. Everything that is not a timing line — text, settings,
+/// cue ids — passes through untouched. Pure — unit-tested.
+String castRelayShiftVtt(String cues, int delayMs) {
+  final StringBuffer out = StringBuffer();
+  // True while the cue being read starts before zero: its timing line was
+  // dropped, so its text must go too (a stray line with no timing would
+  // make the whole file invalid).
+  bool dropping = false;
+  for (final String raw in cues.split('\n')) {
+    final Match? m = RegExp(
+      r'^(\S+)\s*-->\s*(\S+)(.*)$',
+    ).firstMatch(raw);
+    if (m == null) {
+      if (dropping) {
+        if (raw.trim().isEmpty) dropping = false;
+        continue;
+      }
+      out.writeln(raw);
+      continue;
+    }
+    dropping = false;
+    final int? start = _vttMillis(m.group(1)!);
+    final int? end = _vttMillis(m.group(2)!);
+    if (start == null || end == null) {
+      out.writeln(raw);
+      continue;
+    }
+    final int newStart = start + delayMs;
+    if (newStart < 0) {
+      // The cue starts before the episode does — it has nothing to show.
+      dropping = true;
+      continue;
+    }
+    out.writeln(
+      '${_vttTime(newStart)} --> ${_vttTime(end + delayMs)}${m.group(3)}',
+    );
+  }
+  return out.toString();
+}
+
+/// `00:01:02.500` (or `01:02.500`) → milliseconds; null when not a time.
+int? _vttMillis(String raw) {
+  final Match? m = RegExp(
+    r'^(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})$',
+  ).firstMatch(raw.trim());
+  if (m == null) return null;
+  final int hours = int.tryParse(m.group(1) ?? '0') ?? 0;
+  final int minutes = int.parse(m.group(2)!);
+  final int seconds = int.parse(m.group(3)!);
+  final String frac = m.group(4)!.padRight(3, '0');
+  return ((hours * 60 + minutes) * 60 + seconds) * 1000 +
+      int.parse(frac.substring(0, 3));
+}
+
+/// Milliseconds → `00:01:02.500` (WebVTT form).
+String _vttTime(int ms) {
+  final int total = ms < 0 ? 0 : ms;
+  String two(int value) => value.toString().padLeft(2, '0');
+  final int hours = total ~/ 3600000;
+  final int minutes = (total % 3600000) ~/ 60000;
+  final int seconds = (total % 60000) ~/ 1000;
+  final int millis = total % 1000;
+  return '${two(hours)}:${two(minutes)}:${two(seconds)}'
+      '.${millis.toString().padLeft(3, '0')}';
 }
 
 /// The subtitle playlist the TV loads — one WebVTT segment covering
@@ -624,10 +716,19 @@ class CastRelay {
   void setSubtitles(
     List<RelaySubtitle> subtitles, {
     int durationSeconds = 1440,
+    int delayMs = 0,
   }) {
     _subtitles = subtitles;
     _subtitleDurationSeconds = durationSeconds > 0 ? durationSeconds : 1440;
+    _subtitleDelayMs = delayMs;
   }
+
+  /// 0.2.67: the Delay the phone's own captions use, applied to the
+  /// track the TV shows as well (0 = no shift).
+  int _subtitleDelayMs = 0;
+
+  /// The caption delay currently applied — a test seam.
+  int get subtitleDelayForTest => _subtitleDelayMs;
 
   /// The captions currently offered — a test seam.
   List<RelaySubtitle> get subtitlesForTest => _subtitles;
@@ -995,7 +1096,10 @@ class CastRelay {
     }
     final String body = playlist
         ? castRelaySubtitlePlaylist(durationSeconds: _subtitleDurationSeconds)
-        : castRelaySubtitleFile(_subtitles.first.webVtt);
+        : castRelaySubtitleFile(
+            _subtitles.first.webVtt,
+            delayMs: _subtitleDelayMs,
+          );
     final List<int> bytes = utf8.encode(body);
     response.statusCode = HttpStatus.ok;
     response.headers.contentType = playlist

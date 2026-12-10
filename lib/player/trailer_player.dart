@@ -140,6 +140,7 @@ class TrailerPlayer extends ChangeNotifier {
     });
     _positionSub = _player.stream.position.listen((Duration position) {
       if (position > Duration.zero) _maybeClearLoadError();
+      _verifyStartPosition(position);
     });
   }
 
@@ -220,6 +221,20 @@ class TrailerPlayer extends ChangeNotifier {
   /// Preferred subtitle language for the loaded stream ('auto' |
   /// 'en' | 'hi' | 'ar' | 'off') — kept so retry() re-applies it.
   String _subtitleLanguage = 'auto';
+
+  /// 0.2.67 — A START POSITION THAT DID NOT STICK.
+  ///
+  /// [loadStream] seeks to its `startAt` immediately after `open()`.
+  /// mpv sometimes ignores a seek issued at that exact moment (the
+  /// demuxer resets its time when the playlist finishes loading), so
+  /// the episode began at 00:00 — the report for tapping an episode in
+  /// Continue Watching and for switching Sub ↔ Dub. The target is kept
+  /// here and re-applied once the player reports a position, which is
+  /// the same rule the full player already used for its own resume seek
+  /// (see `seekNeedsRetry`).
+  Duration? _pendingStartAt;
+  DateTime? _pendingStartClock;
+  bool _pendingStartRetried = false;
 
   /// Subtitle tracks of the loaded stream (incl. externally fetched
   /// ones added via [addExternalSubtitle]) — the player sheet merges
@@ -321,6 +336,46 @@ class TrailerPlayer extends ChangeNotifier {
     _armErrorTimerIfPlaying();
   }
 
+  /// 0.2.67 — re-apply the start position when the player clearly
+  /// ignored it: still inside the first seconds two seconds after the
+  /// seek. One retry only, and the check gives up after ten seconds —
+  /// past that the position is the viewer's business (they may have
+  /// sought backwards on purpose).
+  void _verifyStartPosition(Duration position) {
+    final Duration? target = _pendingStartAt;
+    final DateTime? clock = _pendingStartClock;
+    if (target == null || clock == null) return;
+    if (position >= target - const Duration(seconds: 5)) {
+      _clearPendingStart();
+      return;
+    }
+    final int waited = DateTime.now().difference(clock).inSeconds;
+    if (!_pendingStartRetried &&
+        waited >= 2 &&
+        position < const Duration(seconds: 2)) {
+      _pendingStartRetried = true;
+      unawaited(_seekQuietly(target));
+      return;
+    }
+    if (waited >= 10) _clearPendingStart();
+  }
+
+  void _clearPendingStart() {
+    _pendingStartAt = null;
+    _pendingStartClock = null;
+    _pendingStartRetried = false;
+  }
+
+  /// A rejected seek only costs the resume spot — never a playback
+  /// error the viewer would see.
+  Future<void> _seekQuietly(Duration at) async {
+    try {
+      await _player.seek(at);
+    } catch (_) {
+      // Best-effort.
+    }
+  }
+
   /// The URL currently loaded (the PiP software player re-opens this).
   String? get url => _url;
 
@@ -417,8 +472,15 @@ class TrailerPlayer extends ChangeNotifier {
       // watch page and Continue Watching used to start at 00:00 because
       // only the full player had resume logic.
       if (startAt > Duration.zero) {
+        // 0.2.67: remember the target — a seek this early is sometimes
+        // dropped by mpv (see _verifyStartPosition).
+        _pendingStartAt = startAt;
+        _pendingStartClock = DateTime.now();
+        _pendingStartRetried = false;
         await _player.seek(startAt);
         if (generation != _loadGeneration) return;
+      } else {
+        _clearPendingStart();
       }
       await _player.play();
       _loaded = true;
@@ -514,6 +576,7 @@ class TrailerPlayer extends ChangeNotifier {
     _loadError = null;
     _everPlayed = false;
     _inlineActive = true;
+    _clearPendingStart();
     await _player.stop();
     _loaded = false;
     notifyListeners();
@@ -533,6 +596,7 @@ class TrailerPlayer extends ChangeNotifier {
     _pendingErrorText = null;
     _loadError = null;
     _everPlayed = false;
+    _clearPendingStart();
     await _player.stop();
     _loaded = false;
     _url = null;
