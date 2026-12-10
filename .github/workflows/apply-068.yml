@@ -1,0 +1,40 @@
+name: Apply 0.2.68 patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Reassemble and apply the patch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p patchpart
+          for i in 0 1 2 3 4 5 6 7; do
+            curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/.patch/q$i?ref=p68" \
+              -o "patchpart/q$i"
+          done
+          cat patchpart/q0 patchpart/q1 patchpart/q2 patchpart/q3 patchpart/q4 patchpart/q5 patchpart/q6 patchpart/q7 > patchpart/p.b64
+          base64 -d patchpart/p.b64 > patchpart/p.xz
+          xz -dc patchpart/p.xz > patchpart/p.patch
+          echo "2b856581a4544b84c7c18a849101ff01938824e46c537891adc670a4cf243f22  patchpart/p.patch" | sha256sum -c -
+          git apply --index patchpart/p.patch
+          git rm -q .github/workflows/apply-068.yml
+          git config user.name anibee
+          git config user.email anibee@users.noreply.github.com
+          git commit -m "0.2.68: animetsu bar, the bar comes back after a show, animetsu home"
+          git push origin main
