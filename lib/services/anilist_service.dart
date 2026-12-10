@@ -594,16 +594,20 @@ class AniListService {
   /// answers now: Trending Now, Popular, Top Rated and Newest each ask
   /// AniList for its own sort order instead of re-sorting a bundled
   /// local list. Empty on any failure, so a row simply hides.
+  /// 0.2.6: [season] + [seasonYear] narrow a row to one anime season,
+  /// which is how the Home page asks for "Popular This Season".
   Future<List<Anime>> fetchRanked({
     String sort = 'TRENDING_DESC',
     String? format,
     String? status,
+    String? season,
+    int? seasonYear,
     int limit = 20,
   }) async {
     const String q =
-        r'query($p:Int,$n:Int,$sort:[MediaSort],$f:MediaFormat,$s:MediaStatus)'
+        r'query($p:Int,$n:Int,$sort:[MediaSort],$f:MediaFormat,$s:MediaStatus,$season:MediaSeason,$year:Int)'
         r'{Page(page:$p,perPage:$n)'
-        r'{media(type:ANIME,isAdult:false,sort:$sort,format:$f,status:$s)'
+        r'{media(type:ANIME,isAdult:false,sort:$sort,format:$f,status:$s,season:$season,seasonYear:$year)'
         r'{id idMal title{romaji english}coverImage{large extraLarge}'
         r' bannerImage format status episodes seasonYear averageScore'
         r' genres description nextAiringEpisode{episode airingAt}}}}';
@@ -613,6 +617,8 @@ class AniListService {
       'sort': <String>[sort],
       'f': format,
       's': status,
+      'season': season,
+      'year': seasonYear,
     });
     final List<dynamic> media =
         (data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>? ??

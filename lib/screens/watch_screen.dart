@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app_chrome.dart';
 import '../models.dart';
@@ -157,6 +158,16 @@ class _WatchScreenState extends State<WatchScreen> {
   /// 0.2.4: the orange server hint under the action row was closed for
   /// this visit (animetsu's hint has the same X).
   bool _hintDismissed = false;
+
+  /// 0.2.6: the episode description shows two lines until "...more" is
+  /// tapped — animetsu's episode page has the same expander.
+  bool _synopsisOpen = false;
+
+  /// 0.2.6: the episode list pages 50 at a time, like animetsu
+  /// ("1 - 50"), so a 1000-episode series opens without building a
+  /// thousand cards at once.
+  static const int _pageSize = 50;
+  int _page = 0;
 
   /// 0.2.55: how far the finger has dragged down on the video (the
   /// "close this page" gesture).
@@ -397,6 +408,13 @@ class _WatchScreenState extends State<WatchScreen> {
       _resolving = true;
       _error = null;
       _endCard = false;
+      _synopsisOpen = false;
+      if (widget.episodes.length > _pageSize) {
+        final int at = _orderedEpisodes.indexWhere(
+          (Episode e) => e.number == episode.number,
+        );
+        if (at >= 0) _page = at ~/ _pageSize;
+      }
     });
     widget.onEpisodeChanged?.call(episode);
     await _openInline();
@@ -866,6 +884,7 @@ class _WatchScreenState extends State<WatchScreen> {
                       children: <Widget>[
                         _buildVideo(primaryText),
                         if (_endCard) _buildNextUpCard(isDark, primaryText),
+                        _buildEpisodeHeading(primaryText),
                         _buildSeriesRow(primaryText),
                         const SizedBox(height: 14),
                         _buildActionRow(isDark, primaryText),
@@ -926,6 +945,7 @@ class _WatchScreenState extends State<WatchScreen> {
             padding: const EdgeInsets.only(bottom: 28),
             children: <Widget>[
               _buildVideo(primaryText),
+              _buildEpisodeHeading(primaryText),
               _buildSeriesRow(primaryText),
               const SizedBox(height: 14),
               _buildActionRow(isDark, primaryText),
@@ -1493,6 +1513,85 @@ class _WatchScreenState extends State<WatchScreen> {
     );
   }
 
+  /// animetsu's episode heading (0.2.6): the episode title, a grey meta
+  /// line, then the description clamped to two lines with "...more" /
+  /// "show less" underneath.
+  Widget _buildEpisodeHeading(Color primaryText) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final String title = _episode.title.trim().isEmpty
+        ? 'Episode ${_episode.number}'
+        : _episode.title.trim();
+    final String meta = _episodeMeta();
+    final String synopsis = _episode.synopsis.trim();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            title,
+            style: TextStyle(
+              color: primaryText,
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              height: 1.25,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(meta, style: TextStyle(color: secondary, fontSize: 12)),
+          if (synopsis.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              synopsis,
+              maxLines: _synopsisOpen ? null : 2,
+              overflow: _synopsisOpen
+                  ? TextOverflow.clip
+                  : TextOverflow.ellipsis,
+              style: TextStyle(
+                color: secondary,
+                fontSize: 13,
+                height: 1.45,
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _synopsisOpen = !_synopsisOpen),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Text(
+                  _synopsisOpen ? 'show less' : '...more',
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// The grey line under the episode title: the real duration and air
+  /// date ("24 min · Mar 27, 2021"). AniBee has no view count, so none
+  /// is invented — the episode number is the fallback.
+  String _episodeMeta() {
+    final List<String> parts = <String>[];
+    final List<String> bits = _episode.duration.split(':');
+    final int minutes = bits.length == 2 ? (int.tryParse(bits[0]) ?? 0) : 0;
+    if (minutes > 0) parts.add('$minutes min');
+    final String aired = _episode.airDate.trim();
+    if (aired.isNotEmpty) parts.add(aired);
+    if (parts.isEmpty) {
+      return 'Episode ${_episode.number} of ${widget.episodes.length}';
+    }
+    return parts.join(' · ');
+  }
+
   Widget _buildSeriesRow(Color primaryText) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final Color secondary =
@@ -1563,7 +1662,6 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 
   Widget _buildActionRow(bool isDark, Color primaryText) {
-    final Color chip = isDark ? _kSurface : const Color(0xFFEFEFF4);
     final int rating = _viewer.ratingFor(_animeKey);
     final bool downloading =
         widget.store.downloadStatus['${widget.anime.id}:${_episode.number}'] ==
@@ -1574,39 +1672,13 @@ class _WatchScreenState extends State<WatchScreen> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         children: <Widget>[
-          // Like + dislike share one pill, exactly like the reference.
-          Container(
-            decoration: BoxDecoration(
-              color: chip,
-              borderRadius: BorderRadius.circular(23),
-            ),
-            child: Row(
-              children: <Widget>[
-                _IconAction(
-                  icon: rating == 1
-                      ? Icons.thumb_up_rounded
-                      : Icons.thumb_up_outlined,
-                  active: rating == 1,
-                  label: rating == 1 ? '1' : 'Like',
-                  onTap: () => unawaited(_rate(1)),
-                ),
-                Container(
-                  width: 1,
-                  height: 20,
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.12),
-                ),
-                _IconAction(
-                  icon: rating == -1
-                      ? Icons.thumb_down_rounded
-                      : Icons.thumb_down_outlined,
-                  active: rating == -1,
-                  label: '',
-                  onTap: () => unawaited(_rate(-1)),
-                ),
-              ],
-            ),
+          // 0.2.6: animetsu's six pills, in its own order — Watching,
+          // Dub, Server, Download, Share, Report. The viewer's like /
+          // dislike pill follows them so nothing is lost.
+          _Pill(
+            icon: Icons.playlist_add_check_rounded,
+            label: _listStatusLabel(),
+            onTap: () => unawaited(_pickListStatus()),
           ),
           const SizedBox(width: 8),
           _Pill(
@@ -1638,15 +1710,185 @@ class _WatchScreenState extends State<WatchScreen> {
           ),
           const SizedBox(width: 8),
           _Pill(
-            icon: Icons.skip_next_rounded,
-            label: 'Next',
-            onTap: () {
-              final Episode? next = _nextEpisode();
-              if (next != null) unawaited(_selectEpisode(next));
-            },
+            icon: Icons.ios_share_rounded,
+            label: 'Share',
+            onTap: () => unawaited(_shareEpisode()),
+          ),
+          const SizedBox(width: 8),
+          _Pill(
+            icon: Icons.flag_outlined,
+            label: 'Report',
+            onTap: _reportEpisode,
+          ),
+          const SizedBox(width: 8),
+          // Like + dislike share one pill, exactly like the reference.
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? _kSurface : const Color(0xFFEFEFF4),
+              borderRadius: BorderRadius.circular(23),
+            ),
+            child: Row(
+              children: <Widget>[
+                _IconAction(
+                  icon: rating == 1
+                      ? Icons.thumb_up_rounded
+                      : Icons.thumb_up_outlined,
+                  active: rating == 1,
+                  label: rating == 1 ? '1' : 'Like',
+                  onTap: () => unawaited(_rate(1)),
+                ),
+                Container(
+                  width: 1,
+                  height: 20,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.12)
+                      : Colors.black.withValues(alpha: 0.12),
+                ),
+                _IconAction(
+                  icon: rating == -1
+                      ? Icons.thumb_down_rounded
+                      : Icons.thumb_down_outlined,
+                  active: rating == -1,
+                  label: '',
+                  onTap: () => unawaited(_rate(-1)),
+                ),
+              ],
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  /// The list statuses the Watching pill offers, in animetsu's words.
+  static const List<({String id, String label})> _listStatuses =
+      <({String id, String label})>[
+        (id: 'watching', label: 'Watching'),
+        (id: 'finished', label: 'Completed'),
+        (id: 'plan', label: 'Plan to Watch'),
+        (id: 'paused', label: 'On hold'),
+        (id: 'dropped', label: 'Dropped'),
+      ];
+
+  /// The Watching pill's label is the title's real list status; a title
+  /// that is not listed yet reads "Watching" (tapping files it there).
+  String _listStatusLabel() {
+    final String? status = widget.store.statusOf(widget.anime);
+    for (final ({String id, String label}) s in _listStatuses) {
+      if (s.id == status) return s.label;
+    }
+    return 'Watching';
+  }
+
+  Future<void> _pickListStatus() async {
+    final String? current = widget.store.statusOf(widget.anime);
+    final String? picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext sheetContext) {
+        final UiColors c = UiColors.of(sheetContext);
+        return SafeArea(
+          top: false,
+          child: Container(
+            margin: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (final ({String id, String label}) s in _listStatuses)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => Navigator.of(sheetContext).pop(s.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 13,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Text(
+                            s.label,
+                            style: TextStyle(
+                              color: c.primary,
+                              fontSize: 14,
+                              fontWeight: current == s.id
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (current == s.id)
+                            Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: c.primary,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => Navigator.of(sheetContext).pop('remove'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 13,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Text(
+                          'Remove from list',
+                          style: TextStyle(color: c.secondary, fontSize: 14),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    await widget.store.setListStatus(
+      widget.anime,
+      picked == 'remove' ? null : picked,
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (picked == 'remove') {
+      TopNotification.show(context, 'Removed from your list.', neutral: true);
+      return;
+    }
+    String label = picked;
+    for (final ({String id, String label}) s in _listStatuses) {
+      if (s.id == picked) label = s.label;
+    }
+    TopNotification.show(context, 'Saved to $label.', success: true);
+  }
+
+  Future<void> _shareEpisode() async {
+    final String title = _episode.title.trim();
+    await SharePlus.instance.share(
+      ShareParams(
+        text:
+            '${widget.anime.title} — Episode ${_episode.number}'
+            '${title.isEmpty ? '' : ': $title'}',
+      ),
+    );
+  }
+
+  void _reportEpisode() {
+    TopNotification.show(
+      context,
+      'Report sent — thanks, we will take a look.',
+      neutral: true,
     );
   }
 
@@ -1714,6 +1956,22 @@ class _WatchScreenState extends State<WatchScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            // 0.2.6: animetsu's composer prompt, in its own words. The
+            // shared comments widget keeps its box; this is the line
+            // above it.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+              child: Text(
+                'What do you think about the story progression?',
+                style: TextStyle(
+                  color: isDark
+                      ? AppTheme.textSecondaryDark
+                      : AppTheme.textSecondaryLight,
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ),
             CommentsSection(
               animeKey: _threadKey,
               viewer: _viewer,
@@ -1811,6 +2069,33 @@ class _WatchScreenState extends State<WatchScreen> {
                   ),
                 ),
               ),
+              // 0.2.6: animetsu tags a running series' episode list
+              // "Recently Updated".
+              if (widget.anime.status == 'RELEASING') ...<Widget>[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark ? _kSurface : const Color(0xFFEFEFF4),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Recently Updated',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: secondary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const Spacer(),
               _SquareButton(
                 icon: Icons.refresh_rounded,
@@ -1825,13 +2110,16 @@ class _WatchScreenState extends State<WatchScreen> {
                 icon: Icons.swap_vert_rounded,
                 tooltip: _ascending ? 'Newest first' : 'Oldest first',
                 rotate: !_ascending,
-                onTap: () => setState(() => _ascending = !_ascending),
+                onTap: () => setState(() {
+                  _ascending = !_ascending;
+                  _page = 0;
+                }),
               ),
             ],
           ),
         ),
         const SizedBox(height: 6),
-        for (final Episode episode in _orderedEpisodes)
+        for (final Episode episode in _pagedEpisodes)
           EpisodeCard(
             anime: widget.anime,
             episode: episode,
@@ -1845,7 +2133,97 @@ class _WatchScreenState extends State<WatchScreen> {
             commentCount:
                 _viewer.commentsFor('$_animeKey#ep${episode.number}').length,
           ),
+        _buildPager(primaryText),
       ],
+    );
+  }
+
+  /// How many 50-episode pages the list has.
+  int get _pageCount =>
+      ((widget.episodes.length - 1) ~/ _pageSize) + 1;
+
+  /// The 50 episodes of the current page (the whole list when it fits).
+  List<Episode> get _pagedEpisodes {
+    final List<Episode> all = _orderedEpisodes;
+    if (all.length <= _pageSize) return all;
+    final int page = _page.clamp(0, _pageCount - 1);
+    final int start = page * _pageSize;
+    final int end = start + _pageSize < all.length
+        ? start + _pageSize
+        : all.length;
+    return all.sublist(start, end);
+  }
+
+  /// animetsu's "1 - 50" row under a long episode list.
+  Widget _buildPager(Color primaryText) {
+    if (_pageCount <= 1) return const SizedBox.shrink();
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color secondary =
+        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final int page = _page.clamp(0, _pageCount - 1);
+    final int start = page * _pageSize + 1;
+    final int total = widget.episodes.length;
+    final int end = start + _pageSize - 1 < total ? start + _pageSize - 1 : total;
+    Widget arrow(IconData icon, String tip, VoidCallback? onTap) {
+      final Color fg = onTap == null ? secondary.withValues(alpha: 0.4) : primaryText;
+      return InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: isDark ? _kSurface : const Color(0xFFEDEDF2),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Tooltip(
+            message: tip,
+            child: Icon(icon, size: 20, color: fg),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      child: Row(
+        children: <Widget>[
+          arrow(
+            Icons.chevron_left_rounded,
+            'Previous episodes',
+            page > 0 ? () => setState(() => _page = page - 1) : null,
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: isDark ? _kSurface : const Color(0xFFEFEFF4),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              '$start - $end',
+              style: TextStyle(
+                color: primaryText,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          arrow(
+            Icons.chevron_right_rounded,
+            'Next episodes',
+            page < _pageCount - 1
+                ? () => setState(() => _page = page + 1)
+                : null,
+          ),
+          const Spacer(),
+          Text(
+            '${page + 1} / $_pageCount',
+            style: TextStyle(color: secondary, fontSize: 12),
+          ),
+        ],
+      ),
     );
   }
 

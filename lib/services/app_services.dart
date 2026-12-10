@@ -530,7 +530,8 @@ class AppServices {
       'PLANNING' => 'plan',
       'DROPPED' => 'dropped',
       'PAUSED' => 'paused',
-      _ => 'watching', // CURRENT, REPEATING
+      'REPEATING' => 'repeating',
+      _ => 'watching', // CURRENT
     };
   }
 
@@ -552,6 +553,7 @@ class AppServices {
       'plan' => 'PLANNING',
       'dropped' => 'DROPPED',
       'paused' => 'PAUSED',
+      'repeating' => 'REPEATING',
       _ => 'CURRENT',
     };
   }

@@ -346,6 +346,22 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // 0.2.6: animetsu's settings page leads with a row of
+                  // pills (My Account / Anime / Playback / …) and shows
+                  // only that tab's rows. The same six-shape strip is
+                  // here, mapped onto AniBee's own sections: Account,
+                  // Playback, Servers, Downloads and App.
+                  _SettingsGroups(
+                    labels: const <String>[
+                      'Account',
+                      'Playback',
+                      'Servers',
+                      'Downloads',
+                      'App',
+                    ],
+                    // One entry per section below, in the same order.
+                    groupOf: const <int>[0, 1, 1, 2, 3, 4, 4],
+                    sections: <Widget>[
                   SettingsSection(
                     title: 'ACCOUNT',
                     children: <Widget>[
@@ -388,7 +404,9 @@ class SettingsScreen extends StatelessWidget {
                       const SettingsDivider(),
                       SettingsTile(
                         title: 'Skip intro',
-                        subtitle: 'Uses AniSkip to jump the opening',
+                        subtitle:
+                            'Automatically skip intros and outros when '
+                            'possible',
                         leading: _icon(Reicon.outline.fastForward, context),
                         trailing: Switch(
                           value: store.skipIntro,
@@ -398,7 +416,9 @@ class SettingsScreen extends StatelessWidget {
                       const SettingsDivider(),
                       SettingsTile(
                         title: 'Autoplay next episode',
-                        subtitle: 'Plays the next episode when one ends',
+                        subtitle:
+                            'Play the next episode automatically when the '
+                            'current one finishes',
                         leading: _icon(Reicon.outline.arrowRight, context),
                         trailing: Switch(
                           value: store.autoplayNext,
@@ -412,6 +432,7 @@ class SettingsScreen extends StatelessWidget {
                     children: <Widget>[
                       SettingsTile(
                         title: 'Theme',
+                        subtitle: 'Dark, light, or follow the device',
                         leading: _icon(Reicon.outline.moon, context),
                         trailing: Text(
                           switch (store.themeMode) {
@@ -522,6 +543,7 @@ class SettingsScreen extends StatelessWidget {
                     children: <Widget>[
                       SettingsTile(
                         title: 'Preferred server',
+                        subtitle: 'The source an episode starts on',
                         leading: _icon(Reicon.outline.server, context),
                         trailing: Text(
                           store.preferredServer,
@@ -616,6 +638,7 @@ class SettingsScreen extends StatelessWidget {
                       const SettingsDivider(),
                       SettingsTile(
                         title: 'Download quality',
+                        subtitle: 'The resolution saved to this device',
                         leading: _icon(Reicon.outline.film, context),
                         trailing: Text(
                           store.downloadQuality,
@@ -641,6 +664,9 @@ class SettingsScreen extends StatelessWidget {
                       const SettingsDivider(),
                       SettingsTile(
                         title: 'Auto-delete watched downloads',
+                        subtitle:
+                            'Remove an episode file after you finish watching '
+                            'it',
                         leading: _icon(Reicon.outline.trash, context),
                         trailing: Switch(
                           value: store.autoDeleteDownloads,
@@ -666,6 +692,7 @@ class SettingsScreen extends StatelessWidget {
                         const SettingsDivider(),
                         SettingsTile(
                           title: 'Face ID',
+                          subtitle: 'Unlock with Face ID instead of the passcode',
                           leading: _icon(Reicon.outline.shieldCheck, context),
                           trailing: Switch(
                             value: store.faceIdEnabled,
@@ -675,6 +702,7 @@ class SettingsScreen extends StatelessWidget {
                         const SettingsDivider(),
                         SettingsTile(
                           title: 'Change passcode',
+                          subtitle: 'Set a new code for this device',
                           leading: _icon(Reicon.outline.fingerprint, context),
                           showChevron: true,
                           onTap: () => _changePasscode(context),
@@ -696,9 +724,12 @@ class SettingsScreen extends StatelessWidget {
                       SettingsTile(
                         title: 'Import backup',
                         leading: _icon(Reicon.outline.download, context),
+                        subtitle: 'Restore lists and settings from a file',
                         showChevron: true,
                         onTap: () => _importBackup(context),
                       ),
+                    ],
+                  ),
                     ],
                   ),
                   // 0.2.12 footer: Developer Toji + tappable GitHub
@@ -1718,6 +1749,114 @@ class _StripPoster extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The Settings pill strip (0.2.6): animetsu's settings page opens with a
+/// row of tabs — My Account / Anime / Playback / Import List / Devices —
+/// and only the chosen tab's rows are on the page. This maps AniBee's
+/// sections onto the same shape without touching any handler: every
+/// section stays built, the strip only decides which ones are drawn.
+class _SettingsGroups extends StatefulWidget {
+  const _SettingsGroups({
+    required this.labels,
+    required this.groupOf,
+    required this.sections,
+  });
+
+  /// Pill labels, left to right.
+  final List<String> labels;
+
+  /// Which pill each entry of [sections] belongs to (same length).
+  final List<int> groupOf;
+
+  /// One entry per settings section / block, in page order.
+  final List<Widget> sections;
+
+  @override
+  State<_SettingsGroups> createState() => _SettingsGroupsState();
+}
+
+class _SettingsGroupsState extends State<_SettingsGroups> {
+  int _selected = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                for (int i = 0; i < widget.labels.length; i++)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      right: i == widget.labels.length - 1 ? 0 : 8,
+                    ),
+                    child: _SettingsPill(
+                      label: widget.labels[i],
+                      selected: i == _selected,
+                      onTap: () => setState(() => _selected = i),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        for (int i = 0; i < widget.sections.length; i++)
+          if (widget.groupOf[i] == _selected) widget.sections[i],
+      ],
+    );
+  }
+}
+
+/// animetsu pill: the selected tab is white with black text, the rest are
+/// flat #1C1C1F with grey text. Same shape as the My List tabs.
+class _SettingsPill extends StatelessWidget {
+  const _SettingsPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected
+              ? Colors.white
+              : (isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEDEDF2)),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            color: selected
+                ? Colors.black
+                : (isDark
+                      ? AppTheme.textSecondaryDark
+                      : AppTheme.textSecondaryLight),
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+          ),
+        ),
       ),
     );
   }

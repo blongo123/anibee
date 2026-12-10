@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models.dart';
@@ -38,10 +40,29 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   bool _loading = true;
   bool _failed = false;
 
+  /// 0.2.6: the site puts a live clock beside the timezone
+  /// ("(GMT-05:00) 12/10/2026, 12:49:01 PM"), so this ticks once a
+  /// second and the header repaints with it.
+  DateTime _clock = DateTime.now();
+  Timer? _clockTimer;
+
+  /// The day strip covers three weeks, like animetsu's own rail.
+  static const int _days = 21;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (Timer _) {
+      if (!mounted) return;
+      setState(() => _clock = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -49,13 +70,28 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       _loading = true;
       _failed = false;
     });
-    final List<ScheduleEpisode> entries = await _service.fetchWeek();
+    final DateTime start = DateTime(_today.year, _today.month, _today.day);
+    // 21 days of real airing data, so every pill in the strip has an
+    // honest answer instead of an empty placeholder day. The first week
+    // paints on its own (fast first look), then the rest fills in.
+    final List<ScheduleEpisode> week = await _service.fetch(
+      from: start,
+      to: start.add(const Duration(days: 7)),
+      pages: 14,
+    );
     if (!mounted) return;
     setState(() {
-      _all = entries;
+      _all = week;
       _loading = false;
-      _failed = entries.isEmpty;
+      _failed = week.isEmpty;
     });
+    final List<ScheduleEpisode> rest = await _service.fetch(
+      from: start.add(const Duration(days: 7)),
+      to: start.add(const Duration(days: _days)),
+      pages: (_days - 7) * 2,
+    );
+    if (!mounted || rest.isEmpty) return;
+    setState(() => _all = <ScheduleEpisode>[...week, ...rest]);
   }
 
   DateTime get _dayDate =>
@@ -125,19 +161,32 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
                 child: Text(
-                  '${_gmtOffset()}  ·  ${_stamp(now)}',
+                  'Estimated Schedule',
+                  style: TextStyle(
+                    color: c.primary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 3, 16, 12),
+                child: Text(
+                  '(${_gmtOffset()}) ${_stamp(_clock)}',
                   style: TextStyle(color: c.secondary, fontSize: 12.5),
                 ),
               ),
-              // Day pills: today + 6, sideways like animetsu's date strip.
+              // Day pills: three weeks from today, sideways like
+              // animetsu's date strip — weekday over the date.
               SizedBox(
                 height: 58,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: 7,
+                  itemCount: _days,
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (BuildContext context, int index) {
                     final DateTime date = DateTime(
@@ -256,10 +305,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                                 itemCount: entries.length,
                                 itemBuilder: (BuildContext context, int index) {
                                   final ScheduleEpisode entry = entries[index];
+                                  // One bold header per distinct time (to
+                                  // the minute), like the site's rail.
                                   final bool firstOfHour =
                                       index == 0 ||
                                       entries[index - 1].airingAt.hour !=
-                                          entry.airingAt.hour;
+                                          entry.airingAt.hour ||
+                                      entries[index - 1].airingAt.minute !=
+                                          entry.airingAt.minute;
                                   return _ScheduleCard(
                                     entry: entry,
                                     showHour: firstOfHour,
@@ -308,12 +361,22 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     'Dec',
   ][d.month - 1];
 
+  /// "12/10/2026, 12:49:01 PM" — the site's clock format.
   static String _stamp(DateTime d) {
-    final String h = d.hour.toString().padLeft(2, '0');
+    final int h12 = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    final String h = h12.toString().padLeft(2, '0');
     final String m = d.minute.toString().padLeft(2, '0');
     final String s = d.second.toString().padLeft(2, '0');
     return '${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}/'
-        '${d.year},  $h:$m:$s ${d.hour < 12 ? 'AM' : 'PM'}';
+        '${d.year}, $h:$m:$s ${d.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  /// "02:00 PM" — the air-time half of an entry's line.
+  static String _clock12(DateTime d) {
+    final int h12 = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    final String m = d.minute.toString().padLeft(2, '0');
+    final String h = h12.toString().padLeft(2, '0');
+    return '$h:$m ${d.hour < 12 ? 'AM' : 'PM'}';
   }
 
   /// "(GMT-05:00)" for the device's current zone.
@@ -358,14 +421,14 @@ class _ScheduleCard extends StatelessWidget {
       children: <Widget>[
         if (showHour)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Text(
               entry.timeLabel,
               style: TextStyle(
-                color: c.secondary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.3,
+                color: c.primary,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.2,
               ),
             ),
           ),
@@ -404,8 +467,12 @@ class _ScheduleCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 5),
+                        // "Ep 11 aired at 07:31 AM" / "Ep 7 airing at
+                        // 02:00 PM" — the site's own wording.
                         Text(
-                          'Ep ${entry.episode}  ·  ${entry.timeLabel}',
+                          'Ep ${entry.episode} '
+                          '${aired ? 'aired' : 'airing'} at '
+                          '${_ScheduleScreenState._clock12(entry.airingAt)}',
                           style: TextStyle(color: c.secondary, fontSize: 12),
                         ),
                         if (soon) ...<Widget>[

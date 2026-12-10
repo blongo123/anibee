@@ -132,7 +132,7 @@ void main() {
         client: MockClient((_) async => throw Exception('offline')),
       );
       await pumpHome(tester, failing);
-      expect(find.text('Movies'), findsOneWidget);
+      expect(find.text('Trending Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
       expect(find.text('Spirited Away'), findsOneWidget);
       expect(find.text('Demon Slayer: Mugen Train'), findsOneWidget);
@@ -153,7 +153,7 @@ void main() {
         }),
       );
       await pumpHome(tester, live);
-      expect(find.text('Movies'), findsOneWidget);
+      expect(find.text('Trending Movies'), findsOneWidget);
       // The mock answers every query with the same two movies, so the
       // title now appears in the ranked rows as well as the Movies row.
       expect(find.text('Test Movie Live'), findsWidgets);
@@ -163,8 +163,10 @@ void main() {
 
     // 0.2.69: Home is rows now, not a tab bar + grid. Offline (this
     // mock fails every request) the rows fall back to the bundled
-    // catalogue, and Movies is still the last row.
-    testWidgets('offline: rows fall back and Movies stays last', (
+    // catalogue. 0.2.6: the row set and order are the site's —
+    // Trending Now, Popular This Season, Top Rated, Trending Movies,
+    // Top Upcoming.
+    testWidgets('offline: rows fall back and keep the site order', (
       WidgetTester tester,
     ) async {
       final AniListService failing = AniListService(
@@ -172,12 +174,19 @@ void main() {
       );
       await pumpHome(tester, failing);
       expect(find.text('Trending Now'), findsOneWidget);
-      expect(find.text('Newest'), findsOneWidget);
-      expect(find.text('Movies'), findsOneWidget);
+      expect(find.text('Popular This Season'), findsOneWidget);
+      expect(find.text('Top Rated'), findsOneWidget);
+      expect(find.text('Top Upcoming'), findsOneWidget);
+      expect(find.text('Trending Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('Movies')).dy,
+        tester.getTopLeft(find.text('Trending Movies')).dy,
         greaterThan(tester.getTopLeft(find.text('Trending Now')).dy),
+      );
+      // 0.2.6: Top Upcoming sits under Trending Movies, like the site.
+      expect(
+        tester.getTopLeft(find.text('Top Upcoming')).dy,
+        greaterThan(tester.getTopLeft(find.text('Trending Movies')).dy),
       );
     });
 

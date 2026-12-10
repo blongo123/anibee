@@ -896,6 +896,8 @@ class _DetailScreenState extends State<DetailScreen> {
         return 'Dropped';
       case 'paused':
         return 'On hold';
+      case 'repeating':
+        return 'Rewatching';
       default:
         return 'Not in list';
     }
@@ -913,6 +915,7 @@ class _DetailScreenState extends State<DetailScreen> {
         PremiumPickerOption(value: 'finished', label: 'Completed'),
         PremiumPickerOption(value: 'dropped', label: 'Dropped'),
         PremiumPickerOption(value: 'paused', label: 'On hold'),
+        PremiumPickerOption(value: 'repeating', label: 'Rewatching'),
         PremiumPickerOption(
           value: '',
           label: 'Remove from list',

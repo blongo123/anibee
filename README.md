@@ -3,13 +3,51 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.5 as of
-this writing); the release tag matches the version, e.g. `v0.2.5`. The
-iOS build number keeps counting up (`+75` here) so an install always
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.6 as of
+this writing); the release tag matches the version, e.g. `v0.2.6`. The
+iOS build number keeps counting up (`+76` here) so an install always
 replaces the old one.
 
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
+
+## What 0.2.6 changed
+
+0.2.6 is built from a full capture of animetsu.site (every page saved
+as HTML, including the sheets and the small player). Each screen below
+was compared with that capture, item by item, and only the differences
+were changed.
+
+- **Home rows are the site's, in the site's order**: Trending Now,
+  Popular This Season, Top Rated, Trending Movies and Top Upcoming.
+  "Popular This Season" asks AniList for the season airing now;
+  "Top Upcoming" asks for titles that have not started yet, most
+  anticipated first. Each row's arrow opens the same 40-title grid.
+- **My List** now has the site's seven pills — All, Planning, Watching,
+  On hold, Dropped, Finished, Rewatching — a "Sort by" pill
+  (Recently added, Title A–Z, Score, Year) and the site's empty state
+  ("Nothing here yet :("). On hold and Rewatching are real list states
+  now: they can be picked on an anime page and they sync to AniList
+  (REPEATING).
+- **Settings** got the site's pill strip under the profile: Account,
+  Playback, Servers, Downloads, App. It filters the page; every row and
+  every handler is unchanged. Rows the site explains with a grey line
+  now have one (skip intro, autoplay next, theme, preferred server,
+  download quality, auto-delete, Face ID, passcode, import).
+- **Schedule** matches the site: "Estimated Schedule", a live
+  "(GMT-05:00) 12/10/2026, 12:49:01 PM" line, 21 two-line day pills
+  ("Sun" over "Nov 29"), one bold time header per air time, and
+  "Ep 11 aired at 07:31 AM" / "Ep 7 airing at 02:00 PM" wording.
+- **The episode page** follows the site's order: episode title, a grey
+  meta line, a two-line description with "...more", then the six
+  action pills Watching · Dub · Server · Download · Share · Report, the
+  orange server hint, the comments prompt "What do you think about the
+  story progression?", the pill tabs, and "N Episodes" with a grey
+  "Recently Updated" tag on an airing series and a "1 - 50" pager.
+
+Known gap: the site's episode meta line shows a view count and the site
+labels a dub with a DUB badge; AniBee has neither a view counter nor a
+dub flag from the schedule, so those two are not invented.
 
 ## What 0.2.5 changed
 

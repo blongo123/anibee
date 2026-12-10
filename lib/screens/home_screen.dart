@@ -76,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Anime> _trending = const <Anime>[];
   List<Anime> _popular = const <Anime>[];
   List<Anime> _topRated = const <Anime>[];
-  List<Anime> _newest = const <Anime>[];
+  List<Anime> _upcoming = const <Anime>[];
 
   /// MOVIES row (0.2.9, last section on Home): starts on the bundled
   /// list so the row is never blank, then swaps in the live AniList
@@ -251,8 +251,24 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Anime> get _rowTrending =>
       _trending.isNotEmpty ? _trending : _catalogue.sublist(1, 13);
 
+  /// 0.2.6: "Popular This Season" — AniList popularity narrowed to the
+  /// season that is airing now, so the row always matches the site.
   List<Anime> get _rowPopular =>
       _popular.isNotEmpty ? _popular : _catalogue.sublist(13, 25);
+
+  /// The anime season that is airing now (AniList quarters).
+  static (String, int) _seasonNow([DateTime? at]) {
+    final DateTime now = at ?? DateTime.now();
+    final int m = now.month;
+    final String season = m <= 3
+        ? 'WINTER'
+        : m <= 6
+        ? 'SPRING'
+        : m <= 9
+        ? 'SUMMER'
+        : 'FALL';
+    return (season, now.year);
+  }
 
   List<Anime> get _rowTopRated {
     if (_topRated.isNotEmpty) return _topRated;
@@ -260,8 +276,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ..sort((Anime a, Anime b) => b.rating.compareTo(a.rating));
   }
 
-  List<Anime> get _rowNewest {
-    if (_newest.isNotEmpty) return _newest;
+  /// 0.2.6: "Top Upcoming" — AniList titles that have not started yet,
+  /// most anticipated first.
+  List<Anime> get _rowUpcoming {
+    if (_upcoming.isNotEmpty) return _upcoming;
     return List<Anime>.of(_catalogue)
       ..sort((Anime a, Anime b) => b.year.compareTo(a.year));
   }
@@ -281,21 +299,35 @@ class _HomeScreenState extends State<HomeScreen> {
     return seen.take(6).toList();
   }
 
-  /// 0.2.69: load the four rows from AniList, all at once. A row that
+  /// 0.2.69: load the Home rows from AniList, all at once. A row that
   /// answers with nothing keeps its bundled fallback.
+  ///
+  /// 0.2.6: the rows are the site's own — Trending Now, Popular This
+  /// Season, Top Rated and Top Upcoming.
   Future<void> _loadRows() async {
+    final (String, int) season = _seasonNow();
     final List<List<Anime>> got = await Future.wait(<Future<List<Anime>>>[
       widget.anilist.fetchRanked(sort: 'TRENDING_DESC', limit: 20),
-      widget.anilist.fetchRanked(sort: 'POPULARITY_DESC', limit: 20),
+      widget.anilist.fetchRanked(
+        sort: 'POPULARITY_DESC',
+        status: 'RELEASING',
+        season: season.$1,
+        seasonYear: season.$2,
+        limit: 20,
+      ),
       widget.anilist.fetchRanked(sort: 'SCORE_DESC', limit: 20),
-      widget.anilist.fetchRanked(sort: 'START_DATE_DESC', limit: 20),
+      widget.anilist.fetchRanked(
+        sort: 'POPULARITY_DESC',
+        status: 'NOT_YET_RELEASED',
+        limit: 20,
+      ),
     ]);
     if (!mounted) return;
     setState(() {
       _trending = got[0];
       _popular = got[1];
       _topRated = got[2];
-      _newest = got[3];
+      _upcoming = got[3];
       _page = 0;
     });
   }
@@ -700,15 +732,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               _section(
-                title: 'Popular',
+                title: 'Popular This Season',
                 items: _rowPopular,
                 primaryText: primaryText,
                 onMore: () => _openCategory(
-                  'Popular',
-                  () => widget.anilist.fetchRanked(
-                    sort: 'POPULARITY_DESC',
-                    limit: 40,
-                  ),
+                  'Popular This Season',
+                  () {
+                    final (String, int) season = _seasonNow();
+                    return widget.anilist.fetchRanked(
+                      sort: 'POPULARITY_DESC',
+                      status: 'RELEASING',
+                      season: season.$1,
+                      seasonYear: season.$2,
+                      limit: 40,
+                    );
+                  },
                 ),
               ),
               _section(
@@ -723,18 +761,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-              _section(
-                title: 'Newest',
-                items: _rowNewest,
-                primaryText: primaryText,
-                onMore: () => _openCategory(
-                  'Newest',
-                  () => widget.anilist.fetchRanked(
-                    sort: 'START_DATE_DESC',
-                    limit: 40,
-                  ),
-                ),
-              ),
+
               // FOR YOU (0.2.39): recommendations from what this viewer
               // watches, finishes and likes — and never anything that
               // resembles a dislike.
@@ -872,7 +899,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Row(
                   children: <Widget>[
                     Text(
-                      'Movies',
+                      'Trending Movies',
                       style: TextStyle(
                         color: primaryText,
                         fontSize: 19,
@@ -901,6 +928,21 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     );
                   },
+                ),
+              ),
+              // TOP UPCOMING (0.2.6): the site's last poster row —
+              // titles that have not aired yet, most anticipated first.
+              _section(
+                title: 'Top Upcoming',
+                items: _rowUpcoming,
+                primaryText: primaryText,
+                onMore: () => _openCategory(
+                  'Top Upcoming',
+                  () => widget.anilist.fetchRanked(
+                    sort: 'POPULARITY_DESC',
+                    status: 'NOT_YET_RELEASED',
+                    limit: 40,
+                  ),
                 ),
               ),
               // RECENT RELEASES (0.2.39): today's episodes only, as an
