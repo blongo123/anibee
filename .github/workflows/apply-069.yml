@@ -1,0 +1,40 @@
+name: apply-069
+on:
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch parts and apply
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/parts
+          for i in 00 01 02 03 04 05; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/p69/parts/q69-$i.txt" -o "/tmp/parts/q69-$i.bin"
+          done
+          cat /tmp/parts/q69-00.bin /tmp/parts/q69-01.bin /tmp/parts/q69-02.bin /tmp/parts/q69-03.bin /tmp/parts/q69-04.bin /tmp/parts/q69-05.bin > /tmp/p69.xz
+          xz -d -c /tmp/p69.xz > /tmp/p69.patch
+          echo "f24413a19e49f0bc48d2d8c365d3351b5f2d75aaee230f130030ac114ff767be  /tmp/p69.patch" | sha256sum -c -
+          git apply /tmp/p69.patch
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git config user.name "blongo123"
+          git config user.email "djcg062908@gmail.com"
+          git add lib test pubspec.yaml README.md
+          git commit -m "0.2.69: Home is animetsu's page, with animetsu's rows"
+          git push origin HEAD:main
+      - name: Remove this workflow
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA=$(gh api "repos/blongo123/anibee/contents/.github/workflows/apply-069.yml?ref=main" --jq .sha)
+          gh api -X DELETE "repos/blongo123/anibee/contents/.github/workflows/apply-069.yml" -f message="apply workflow done" -f sha="$SHA" -f branch=main
