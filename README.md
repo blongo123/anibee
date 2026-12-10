@@ -3,10 +3,40 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.4 as of
-this writing); the release tag matches the version, e.g. `v0.2.4`. The
-iOS build number keeps counting up (`+74` here) so an install always
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.5 as of
+this writing); the release tag matches the version, e.g. `v0.2.5`. The
+iOS build number keeps counting up (`+75` here) so an install always
 replaces the old one.
+
+Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
+0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
+
+## What 0.2.5 changed
+
+animetsu's look now covers every page that was still using the old blue
+and frosted style. The anime page, the episode page, Home, the You tab
+and Settings already had it in 0.2.4.
+
+- **Browse** (search): flat black page, a grey rounded search bar, grey
+  genre chips that turn into a white pill when selected, plain recent
+  search rows with hairline dividers, and the Home card shape for
+  results (poster, grey meta line, white title). The "see all" grid
+  matches.
+- **Schedule**: day pills with the selected day in white, then one flat
+  card per airing episode (poster, white title, grey "Ep N · 09:00",
+  green countdown for the next 24 hours).
+- **My List**: status pills with a white selected pill, the Home poster
+  grid, white empty-state button.
+- **Downloads**: flat cards, white progress bar, grey icons.
+- **Sources**: plain rows with hairline dividers and a white/grey
+  switch.
+- **The player**: white play disc, white progress bar and time text,
+  flat dark menus for episodes, volume, server, quality, subtitles and
+  audio, a flat Cast panel, and a flat Player Settings page. No control
+  or gesture was removed.
+- **Shared pieces**: buttons, chips, cards, the comments box, the server
+  sheet, the toast, the premium picker, the lock screen and poster
+  progress bars lost their blue accent, blur and shadows.
 
 ## What 0.2.4 changed
 

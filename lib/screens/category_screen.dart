@@ -128,8 +128,8 @@ class _CategoryTile extends StatelessWidget {
   final Anime anime;
   final VoidCallback onTap;
 
-  /// "TV  •  2020  •  24 eps" — the same line a Home card shows, with the
-  /// episode count added because there is room here.
+  /// "TV  •  2020" — animetsu's small grey meta line (type, then the
+  /// year). No episode count, no score badge.
   String get _meta {
     final String kind = switch (anime.format) {
       'MOVIE' => 'Movie',
@@ -140,12 +140,8 @@ class _CategoryTile extends StatelessWidget {
       'MUSIC' => 'Music',
       _ => 'TV',
     };
-    final StringBuffer out = StringBuffer(kind);
-    if (anime.year > 0) out.write('  •  ${anime.year}');
-    if (anime.episodeCount > 0 && anime.format != 'MOVIE') {
-      out.write('  •  ${anime.episodeCount} eps');
-    }
-    return out.toString();
+    if (anime.year > 0) return '$kind  •  ${anime.year}';
+    return kind;
   }
 
   @override

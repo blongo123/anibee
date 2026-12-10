@@ -9,9 +9,12 @@ import '../theme.dart';
 import '../widgets/poster.dart';
 import '../widgets/premium_picker.dart';
 
-/// Search: field + genre chips + poster grid.
+/// Browse (the search tab) — animetsu's shape (0.2.5): flat black page,
+/// a rounded search bar, white-when-selected filter pills, plain recent
+/// search rows, and a poster grid with a grey meta line over a two-line
+/// title.
 ///
-/// M2: live AniList GraphQL search (debounced 400 ms) + the local
+/// M2: live AniList GraphQL search (debounced 220 ms) + the local
 /// 39-title catalogue as instant fallback. Local results show
 /// immediately on every keystroke; remote results merge in below
 /// (deduped by title). When AniList is unreachable the local results
@@ -275,13 +278,16 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color accent = Theme.of(context).colorScheme.primary;
     final Color primaryText = isDark
         ? AppTheme.textPrimaryDark
         : AppTheme.textPrimaryLight;
     final Color secondaryText = isDark
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
+    // animetsu's flat surface. Light mode keeps a soft grey so the
+    // pills still read as pills.
+    final Color surface = isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEDEDF1);
+    final Color onSurface = isDark ? Colors.white : Colors.black;
 
     final List<Anime> results = _mergedResults(_localResults());
 
@@ -291,61 +297,67 @@ class _SearchScreenState extends State<SearchScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 56, 16, 12),
           child: Text(
-            'Search',
+            'Browse',
             style: TextStyle(
               color: primaryText,
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
             ),
           ),
         ),
+        // animetsu's search bar: one flat rounded-full field, grey
+        // icon and hint, no border, no white box.
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: TextField(
-            controller: _controller,
-            onChanged: _onQueryChanged,
-            onSubmitted: _submitSearch,
-            textInputAction: TextInputAction.search,
-            style: TextStyle(color: primaryText),
-            decoration: InputDecoration(
-              hintText: 'Search anime...',
-              hintStyle: TextStyle(color: secondaryText),
-              prefixIcon: Icon(Icons.search_rounded, color: secondaryText),
-              suffixIcon: _searching
-                  ? Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: accent,
-                        ),
-                      ),
-                    )
-                  // 0.2.17: clear (X) button, only while the field
-                  // is non-empty (the spinner owns the slot while
-                  // a search is in flight).
-                  : _query.isNotEmpty
-                      ? IconButton(
-                          tooltip: 'Clear search',
-                          onPressed: _clearQuery,
-                          icon: Icon(
-                            Icons.clear_rounded,
-                            color: secondaryText,
+          child: Container(
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: TextField(
+              controller: _controller,
+              onChanged: _onQueryChanged,
+              onSubmitted: _submitSearch,
+              textInputAction: TextInputAction.search,
+              style: TextStyle(color: primaryText, fontSize: 15),
+              cursorColor: primaryText,
+              decoration: InputDecoration(
+                hintText: 'Search anime...',
+                hintStyle: TextStyle(color: secondaryText, fontSize: 15),
+                prefixIcon: Icon(Icons.search_rounded, color: secondaryText),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 15),
+                suffixIcon: _searching
+                    ? Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: primaryText,
                           ),
-                        )
-                      : null,
-              filled: true,
-              fillColor: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
+                        ),
+                      )
+                    // 0.2.17: clear (X) button, only while the field
+                    // is non-empty (the spinner owns the slot while
+                    // a search is in flight).
+                    : _query.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: _clearQuery,
+                        icon: Icon(Icons.clear_rounded, color: secondaryText),
+                      )
+                    : null,
               ),
             ),
           ),
         ),
         const SizedBox(height: 14),
+        // Genre pills: flat surface, white when selected (animetsu's
+        // active state), never the accent colour.
         SizedBox(
           height: 36,
           child: ListView.separated(
@@ -356,18 +368,13 @@ class _SearchScreenState extends State<SearchScreen> {
             itemBuilder: (BuildContext context, int index) {
               final String genre = _genres[index];
               final bool selected = genre == _genre;
-              return ChoiceChip(
-                label: Text(genre),
+              return _Pill(
+                label: genre,
                 selected: selected,
-                selectedColor: accent,
-                backgroundColor: isDark
-                    ? AppTheme.cardDark
-                    : AppTheme.cardLight,
-                labelStyle: TextStyle(
-                  color: selected ? Colors.white : primaryText,
-                  fontWeight: FontWeight.w600,
-                ),
-                onSelected: (_) {
+                surface: surface,
+                onSurface: onSurface,
+                secondaryText: secondaryText,
+                onTap: () {
                   setState(() => _genre = genre);
                   _onFilterChanged();
                 },
@@ -386,7 +393,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 label: 'Year',
                 value: _year == null ? 'All' : '$_year',
                 active: _year != null,
-                accent: accent,
+                surface: surface,
+                onSurface: onSurface,
+                secondaryText: secondaryText,
                 onTap: () => _pickYear(context),
               ),
               const SizedBox(width: 8),
@@ -394,7 +403,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 label: 'Status',
                 value: _status,
                 active: _status != 'All',
-                accent: accent,
+                surface: surface,
+                onSurface: onSurface,
+                secondaryText: secondaryText,
                 onTap: () => _pickStatus(context),
               ),
               const SizedBox(width: 8),
@@ -402,7 +413,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 label: 'Format',
                 value: _format,
                 active: _format != 'All',
-                accent: accent,
+                surface: surface,
+                onSurface: onSurface,
+                secondaryText: secondaryText,
                 onTap: () => _pickFormat(context),
               ),
             ],
@@ -426,8 +439,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       'Recent searches',
                       style: TextStyle(
                         color: primaryText,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     const Spacer(),
@@ -439,57 +452,73 @@ class _SearchScreenState extends State<SearchScreen> {
                       child: Text(
                         'Clear all',
                         style: TextStyle(
-                          color: accent,
+                          color: secondaryText,
                           fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 for (final String term in widget.store.recentSearches)
-                  InkWell(
-                    onTap: () => _runRecentSearch(term),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 7),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            Icons.history_rounded,
-                            color: secondaryText,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              term,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () async {
-                              await widget.store.removeRecentSearch(term);
-                              if (mounted) setState(() {});
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: Icon(
-                                Icons.close_rounded,
+                  Column(
+                    children: <Widget>[
+                      InkWell(
+                        onTap: () => _runRecentSearch(term),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.history_rounded,
                                 color: secondaryText,
                                 size: 18,
                               ),
-                            ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  term,
+                                  // Result cards below show real titles
+                                  // now, so tests need a stable way to
+                                  // reach the recent-search row.
+                                  key: ValueKey<String>(
+                                    'recent-search-$term',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: primaryText,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () async {
+                                  await widget.store.removeRecentSearch(term);
+                                  if (mounted) setState(() {});
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    color: secondaryText,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: isDark
+                            ? const Color(0xFF232327)
+                            : const Color(0xFFE2E2E8),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -533,16 +562,15 @@ class _SearchScreenState extends State<SearchScreen> {
             // tablet) — same poster size everywhere.
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 132,
-              mainAxisSpacing: 16,
+              mainAxisSpacing: 18,
               crossAxisSpacing: 12,
-              childAspectRatio: 0.62,
+              childAspectRatio: 0.56,
             ),
             itemCount: results.length,
             itemBuilder: (BuildContext context, int index) {
               final Anime anime = results[index];
-              return PosterCard(
+              return _ResultCard(
                 anime: anime,
-                width: double.infinity,
                 onTap: () {
                   // 0.2.25: acting on a search result records the
                   // search — the user found what they wanted.
@@ -570,41 +598,83 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 }
 
+/// animetsu pill: flat surface with grey text, or white with black bold
+/// text when it is the selected one.
+class _Pill extends StatelessWidget {
+  const _Pill({
+    required this.label,
+    required this.selected,
+    required this.surface,
+    required this.onSurface,
+    required this.secondaryText,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color surface;
+  final Color onSurface;
+  final Color secondaryText;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? onSurface : surface,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? (onSurface == Colors.white ? Colors.black : Colors.white) : secondaryText,
+            fontSize: 13.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// One filter pill (0.2.11): "Year · 2024" — tap opens the picker.
-/// Active filters (not 'All') carry the accent border.
+/// An active filter turns white with black text, like animetsu.
 class _FilterButton extends StatelessWidget {
   const _FilterButton({
     required this.label,
     required this.value,
     required this.active,
-    required this.accent,
+    required this.surface,
+    required this.onSurface,
+    required this.secondaryText,
     required this.onTap,
   });
 
   final String label;
   final String value;
   final bool active;
-  final Color accent;
+  final Color surface;
+  final Color onSurface;
+  final Color secondaryText;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
-    final Color primaryText =
-        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
-    final Color secondaryText =
-        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color textColor = active
+        ? (onSurface == Colors.white ? Colors.black : Colors.white)
+        : Colors.white;
     return Expanded(
-      child: InkWell(
+      child: GestureDetector(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: card,
-            borderRadius: BorderRadius.circular(10),
-            border: active ? Border.all(color: accent, width: 1.5) : null,
+            color: active ? onSurface : surface,
+            borderRadius: BorderRadius.circular(999),
           ),
           child: Row(
             children: <Widget>[
@@ -614,20 +684,91 @@ class _FilterButton extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: active ? accent : primaryText,
+                    color: active ? textColor : secondaryText,
                     fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
               ),
               Icon(
                 Icons.keyboard_arrow_down_rounded,
-                color: secondaryText,
+                color: active ? textColor : secondaryText,
                 size: 16,
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// animetsu's poster card: artwork, a small grey meta line, then the
+/// title on two lines. No score badge, no coloured overlay.
+class _ResultCard extends StatelessWidget {
+  const _ResultCard({required this.anime, required this.onTap});
+
+  final Anime anime;
+  final VoidCallback onTap;
+
+  String get _meta {
+    final String kind = switch (anime.format) {
+      'MOVIE' => 'Movie',
+      'ONA' => 'ONA',
+      'OVA' => 'OVA',
+      'SPECIAL' => 'Special',
+      'TV_SHORT' => 'TV Short',
+      'MUSIC' => 'Music',
+      _ => 'TV',
+    };
+    if (anime.year > 0) return '$kind  •  ${anime.year}';
+    return kind;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primaryText = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+              child: PosterArt(anime: anime, borderRadius: 0, showTitle: false),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _meta,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: secondaryText,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            anime.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: primaryText,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
+            ),
+          ),
+        ],
       ),
     );
   }

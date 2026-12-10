@@ -37,14 +37,15 @@ Future<T?> showPremiumPicker<T>({
   String? subtitle,
 }) {
   final bool isDark = Theme.of(context).brightness == Brightness.dark;
-  final Color accent = Theme.of(context).colorScheme.primary;
+  // 0.2.5: white on dark, black on light — animetsu has no blue accent.
+  final Color accent = isDark ? Colors.white : Colors.black;
   final Color primaryText = isDark
       ? AppTheme.textPrimaryDark
       : AppTheme.textPrimaryLight;
   final Color secondaryText = isDark
       ? AppTheme.textSecondaryDark
       : AppTheme.textSecondaryLight;
-  final Color sheetBg = isDark ? AppTheme.cardDark : AppTheme.cardLight;
+  final Color sheetBg = isDark ? const Color(0xFF1C1C1F) : AppTheme.cardLight;
   return showModalBottomSheet<T>(
     context: context,
     // 0.2.10: scroll-controlled + capped — the old plain Column had
@@ -157,12 +158,10 @@ class _PremiumPickerRow<T> extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         decoration: BoxDecoration(
           color: isSelected
-              ? accent.withValues(alpha: 0.16)
+              ? Colors.white.withValues(alpha: 0.10)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
-          border: isSelected
-              ? Border.all(color: accent.withValues(alpha: 0.45))
-              : Border.all(color: Colors.transparent),
+          border: Border.all(color: Colors.transparent),
         ),
         child: Row(
           children: <Widget>[

@@ -391,7 +391,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
                 width: 4,
                 height: 18,
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary,
+                  color: primary,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -491,7 +491,10 @@ class _LoadingCards extends StatelessWidget {
                               height: 22,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: Theme.of(context).colorScheme.primary,
+                                color: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? Colors.white
+                                    : Colors.black,
                               ),
                             )
                           : null,

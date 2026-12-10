@@ -144,13 +144,17 @@ void main() {
       final SettingsStore store = await seededStore();
       await pumpSearchWith(tester, store);
       expect(find.text('Recent searches'), findsOneWidget);
-      expect(find.text('Bleach'), findsOneWidget);
-      expect(find.text('Naruto'), findsOneWidget);
+      // 0.2.5: result cards show real titles ("Bleach" is in the
+      // catalogue too), so reach the recent rows by key.
+      expect(find.byKey(const ValueKey<String>('recent-search-Bleach')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('recent-search-Naruto')),
+          findsOneWidget);
       // Most recent first: Bleach above Naruto.
-      final Offset bleach =
-          tester.getCenter(find.text('Bleach'));
-      final Offset naruto =
-          tester.getCenter(find.text('Naruto'));
+      final Offset bleach = tester
+          .getCenter(find.byKey(const ValueKey<String>('recent-search-Bleach')));
+      final Offset naruto = tester
+          .getCenter(find.byKey(const ValueKey<String>('recent-search-Naruto')));
       expect(bleach.dy, lessThan(naruto.dy));
       expect(find.text('Clear all'), findsOneWidget);
     });
@@ -166,7 +170,7 @@ void main() {
         (tester) async {
       final SettingsStore store = await seededStore();
       await pumpSearchWith(tester, store);
-      await tester.tap(find.text('Naruto'));
+      await tester.tap(find.byKey(const ValueKey<String>('recent-search-Naruto')));
       // Debounce (400 ms) + mock call settle, like the search
       // tests. The section hides once the query is non-empty.
       await tester.pump(const Duration(milliseconds: 500));
@@ -188,8 +192,10 @@ void main() {
       expect(find.byIcon(Icons.close_rounded), findsNWidgets(2));
       await tester.tap(find.byIcon(Icons.close_rounded).first);
       await tester.pump();
-      expect(find.text('Bleach'), findsNothing);
-      expect(find.text('Naruto'), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('recent-search-Bleach')),
+          findsNothing);
+      expect(find.byKey(const ValueKey<String>('recent-search-Naruto')),
+          findsOneWidget);
       expect(store.recentSearches, <String>['Naruto']);
     });
 

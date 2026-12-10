@@ -19,8 +19,18 @@ class PlayerSettingsScreen extends StatelessWidget {
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
 
+    // animetsu: flat black page, white header, no tinted surface.
     return Scaffold(
-      appBar: AppBar(title: const Text('Player Settings')),
+      backgroundColor: isDark ? Colors.black : null,
+      appBar: AppBar(
+        backgroundColor: isDark ? Colors.black : null,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: const Text(
+          'Player Settings',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+      ),
       body: ListenableBuilder(
         listenable: store,
         builder: (BuildContext context, Widget? _) {
@@ -107,7 +117,8 @@ class PlayerSettingsScreen extends StatelessWidget {
                     subtitle: 'Keep captions while the audio is English',
                     trailing: Switch(
                       value: store.subsOnDub,
-                      activeThumbColor: Theme.of(context).colorScheme.primary,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: const Color(0xFF4A4A52),
                       onChanged: (bool value) => store.setSubsOnDub(value),
                     ),
                   ),
@@ -131,6 +142,7 @@ class PlayerSettingsScreen extends StatelessWidget {
                         min: 12,
                         max: 28,
                         divisions: 8,
+                        activeColor: Colors.white,
                         onChanged: store.setSubSize,
                       ),
                     ),
@@ -171,6 +183,8 @@ class PlayerSettingsScreen extends StatelessWidget {
                     title: 'Background',
                     trailing: Switch(
                       value: store.subBackground,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: const Color(0xFF4A4A52),
                       onChanged: store.setSubBackground,
                     ),
                   ),
@@ -199,6 +213,7 @@ class PlayerSettingsScreen extends StatelessWidget {
                       min: -1000,
                       max: 1000,
                       divisions: 20,
+                      activeColor: Colors.white,
                       onChanged: (double v) => store.setSubDelayMs(v.toInt()),
                     ),
                   ),
@@ -241,6 +256,8 @@ class PlayerSettingsScreen extends StatelessWidget {
                     title: 'Gestures',
                     trailing: Switch(
                       value: store.gestures,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: const Color(0xFF4A4A52),
                       onChanged: store.setGestures,
                     ),
                   ),
@@ -252,6 +269,8 @@ class PlayerSettingsScreen extends StatelessWidget {
                     subtitle: 'A light tap on seeks, skips and tabs',
                     trailing: Switch(
                       value: store.haptics,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: const Color(0xFF4A4A52),
                       onChanged: store.setHaptics,
                     ),
                   ),
@@ -260,6 +279,8 @@ class PlayerSettingsScreen extends StatelessWidget {
                     title: 'Hardware decoding',
                     trailing: Switch(
                       value: store.hwDecoding,
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: const Color(0xFF4A4A52),
                       onChanged: store.setHwDecoding,
                     ),
                   ),

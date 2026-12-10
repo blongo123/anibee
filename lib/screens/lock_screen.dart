@@ -167,7 +167,8 @@ class _LockScreenState extends State<LockScreen> {
     final String title = isSetup
         ? (_firstPin == null ? 'Set Passcode' : 'Confirm Passcode')
         : 'Enter Passcode';
-    final Color accent = Theme.of(context).colorScheme.primary;
+    // 0.2.5: the lock screen is always dark — white, never blue.
+    const Color accent = Colors.white;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0A0A13),

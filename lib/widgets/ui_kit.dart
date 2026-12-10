@@ -46,9 +46,10 @@ class UiColors {
   final Color card;
   final bool isDark;
 
-  Color get chip => isDark ? const Color(0xFF24242F) : const Color(0xFFECECF2);
+  // animetsu surfaces: one flat dark grey on black, one light grey.
+  Color get chip => isDark ? const Color(0xFF1C1C1F) : const Color(0xFFF0F0F4);
   Color get skeleton =>
-      isDark ? const Color(0xFF24242F) : const Color(0xFFE6E6EE);
+      isDark ? const Color(0xFF232326) : const Color(0xFFE6E6EE);
 }
 
 /// Network image with the app's placeholder behaviour: the skeleton
@@ -123,17 +124,10 @@ class UiCard extends StatelessWidget {
     final UiColors c = UiColors.of(context);
     final Widget body = Container(
       padding: padding,
+      // 0.2.5: flat, like animetsu — no border, no shadow, no lift.
       decoration: BoxDecoration(
         color: color ?? c.card,
         borderRadius: BorderRadius.circular(radius),
-        // 0.2.67: a hairline + a soft lift, so a card reads as a card on
-        // a near-black page instead of melting into the background.
-        border: Border.all(
-          color: c.isDark
-              ? Colors.white.withValues(alpha: 0.05)
-              : Colors.black.withValues(alpha: 0.05),
-        ),
-        boxShadow: AppTheme.cardShadow(c.isDark),
       ),
       child: child,
     );
@@ -234,13 +228,13 @@ class InfoChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    final Color accentColor = Theme.of(context).colorScheme.primary;
+    // 0.2.5: an "accent" chip is a lighter grey, never the blue accent.
     final Color bg =
         color ??
         (accent
-            ? accentColor.withValues(alpha: 0.18)
+            ? Colors.white.withValues(alpha: 0.10)
             : (muted ? Colors.transparent : c.chip));
-    final Color fg = textColor ?? (accent ? accentColor : c.primary);
+    final Color fg = textColor ?? c.primary;
     final Widget body = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
@@ -313,9 +307,9 @@ class PrimaryPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color accentColor = Theme.of(context).colorScheme.primary;
-    final Color bg = accent ? accentColor : Colors.white;
-    final Color fg = accent ? Colors.white : Colors.black;
+    // 0.2.5: the primary pill is always white on black, like animetsu.
+    final Color bg = Colors.white;
+    final Color fg = Colors.black;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(30),
@@ -380,7 +374,7 @@ class CircleAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    final Color fg = foreground ?? (active ? Colors.white : c.primary);
+    final Color fg = foreground ?? (active ? Colors.black : c.primary);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(size),
@@ -389,7 +383,7 @@ class CircleAction extends StatelessWidget {
         height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: background ?? (active ? Colors.white24 : c.chip),
+          color: background ?? (active ? Colors.white : c.chip),
           shape: BoxShape.circle,
         ),
         child: icon != null
@@ -887,7 +881,6 @@ class CharacterRow extends StatelessWidget {
           decoration: BoxDecoration(
             color: c.card,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Theme.of(context).dividerColor),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),

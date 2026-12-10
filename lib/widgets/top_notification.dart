@@ -121,27 +121,17 @@ class _TopBannerState extends State<_TopBanner>
             child: ClipRRect(
               borderRadius: BorderRadius.circular(16),
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                // 0.2.5: flat animetsu banner — no blur, no shadow.
+                filter: ImageFilter.blur(sigmaX: 0, sigmaY: 0),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xD91E1E2A)
-                        : Colors.white.withValues(alpha: 0.94),
+                    color: isDark ? const Color(0xFF1C1C1F) : Colors.white,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.14),
-                    ),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
+                    border: Border.all(color: Colors.transparent),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,

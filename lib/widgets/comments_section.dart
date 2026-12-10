@@ -34,7 +34,8 @@ Future<String?> showLoginSheet(
     isScrollControlled: true,
     builder: (BuildContext context) {
       final UiColors c = UiColors.of(context);
-      final Color accent = Theme.of(context).colorScheme.primary;
+      // 0.2.5: white on dark, black on light (no blue accent).
+      final Color accent = c.primary;
       Widget provider({
         required String id,
         required String label,
@@ -209,7 +210,7 @@ class RatingBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    final Color accent = Theme.of(context).colorScheme.primary;
+    final Color accent = c.primary;
     Widget button({
       required IconData icon,
       required bool active,
@@ -221,7 +222,7 @@ class RatingBar extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: active ? accent.withValues(alpha: 0.18) : c.chip,
+            color: active ? Colors.white.withValues(alpha: 0.14) : c.chip,
             borderRadius: BorderRadius.circular(30),
           ),
           child: Row(
@@ -333,7 +334,7 @@ class _CommentsSectionState extends State<CommentsSection> {
   @override
   Widget build(BuildContext context) {
     final UiColors c = UiColors.of(context);
-    final Color accent = Theme.of(context).colorScheme.primary;
+    final Color accent = c.primary;
     final List<Comment> items = widget.viewer.commentsFor(widget.animeKey);
     final bool loggedIn = widget.provider != null;
 

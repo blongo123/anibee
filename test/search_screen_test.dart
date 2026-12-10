@@ -4,6 +4,7 @@ import 'package:anibee/models.dart';
 import 'package:anibee/screens/search_screen.dart';
 import 'package:anibee/services/anilist_service.dart';
 import 'package:anibee/settings_store.dart';
+import 'package:anibee/widgets/poster.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -139,16 +140,18 @@ void main() {
       (Anime a) => opened = a,
     );
     await search(tester, 'The Garden of Words');
-    expect(find.text('THE GARDEN OF WORDS'), findsWidgets);
+    expect(find.text('The Garden of Words'), findsWidgets);
     expect(find.text("No anime found. Try another search."), findsNothing);
 
     // Tapping opens Detail with a playable single-episode movie.
     // The card sits below the fold on the 800x600 test surface —
     // scroll it into view first (the tap point would otherwise be
     // off-screen and the tap would miss).
-    await tester.ensureVisible(find.text('THE GARDEN OF WORDS').first);
+    await tester.ensureVisible(find.text('The Garden of Words').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('THE GARDEN OF WORDS').first);
+    // 0.2.5: the card is the animetsu shape (poster, meta line, two-line
+    // title), so the title can sit under the fold — tap the poster.
+    await tester.tap(find.byType(PosterArt).first);
     await tester.pump();
     expect(opened, isNotNull);
     expect(opened!.anilistId, 10408);
@@ -170,7 +173,7 @@ void main() {
       (_) {},
     );
     await search(tester, 'Black Clover S2');
-    expect(find.text('BLACK CLOVER'), findsWidgets);
+    expect(find.text('Black Clover'), findsWidgets);
     expect(find.text("No anime found. Try another search."), findsNothing);
   });
 
@@ -192,7 +195,7 @@ void main() {
     );
     // Frieren is in the local catalogue — it still shows.
     // (Catalogue title is the full 'Frieren: Beyond Journey's End'.)
-    expect(find.text("FRIEREN: BEYOND JOURNEY'S END"), findsWidgets);
+    expect(find.text("Frieren: Beyond Journey's End"), findsWidgets);
   });
 
   testWidgets('diagnostic line shows what AniList actually returned',
@@ -216,7 +219,7 @@ void main() {
     await search(tester, 'black clover');
     expect(find.text('AniList: ok · 2 from AniList'), findsOneWidget);
     expect(
-      find.text('BLACK CLOVER: SWORD OF THE WIZARD KING'),
+      find.text('Black Clover: Sword of the Wizard King'),
       findsWidgets,
     );
   });
@@ -258,7 +261,7 @@ void main() {
     expect(find.byTooltip('Clear search'), findsNothing);
 
     await search(tester, 'monster');
-    expect(find.text('MONSTER'), findsWidgets);
+    expect(find.text('Monster'), findsWidgets);
 
     // X appears once the field is non-empty.
     expect(find.byTooltip('Clear search'), findsOneWidget);
@@ -274,7 +277,7 @@ void main() {
       isEmpty,
     );
     expect(find.byTooltip('Clear search'), findsNothing);
-    expect(find.text('MONSTER'), findsNothing);
+    expect(find.text('Monster'), findsNothing);
     expect(find.textContaining('results'), findsNothing);
   });
 }

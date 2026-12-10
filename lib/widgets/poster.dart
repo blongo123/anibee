@@ -222,7 +222,7 @@ class PosterCard extends StatelessWidget {
                           ? const Color(0xFF2A2A38)
                           : const Color(0xFFD5D5DE),
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        Theme.of(context).colorScheme.primary,
+                        isDark ? Colors.white : Colors.black,
                       ),
                     ),
                   ),

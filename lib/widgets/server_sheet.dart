@@ -182,7 +182,10 @@ class _ServerSheetBodyState extends State<ServerSheetBody> {
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = Theme.of(context).colorScheme.primary;
+    // 0.2.5: white on dark, black on light (no blue accent).
+    final Color accent = Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : Colors.black;
     final List<({String server, String variant})> cards = _cards;
 
     final Widget content = Column(

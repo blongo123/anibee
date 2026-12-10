@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:anibee_mpv_pip/anibee_mpv_pip.dart';
 import 'package:file_picker/file_picker.dart';
@@ -2429,26 +2428,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
               clipBehavior: Clip.none,
               children: <Widget>[
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(28),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color:
-                            const Color(0xFF23262F).withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(28),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.25),
-                        ),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: <Color>[
-                            Colors.white.withValues(alpha: 0.08),
-                            Colors.white.withValues(alpha: 0.0),
-                          ],
-                        ),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1C1C1F),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
                       ),
+                    ),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
                         child: Column(
@@ -2558,7 +2546,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                         ),
                       ),
                     ),
-                  ),
                 ),
                 // Drag-handle pill straddling the sheet's top edge.
                 Positioned(
@@ -3097,7 +3084,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                     ],
                   ),
                 ),
-                const Divider(color: Color(0xFF2A2A35), height: 1),
+                const Divider(color: Color(0x14FFFFFF), height: 1),
                 Expanded(child: content),
               ],
             ),
@@ -3348,7 +3335,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                 ),
                 onTap: () => unawaited(_loadSubtitleFile()),
               ),
-              const Divider(color: Color(0xFF2A2A35)),
+              const Divider(color: Color(0x14FFFFFF)),
               _panelSectionHeader('SUBTITLE STYLE'),
               _buildSubtitlePreview(),
               const SizedBox(height: 6),
@@ -3601,7 +3588,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   _applySubtitlePipeline();
                 },
               ),
-              const Divider(color: Color(0xFF2A2A35)),
+              const Divider(color: Color(0x14FFFFFF)),
               _panelSectionHeader('DIAGNOSTICS'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -3882,7 +3869,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
           ),
           DropdownButton<T>(
             value: value,
-            dropdownColor: const Color(0xFF23232F),
+            dropdownColor: const Color(0xFF1C1C1F),
             style: const TextStyle(color: Colors.white, fontSize: 14),
             underline: const SizedBox.shrink(),
             // 0.2.8: the selected value carries an accent checkmark in
@@ -3903,7 +3890,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                         Icon(
                           Icons.check_rounded,
                           size: 16,
-                          color: Theme.of(context).colorScheme.primary,
+                          color: Colors.white,
                         ),
                       ],
                     ],
@@ -3936,8 +3923,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         style: const TextStyle(color: Colors.white, fontSize: 14),
       ),
       value: value,
-      activeThumbColor: Colors.white,
-      activeTrackColor: accent,
+      activeThumbColor: Colors.black,
+      activeTrackColor: Colors.white,
       inactiveThumbColor: Colors.white,
       inactiveTrackColor: Colors.white24,
       onChanged: onChanged,
@@ -3957,13 +3944,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   /// Volume sheet: slider + mute toggle, opened from the volume icon.
   Future<void> _showVolumeSheet() async {
-    final Color accent = Theme.of(context).colorScheme.primary;
+    const Color accent = Colors.white;
     double volume = _casting
         ? _castState.volume * 100
         : _player.state.volume;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF17171F),
+      backgroundColor: const Color(0xFF1C1C1F),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -4090,7 +4077,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   }
 
   Future<void> _showEpisodeSheet() async {
-    final Color accent = Theme.of(context).colorScheme.primary;
+    const Color accent = Colors.white;
     // 0.2.10: CONTENT-DRIVEN height, capped at 0.55. The 0.2.9 sheet
     // was a fixed 0.55 box PLUS SafeArea/chrome on top, so it
     // rendered ~0.63 tall on the phone — and for a short anime (11
@@ -4106,7 +4093,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF17171F),
+      backgroundColor: const Color(0xFF1C1C1F),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -4202,7 +4189,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = Theme.of(context).colorScheme.primary;
+    const Color accent = Colors.white;
     return Scaffold(
       backgroundColor: Colors.black,
       body: ListenableBuilder(
@@ -4995,13 +4982,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: accent,
+                              color: Colors.white,
                               borderRadius: BorderRadius.circular(5),
                             ),
                             child: Text(
                               'EP ${_currentEpisode.number}',
                               style: const TextStyle(
-                                color: Colors.white,
+                                color: Colors.black,
                                 fontSize: 10,
                                 fontWeight: FontWeight.w900,
                                 letterSpacing: 0.4,
@@ -5300,7 +5287,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       builder: (BuildContext sheetContext) {
         final bool isDark =
             Theme.of(sheetContext).brightness == Brightness.dark;
-        final Color accent = Theme.of(sheetContext).colorScheme.primary;
+        const Color accent = Colors.white;
         final Color text = isDark ? Colors.white : const Color(0xFF101014);
         final Color muted =
             isDark ? const Color(0xFF9797AB) : const Color(0xFF6E6E80);
@@ -6419,13 +6406,13 @@ class _EpisodeCell extends StatelessWidget {
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? accent : const Color(0xFF23232F),
+          color: selected ? accent : const Color(0xFF1C1C1F),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Text(
           '${episode.number}',
           style: TextStyle(
-            color: selected ? Colors.white : Colors.white70,
+            color: selected ? Colors.black : Colors.white70,
             fontWeight: FontWeight.w700,
           ),
         ),

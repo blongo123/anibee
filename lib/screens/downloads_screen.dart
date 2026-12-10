@@ -85,8 +85,9 @@ class DownloadsScreen extends StatelessWidget {
                   'Downloads',
                   style: TextStyle(
                     color: primaryText,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
                   ),
                 ),
               ),
@@ -117,13 +118,14 @@ class _DownloadsList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color accent = Theme.of(context).colorScheme.primary;
     final Color primaryText = isDark
         ? AppTheme.textPrimaryDark
         : AppTheme.textPrimaryLight;
     final Color secondaryText = isDark
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
+    // animetsu's flat surface, not the old blue-tinted card.
+    final Color surface = isDark ? const Color(0xFF1C1C1F) : Colors.white;
     final List<Anime> catalogue = mockCatalogue();
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(16, topPadding, 16, 32),
@@ -164,26 +166,26 @@ class _DownloadsList extends StatelessWidget {
             ? 'Episode $epNum • Paused — Wi-Fi only hai'
             : 'Episode $epNum • Queued';
         return Container(
-          margin: const EdgeInsets.only(bottom: 8),
+          margin: const EdgeInsets.only(bottom: 10),
           decoration: BoxDecoration(
-            color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-            borderRadius: BorderRadius.circular(12),
+            color: surface,
+            borderRadius: BorderRadius.circular(14),
           ),
           child: InkWell(
             onTap: onPlayDownload == null
                 ? null
                 : () => onPlayDownload!(entry.key),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
               child: Row(
                 children: <Widget>[
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(colors: gradient),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(10),
                     ),
                     alignment: Alignment.center,
                     child: ReiconIcon(
@@ -204,27 +206,40 @@ class _DownloadsList extends StatelessWidget {
                           style: TextStyle(
                             color: primaryText,
                             fontWeight: FontWeight.w700,
-                            fontSize: 14,
+                            fontSize: 14.5,
                           ),
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Text(
                           subtitle,
-                          style: TextStyle(color: secondaryText, fontSize: 12),
+                          style: TextStyle(
+                            color: secondaryText,
+                            fontSize: 12.5,
+                          ),
                         ),
                         if (status == 'downloading') ...<Widget>[
-                          const SizedBox(height: 6),
-                          LinearProgressIndicator(
-                            value: progress,
-                            minHeight: 4,
-                            color: accent,
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 3,
+                              color: Colors.white,
+                              backgroundColor: isDark
+                                  ? const Color(0xFF2C2C31)
+                                  : const Color(0xFFE2E2E8),
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
                   IconButton(
-                    icon: ReiconIcon(Reicon.outline.trash, size: 22),
+                    icon: ReiconIcon(
+                      Reicon.outline.trash,
+                      size: 20,
+                      color: secondaryText,
+                    ),
                     onPressed: () async {
                       // Delete the files too, not just the row.
                       final AppServices? svc = services;

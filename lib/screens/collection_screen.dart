@@ -134,7 +134,6 @@ class _CollectionScreenState extends State<CollectionScreen> {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color accent = Theme.of(context).colorScheme.primary;
     final Color primaryText = isDark
         ? AppTheme.textPrimaryDark
         : AppTheme.textPrimaryLight;
@@ -178,11 +177,12 @@ class _CollectionScreenState extends State<CollectionScreen> {
               child: Row(
                 children: <Widget>[
                   Text(
-                    'Collection',
+                    'My List',
                     style: TextStyle(
                       color: primaryText,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
                     ),
                   ),
                   const Spacer(),
@@ -221,7 +221,6 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         child: _ListTab(
                           label: '${_tabs[i].label} (${lists[i].length})',
                           selected: i == _tab,
-                          accent: accent,
                           onTap: () => setState(() => _tab = i),
                         ),
                       ),
@@ -281,17 +280,17 @@ class _CollectionScreenState extends State<CollectionScreen> {
   }
 }
 
+/// animetsu pill: the selected list is a white pill with black text,
+/// the others are flat #1C1C1F with grey text.
 class _ListTab extends StatelessWidget {
   const _ListTab({
     required this.label,
     required this.selected,
-    required this.accent,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
-  final Color accent;
   final VoidCallback onTap;
 
   @override
@@ -299,14 +298,14 @@ class _ListTab extends StatelessWidget {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(999),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
         decoration: BoxDecoration(
           color: selected
-              ? accent
-              : (isDark ? AppTheme.cardDark : AppTheme.cardLight),
-          borderRadius: BorderRadius.circular(10),
+              ? Colors.white
+              : (isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEDEDF2)),
+          borderRadius: BorderRadius.circular(999),
         ),
         alignment: Alignment.center,
         child: Text(
@@ -315,12 +314,12 @@ class _ListTab extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: selected
-                ? Colors.white
+                ? Colors.black
                 : (isDark
                       ? AppTheme.textSecondaryDark
                       : AppTheme.textSecondaryLight),
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
           ),
         ),
       ),
@@ -401,18 +400,21 @@ class _EmptyList extends StatelessWidget {
             style: TextStyle(color: secondaryText, fontSize: 13, height: 1.5),
           ),
           const SizedBox(height: 20),
-          ElevatedButton(
+          // animetsu's white pill with black text.
+          FilledButton(
             onPressed: onBrowse,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.primary,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 22,
+                vertical: 14,
               ),
+              shape: const StadiumBorder(),
             ),
             child: const Text(
               'Browse anime',
-              style: TextStyle(fontWeight: FontWeight.w700),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
             ),
           ),
         ],

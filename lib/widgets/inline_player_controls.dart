@@ -213,7 +213,7 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.55),
+                            color: const Color(0xFF1C1C1F),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -352,13 +352,14 @@ class _BigPlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // animetsu: one plain white disc with a black glyph.
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 56,
         height: 56,
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.5),
+        decoration: const BoxDecoration(
+          color: Colors.white,
           shape: BoxShape.circle,
         ),
         child: loading
@@ -366,12 +367,12 @@ class _BigPlayButton extends StatelessWidget {
                 padding: EdgeInsets.all(16),
                 child: CircularProgressIndicator(
                   strokeWidth: 2.4,
-                  color: Colors.white,
+                  color: Colors.black,
                 ),
               )
             : Icon(
                 playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: Colors.white,
+                color: Colors.black,
                 size: 36,
               ),
       ),
@@ -400,7 +401,7 @@ class _SkipButton extends StatelessWidget {
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.38),
+            color: const Color(0xFF1C1C1F).withValues(alpha: 0.9),
             shape: BoxShape.circle,
           ),
           child: Icon(icon, color: Colors.white, size: 28),
@@ -425,7 +426,7 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = Theme.of(context).colorScheme.primary;
+    // animetsu: flat dark disc; the active one flips to white.
     return Tooltip(
       message: tooltip,
       child: InkResponse(
@@ -436,13 +437,16 @@ class _RoundButton extends StatelessWidget {
           height: 34,
           margin: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.5),
+            color: active
+                ? Colors.white
+                : const Color(0xFF1C1C1F).withValues(alpha: 0.9),
             shape: BoxShape.circle,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.1),
-            ),
           ),
-          child: Icon(icon, color: active ? accent : Colors.white, size: 19),
+          child: Icon(
+            icon,
+            color: active ? Colors.black : Colors.white,
+            size: 19,
+          ),
         ),
       ),
     );
@@ -505,7 +509,8 @@ class _SeekBarState extends State<_SeekBar> {
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = Theme.of(context).colorScheme.primary;
+    // animetsu: white progress, grey track, no accent colour.
+    const Color accent = Colors.white;
     final double maxMs = math.max(1, _duration.inMilliseconds).toDouble();
     final double value = (_dragging ?? _position.inMilliseconds.toDouble())
         .clamp(0.0, maxMs);
@@ -529,9 +534,9 @@ class _SeekBarState extends State<_SeekBar> {
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 2.5,
                 activeTrackColor: accent,
-                inactiveTrackColor: Colors.white.withValues(alpha: 0.32),
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.28),
                 thumbColor: accent,
-                overlayColor: accent.withValues(alpha: 0.18),
+                overlayColor: Colors.white.withValues(alpha: 0.16),
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
                 trackShape: const RoundedRectSliderTrackShape(),
