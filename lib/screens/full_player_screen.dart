@@ -135,6 +135,7 @@ class FullPlayerScreen extends StatefulWidget {
     this.castService,
     this.castRelay,
     this.onFailover,
+    this.onSeasonEnd,
   });
 
   final TrailerPlayer trailer;
@@ -157,6 +158,11 @@ class FullPlayerScreen extends StatefulWidget {
   /// AniSkip service (0.2.4): real Skip Intro/Outro data. Injected
   /// for tests; a real one is created when not passed in.
   final AniSkipService? aniSkip;
+
+  /// 0.2.7: the last episode of this season ended and a next season /
+  /// movie / OVA exists. The caller closes this screen and starts it;
+  /// null when there is nothing after this entry.
+  final VoidCallback? onSeasonEnd;
 
   /// Fired when the user jumps to another episode inside the player
   /// (Detail marks progress + list status).
@@ -1581,15 +1587,36 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// can be published; "off"/"auto" and embedded tracks return null.
   ({String url, String label, String language})? _activeSubtitleForTv() {
     final SubtitleTrack track = _player.state.track.subtitle;
-    if (track.id == 'no' || track.id == 'auto') return null;
-    if (!track.id.startsWith('http')) return null;
-    final String label = (track.title ?? track.language ?? 'English').trim();
-    final String language =
-        (track.language ?? 'en').split('-').first.toLowerCase();
+    if (track.id != 'no' && track.id != 'auto' && track.id.startsWith('http')) {
+      final String label = (track.title ?? track.language ?? 'English').trim();
+      final String language =
+          (track.language ?? 'en').split('-').first.toLowerCase();
+      return (
+        url: track.id,
+        label: label.isEmpty ? 'English' : label,
+        language: language.isEmpty ? 'en' : language,
+      );
+    }
+    // 0.2.7 — NO CAPTIONS ON THE TV WHILE THE PHONE HAD THEM. mpv picks
+    // its subtitle track per device (a tablet can sit on "auto" with
+    // nothing selected where the phone had one), and this helper then
+    // returned nothing, so the TV was given no caption track at all. The
+    // stream's own caption file is used instead.
+    final List<SubtitleInfo> files =
+        _currentStream?.subtitles ?? const <SubtitleInfo>[];
+    if (files.isEmpty) return null;
+    SubtitleInfo pick = files.first;
+    for (final SubtitleInfo file in files) {
+      if (MiruroResolver.isEnglishLabel(file.label)) {
+        pick = file;
+        break;
+      }
+    }
+    final String label = pick.label.trim();
     return (
-      url: track.id,
+      url: pick.url,
       label: label.isEmpty ? 'English' : label,
-      language: language.isEmpty ? 'en' : language,
+      language: 'en',
     );
   }
 
@@ -2059,7 +2086,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       return;
     }
     if (_autoplayShown || _autoplayCancelled) return;
-    if (_nextEpisode == null) return;
+    if (_nextEpisode == null) {
+      // 0.2.7 — THE SEASON IS OVER. The last episode of a season is not
+      // the end of the story: with autoplay on, the caller takes over and
+      // starts the next season / movie / OVA instead of stopping here.
+      if (_store.autoplayNext && widget.onSeasonEnd != null) {
+        widget.onSeasonEnd!();
+      }
+      return;
+    }
     _autoplayShown = true;
     _showAutoplayOverlay(withCountdown: _store.autoplayNext);
   }

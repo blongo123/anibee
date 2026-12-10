@@ -1432,7 +1432,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   ),
                 ),
-                const SliverToBoxAdapter(child: SizedBox(height: 110)),
+                const SliverToBoxAdapter(child: SizedBox(height: 140)),
               ],
             ),
           );

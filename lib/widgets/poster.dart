@@ -192,14 +192,26 @@ class PosterCard extends StatelessWidget {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(AppTheme.radiusTile),
-                      child: PosterArt(anime: anime, stillUrl: stillUrl),
+                      // 0.2.7: no title printed ON the art. It was drawn
+                      // along the tile's bottom edge and the tile cropped
+                      // it, so every card showed a half-cut title plus the
+                      // real title below it. The card's own title is the
+                      // only one now, like animetsu.
+                      child: PosterArt(
+                        anime: anime,
+                        stillUrl: stillUrl,
+                        showTitle: false,
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   anime.title.toUpperCase(),
-                  maxLines: 1,
+                  // 0.2.7: two lines, so a long title ("YUUSHA-KEI NI
+                  // SHOSU: CHOU...") is readable instead of cut after a
+                  // handful of letters.
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: isDark

@@ -11,6 +11,38 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.7 changed
+
+Six fixes from one phone-and-tablet report.
+
+- **The next season sits at the bottom of the episodes.** The episode
+  page ends with a "Next season" card — the next season, or the movie /
+  OVA that continues the story — with its cover, its release date and
+  its episode count. One tap opens it.
+- **A finished season carries on by itself.** When the last episode of
+  a season ends — inline on the phone, in full screen, or on the TV —
+  the next season's first episode starts, when autoplay is on.
+- **AirPlay goes on to the next episode.** iOS clears the "picture is on
+  the TV" flag when an item reaches its end, and the app read that as a
+  lost route: it dropped the TV session, put the picture back on the
+  phone and replayed the episode that had just finished. An ended item
+  now HOLDS the session open for a minute, so the next episode replaces
+  the item on the same player and the TV keeps playing.
+- **Captions reach the TV when this device has none selected.** mpv
+  picks a subtitle track per device, so a tablet could sit on "auto"
+  with nothing chosen while the phone had one — and the TV was handed no
+  captions at all. The stream's own caption file is used in that case,
+  and the caption track is selected again once the TV owns the picture.
+- **Captions look the way they were asked for:** bold white words with
+  no background box, on the phone and on the TV. A device that still had
+  the old black box is moved over once.
+- **Nothing is cut off.** Posters no longer print a title on the art (the
+  tile cropped it) and the title under a poster gets two lines; the
+  episode pills wrap instead of hiding "Download" past the screen edge;
+  grid cells are tall enough that one row cannot sit on the row below;
+  and the pages keep more room under the last item for the navigation
+  bar.
+
 ## What 0.2.6 changed
 
 0.2.6 is built from a full capture of animetsu.site (every page saved

@@ -61,6 +61,20 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private var retriedItem = false
   private var stallObservers: [NSObjectProtocol] = []
   private var routeRecheck: DispatchWorkItem?
+
+  /// 0.2.7 — THE EPISODE ENDED ON THE TV, THE ROUTE DID NOT.
+  /// When an AVPlayerItem plays to its end iOS drops
+  /// `isExternalPlaybackActive` for a moment even though the TV is still
+  /// connected on the same Wi-Fi. The 2 s route re-check read that as
+  /// "the TV went away", tore the remote player down and sent `closed`,
+  /// so the app restored the picture on the phone and replayed the
+  /// episode that had just finished — the report "AirPlay does not go to
+  /// the next episode automatically". While this flag is set an ended
+  /// item is NOT a lost route: the session is held open so the next
+  /// episode can replace the item on the SAME player. A hold timer ends
+  /// it if no next episode ever arrives.
+  private var endedOnTV = false
+  private var endHold: DispatchWorkItem?
   private weak var pickerContainer: UIViewController?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -339,6 +353,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     playerLayer = layer
     startedOnTV = false
     retriedItem = false
+    endedOnTV = false
     return newPlayer
   }
 
@@ -426,7 +441,25 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     if seconds.isFinite && seconds > 0 {
       lastPositionMs = Int(seconds * 1000)
     }
+    // 0.2.7: hold the TV session open until the next episode arrives
+    // (see `endedOnTV`). One minute is far more than the app needs to
+    // resolve and load the next episode; after that the session is
+    // given up normally.
+    endedOnTV = true
+    armEndHold()
     channel?.invokeMethod("finished", arguments: ["positionMs": lastPositionMs])
+  }
+
+  /// 0.2.7 — how long an ended item may hold the TV session open.
+  private func armEndHold() {
+    endHold?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.endedOnTV, self.videoPlayer != nil else { return }
+      self.endedOnTV = false
+      self.teardown(notify: true)
+    }
+    endHold = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
   }
 
   /// Follow a new episode on the player the TV is already watching.
@@ -452,6 +485,11 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     statusObservation?.invalidate()
     statusObservation = nil
     retriedItem = false
+    // 0.2.7: a new episode is on its way — the held-open session is a
+    // session again, not an ended item.
+    endedOnTV = false
+    endHold?.cancel()
+    endHold = nil
     lastPositionMs = max(0, positionMs)
     let item = makeItem(url: url, headers: headers, language: language)
     observeItem(item)
@@ -482,7 +520,21 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
         // Flutter pauses its own picture from here on.
         channel?.invokeMethod("started", arguments: nil)
       }
+      // 0.2.7 — CAPTIONS ON THE TV. The caption list can appear after
+      // the selection made at load time (and iOS can drop it when the
+      // route moves to the receiver), so it is re-applied once the TV
+      // really owns the picture. Without this a tablet handed the TV a
+      // stream that carries captions but never selected one, and the TV
+      // showed none while the phone showed them.
+      if let item = player.currentItem {
+        reapplySubtitleSelection(item: item)
+      }
     } else if startedOnTV {
+      // 0.2.7: the item simply ENDED. iOS clears the external flag at
+      // the end of an item while the TV is still connected, so this is
+      // not a lost route — keep the session and wait for the next
+      // episode (the end hold ends it if none arrives).
+      if endedOnTV { return }
       // 0.2.60: the flag flickers while the TV re-buffers, and the
       // route flaps when the app's own player pauses. Give it two
       // seconds and look again before giving up the TV.
@@ -621,6 +673,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     }
     timeObserver = nil
     retriedItem = false
+    endedOnTV = false
+    endHold?.cancel()
+    endHold = nil
     statusObservation?.invalidate()
     statusObservation = nil
     externalObservation?.invalidate()

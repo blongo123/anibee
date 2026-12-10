@@ -9,6 +9,7 @@ import '../app_chrome.dart';
 import '../models.dart';
 import '../player/mini_player.dart';
 import '../services/airplay_service.dart';
+import '../services/anilist_service.dart';
 import '../player/trailer_player.dart';
 import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
@@ -17,6 +18,7 @@ import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/comments_section.dart';
+import '../widgets/detail_sections.dart';
 import '../widgets/episode_card.dart';
 import '../widgets/inline_player_controls.dart';
 import '../widgets/page_route.dart';
@@ -130,6 +132,14 @@ class _WatchScreenState extends State<WatchScreen> {
   /// 0.2.67: the full player is open over this page. It owns AirPlay
   /// events while it is up (see [_onTvFinished]).
   bool _fullScreenOpen = false;
+
+  /// 0.2.7 — the next season / movie / OVA after this entry (null when
+  /// this is the last one). Shown at the bottom of the episode list, and
+  /// played when the last episode of this season ends.
+  SeasonInfo? _nextSeason;
+
+  /// 0.2.7 — the full-screen player is closing because the season ended.
+  bool _seasonChangePending = false;
   StreamSubscription<Duration>? _progressSub;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   late Episode _episode;
@@ -193,6 +203,7 @@ class _WatchScreenState extends State<WatchScreen> {
     _bindAirPlay();
     _watchStalls();
     _watchProgress();
+    unawaited(_loadNextSeason());
     _completedSub = widget.trailer.player.stream.completed.listen(
       _onCompleted,
     );
@@ -640,9 +651,9 @@ class _WatchScreenState extends State<WatchScreen> {
     final Duration at =
         positionMs > 0 ? Duration(milliseconds: positionMs) : dur;
     if (dur > Duration.zero) _saveSpot(at, dur);
-    _onCompleted(true);
+    _pushProgress();
     final Episode? next = _nextEpisode();
-    if (!widget.store.autoplayNext || next == null) {
+    if (!widget.store.autoplayNext) {
       if (mounted) {
         setState(() {
           _tvPlaying = false;
@@ -651,7 +662,68 @@ class _WatchScreenState extends State<WatchScreen> {
       }
       return;
     }
-    await _selectEpisode(next);
+    if (next != null) {
+      await _selectEpisode(next);
+      return;
+    }
+    // 0.2.7 — THE SEASON IS OVER. The last episode is not the end of the
+    // story: the next season (or the movie / OVA that continues it)
+    // starts on the same TV instead of leaving the app stopped.
+    final SeasonInfo? season = _nextSeason;
+    if (season == null) {
+      if (mounted) {
+        setState(() {
+          _tvPlaying = false;
+          _tvConnecting = false;
+        });
+      }
+      return;
+    }
+    await _openSeason(season);
+  }
+
+  /// 0.2.7 — the next season / movie / OVA after this entry, so the
+  /// episode list can offer it at its bottom and playback can go on to it
+  /// when this season ends. Best-effort: no AniList answer means no card
+  /// and no jump, exactly like before.
+  Future<void> _loadNextSeason() async {
+    try {
+      final int? id = widget.anime.anilistId ??
+          await widget.services.anilist.resolveId(widget.anime.title);
+      if (id == null || !mounted) return;
+      final ({List<SeasonInfo> entries, bool failed}) family =
+          await widget.services.anilist.fetchFamily(id);
+      if (!mounted) return;
+      final SeasonInfo? next = nextFamilyEntry(id, family.entries);
+      if (next == null || next.id == id) return;
+      setState(() => _nextSeason = next);
+    } catch (_) {
+      // No family, no card — the episode list stays as it is.
+    }
+  }
+
+  /// Open the next season / movie / OVA: its real AniList entry, then its
+  /// episode page playing the first episode.
+  Future<void> _openSeason(SeasonInfo season) async {
+    final Anime? entry = await widget.services.anilist.mediaById(season.id);
+    if (!mounted) return;
+    if (entry == null) {
+      TopNotification.show(context, 'That season did not load — try again.');
+      return;
+    }
+    final Anime anime = entry.copyWith(
+      seasonNumber: season.tvIndex > 0 ? season.tvIndex : entry.seasonNumber,
+    );
+    await Navigator.of(context).push(
+      SmoothPageRoute<void>(
+        builder: (BuildContext context) => DetailScreen(
+          anime: anime,
+          store: widget.store,
+          services: widget.services,
+          autoPlay: true,
+        ),
+      ),
+    );
   }
 
   /// 0.2.67 — where the TV really was, asked BEFORE its session ends.
@@ -778,6 +850,20 @@ class _WatchScreenState extends State<WatchScreen> {
           downloads: widget.services.downloads,
             onServerChanged: widget.onServerChanged,
           onFailover: _failover,
+          // 0.2.7: the last episode of the season ended in full screen
+          // and a next season exists — close the player and start it.
+          onSeasonEnd: _nextSeason == null
+              ? null
+              : () {
+                  final SeasonInfo? season = _nextSeason;
+                  if (season == null || !mounted) return;
+                  _seasonChangePending = true;
+                  final NavigatorState nav = Navigator.of(context);
+                  if (nav.canPop()) nav.pop();
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) unawaited(_openSeason(season));
+                  });
+                },
           onEpisodeChanged: (Episode episode) {
             widget.onEpisodeChanged?.call(episode);
             if (mounted) setState(() => _episode = episode);
@@ -797,6 +883,12 @@ class _WatchScreenState extends State<WatchScreen> {
     // 0.2.67: the full player is gone — this page owns the TV again.
     _fullScreenOpen = false;
     if (!mounted) return;
+    // 0.2.7: the player closed to make room for the next season — this
+    // page must not reload the finished episode underneath it.
+    if (_seasonChangePending) {
+      _seasonChangePending = false;
+      return;
+    }
     if (exit == PlayerExit.inline) {
       // 0.2.49: dragged down — the stream never stopped, so show the
       // inline surface again at the same second. No reload, no jump.
@@ -1026,7 +1118,7 @@ class _WatchScreenState extends State<WatchScreen> {
     // one tap — no list asking which TV it is.
     if (await _airplay.isActive()) {
       final ({String url, String label, String language})? sub =
-          _activeSubtitleForTv();
+          _activeSubtitleForTv(stream);
       final bool sent = await _airplay.play(
         url: stream.url,
         headers: stream.headers,
@@ -1052,18 +1144,41 @@ class _WatchScreenState extends State<WatchScreen> {
 
   /// 0.2.65 — the caption track this page is showing, as a URL the TV
   /// can be given (see the full player's twin of this helper).
-  ({String url, String label, String language})? _activeSubtitleForTv() {
+  ({String url, String label, String language})? _activeSubtitleForTv(
+    ResolvedStream? stream,
+  ) {
     final SubtitleTrack track =
         widget.trailer.player.state.track.subtitle;
-    if (track.id == 'no' || track.id == 'auto') return null;
-    if (!track.id.startsWith('http')) return null;
-    final String label = (track.title ?? track.language ?? 'English').trim();
-    final String language =
-        (track.language ?? 'en').split('-').first.toLowerCase();
+    if (track.id != 'no' && track.id != 'auto' && track.id.startsWith('http')) {
+      final String label = (track.title ?? track.language ?? 'English').trim();
+      final String language =
+          (track.language ?? 'en').split('-').first.toLowerCase();
+      return (
+        url: track.id,
+        label: label.isEmpty ? 'English' : label,
+        language: language.isEmpty ? 'en' : language,
+      );
+    }
+    // 0.2.7 — NO CAPTIONS ON THE TV WHILE THE PHONE HAD THEM. mpv picks
+    // its subtitle track per device (a tablet can sit on "auto" with
+    // nothing selected where the phone had one), and this helper then
+    // returned nothing, so the TV was handed no caption track at all.
+    // The stream's own caption file is used instead.
+    final List<SubtitleInfo> files =
+        stream?.subtitles ?? const <SubtitleInfo>[];
+    if (files.isEmpty) return null;
+    SubtitleInfo pick = files.first;
+    for (final SubtitleInfo file in files) {
+      if (MiruroResolver.isEnglishLabel(file.label)) {
+        pick = file;
+        break;
+      }
+    }
+    final String label = pick.label.trim();
     return (
-      url: track.id,
+      url: pick.url,
       label: label.isEmpty ? 'English' : label,
-      language: language.isEmpty ? 'en' : language,
+      language: 'en',
     );
   }
 
@@ -1073,7 +1188,7 @@ class _WatchScreenState extends State<WatchScreen> {
     int? positionMs,
   }) async {
     final ({String url, String label, String language})? sub =
-        _activeSubtitleForTv();
+        _activeSubtitleForTv(stream);
     await _airplay.prepare(
       url: stream.url,
       headers: stream.headers,
@@ -1383,6 +1498,29 @@ class _WatchScreenState extends State<WatchScreen> {
   /// device picks the series up where this one left it.
   void _onCompleted(bool done) {
     if (!done || !mounted) return;
+    _pushProgress();
+    // 0.2.7: the full player and the TV each answer the end of an
+    // episode themselves — this page must not advance as well, or an
+    // episode is skipped.
+    if (_fullScreenOpen || _tvPlaying) return;
+    if (widget.store.autoplayNext) {
+      final Episode? next = _nextEpisode();
+      if (next != null) {
+        unawaited(_selectEpisode(next));
+        return;
+      }
+      // 0.2.7: last episode of the season — go on to the next one.
+      final SeasonInfo? season = _nextSeason;
+      if (season != null) unawaited(_openSeason(season));
+      return;
+    }
+    if (_nextEpisode() == null) return;
+    setState(() => _endCard = true);
+  }
+
+  /// 0.2.60: the finished episode goes to AniList at once (farthest
+  /// wins), so the other device picks the series up here.
+  void _pushProgress() {
     unawaited(
       widget.services.pushEpisodeProgress(
         store: widget.store,
@@ -1390,9 +1528,6 @@ class _WatchScreenState extends State<WatchScreen> {
         episode: _episode.number,
       ),
     );
-    if (widget.store.autoplayNext) return;
-    if (_nextEpisode() == null) return;
-    setState(() => _endCard = true);
   }
 
   Widget _buildNextUpCard(bool isDark, Color primaryText) {
@@ -1666,11 +1801,16 @@ class _WatchScreenState extends State<WatchScreen> {
     final bool downloading =
         widget.store.downloadStatus['${widget.anime.id}:${_episode.number}'] ==
         'downloading';
-    return SizedBox(
-      height: 46,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+    // 0.2.7 — the pills used to sit in a horizontal scroller, so the
+    // right-hand one ("Download") was cut off at the screen edge on a
+    // phone. They wrap instead: one row on a tablet, two on a phone, and
+    // every pill is reachable without swiping.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           // 0.2.6: animetsu's six pills, in its own order — Watching,
           // Dub, Server, Download, Share, Report. The viewer's like /
@@ -1680,7 +1820,6 @@ class _WatchScreenState extends State<WatchScreen> {
             label: _listStatusLabel(),
             onTap: () => unawaited(_pickListStatus()),
           ),
-          const SizedBox(width: 8),
           _Pill(
             icon: Icons.mic_none_rounded,
             label: _subDub,
@@ -1694,13 +1833,11 @@ class _WatchScreenState extends State<WatchScreen> {
               await _openInline();
             },
           ),
-          const SizedBox(width: 8),
           _Pill(
             icon: Icons.desktop_windows_outlined,
             label: 'Server',
             onTap: () => unawaited(_pickServer()),
           ),
-          const SizedBox(width: 8),
           _Pill(
             icon: downloading
                 ? Icons.downloading_rounded
@@ -1708,19 +1845,16 @@ class _WatchScreenState extends State<WatchScreen> {
             label: downloading ? 'Downloading' : 'Download',
             onTap: () => unawaited(_toggleDownload(_episode)),
           ),
-          const SizedBox(width: 8),
           _Pill(
             icon: Icons.ios_share_rounded,
             label: 'Share',
             onTap: () => unawaited(_shareEpisode()),
           ),
-          const SizedBox(width: 8),
           _Pill(
             icon: Icons.flag_outlined,
             label: 'Report',
             onTap: _reportEpisode,
           ),
-          const SizedBox(width: 8),
           // Like + dislike share one pill, exactly like the reference.
           Container(
             decoration: BoxDecoration(
@@ -2134,7 +2268,29 @@ class _WatchScreenState extends State<WatchScreen> {
                 _viewer.commentsFor('$_animeKey#ep${episode.number}').length,
           ),
         _buildPager(primaryText),
+        if (_nextSeason != null) _buildNextSeasonCard(),
       ],
+    );
+  }
+
+  /// 0.2.7 — "Next season" at the bottom of the episodes. The last
+  /// episode of a season is not the end of the story: one tap opens the
+  /// next season / movie / OVA.
+  Widget _buildNextSeasonCard() {
+    final SeasonInfo next = _nextSeason!;
+    final bool isTv = next.format == 'TV' || next.format == 'TV_SHORT';
+    return NextUpCard(
+      eyebrow: isTv ? 'Next season' : 'Next',
+      title: next.title,
+      imageUrl: next.coverUrl,
+      meta: <String>[
+        next.label,
+        if (next.startLabel.isNotEmpty) next.startLabel,
+        if (next.startLabel.isEmpty && (next.year ?? 0) > 0) '${next.year}',
+        if (next.episodes > 0)
+          next.episodes == 1 ? '1 episode' : '${next.episodes} episodes',
+      ].join(' · '),
+      onTap: () => unawaited(_openSeason(next)),
     );
   }
 
@@ -2301,7 +2457,8 @@ class _WatchScreenState extends State<WatchScreen> {
           maxCrossAxisExtent: 132,
           mainAxisSpacing: 12,
           crossAxisSpacing: 10,
-          childAspectRatio: 0.6,
+          // 0.2.7: room for the two-line title under the art.
+          childAspectRatio: 0.56,
         ),
         itemCount: items.length,
         itemBuilder: (BuildContext context, int i) {

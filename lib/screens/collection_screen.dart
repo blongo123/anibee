@@ -384,7 +384,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
                               maxCrossAxisExtent: 132,
                               mainAxisSpacing: 16,
                               crossAxisSpacing: 12,
-                              childAspectRatio: 0.62,
+                              // 0.2.7: the cell is tall enough for the art
+                              // AND the two lines of title under it, so a
+                              // row can never sit on the row below.
+                              childAspectRatio: 0.56,
                             ),
                         itemCount: current.length,
                         itemBuilder: (BuildContext context, int index) {

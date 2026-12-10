@@ -603,18 +603,28 @@ class SettingsStore extends ChangeNotifier {
     // 0.2.67: once, move a device that never chose a caption look from
     // the old default (black box, plain weight) to the new one (bold, no
     // box). A look the user picked stays exactly as it is.
-    const String beeStyleDone = 'sub_bee_style_267';
-    if (!(_prefs.getBool(beeStyleDone) ?? false)) {
-      if (subBackgroundMode == 'dark') subBackgroundMode = 'off';
-      if (!(_prefs.getBool('sub_bold') ?? false)) subBold = true;
+    subOpacity = _prefs.getInt('sub_opacity') ?? 100;
+    subEncoding = _prefs.getString('sub_encoding') ?? 'auto';
+    // 0.2.7 — the caption look the user asked for: white BOLD words and
+    // NO background box (the words sit straight on the picture). Applied
+    // once per device, so a phone that still carries the old black box
+    // is moved over; after this first run their own Settings choices
+    // stay exactly as they are.
+    const String beeLookDone = 'sub_bee_look_270';
+    if (!(_prefs.getBool(beeLookDone) ?? false)) {
+      subBackgroundMode = 'off';
+      subBold = true;
+      subOpacity = 100;
+      subColorIndex = 0;
       // _readAll is synchronous; the writes are fire-and-forget and the
       // in-memory values above are already the ones the UI reads.
       _save('sub_background_mode', subBackgroundMode).ignore();
       _save('sub_background', false).ignore();
       _save('sub_bold', subBold).ignore();
-      _save(beeStyleDone, true).ignore();
-    }  subOpacity = _prefs.getInt('sub_opacity') ?? 100;
-    subEncoding = _prefs.getString('sub_encoding') ?? 'auto';
+      _save('sub_opacity', subOpacity).ignore();
+      _save('sub_color', subColorIndex).ignore();
+      _save(beeLookDone, true).ignore();
+    }
     subAutoAdjust = _prefs.getBool('sub_auto_adjust') ?? true;
     subManualPercent = _prefs.getDouble('sub_manual_percent') ?? 0;
     subtitleLanguage = _prefs.getString('sub_language') ?? 'auto';
