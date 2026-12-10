@@ -1,0 +1,40 @@
+name: apply-205
+on:
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch parts and apply
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/parts
+          for i in 00 01 02 03 04 05; do
+            curl -fsSL "https://raw.githubusercontent.com/blongo123/anibee/p205/parts/q205-$i.txt" -o "/tmp/parts/q205-$i.bin"
+          done
+          cat /tmp/parts/q205-00.bin /tmp/parts/q205-01.bin /tmp/parts/q205-02.bin /tmp/parts/q205-03.bin /tmp/parts/q205-04.bin /tmp/parts/q205-05.bin > /tmp/p205.xz
+          xz -d -c /tmp/p205.xz > /tmp/p205.patch
+          echo "2fd48c378c9b69f6eb81b8fcf9319c1959926fc4b7b49c2b8f50bbe334cae093  /tmp/p205.patch" | sha256sum -c -
+          git apply /tmp/p205.patch
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git config user.name "blongo123"
+          git config user.email "djcg062908@gmail.com"
+          git add lib test pubspec.yaml README.md
+          git commit -m "0.2.5: animetsu look for Browse, Schedule, My List, Downloads, Sources, player and shared widgets"
+          git push origin HEAD:main
+      - name: Remove this workflow
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA=$(gh api "repos/blongo123/anibee/contents/.github/workflows/apply-205.yml?ref=main" --jq .sha)
+          gh api -X DELETE "repos/blongo123/anibee/contents/.github/workflows/apply-205.yml" -f message="apply workflow done" -f sha="$SHA" -f branch=main
