@@ -14,14 +14,10 @@ jobs:
       - name: Apply 0.2.8 and push to main
         run: |
           set -euo pipefail
-          cat .patch/p080p00 .patch/p080p01 .patch/p080p02 .patch/p080p03 > /tmp/p080.txt
-          echo "8d847a1daf6c14be0c20374dc8fb931c200d67f206b6d28376cc72a2c232a558  /tmp/p080.txt" | sha256sum -c -
-          tail -n +2 /tmp/p080.txt | tr -d '\n' | base64 -d > /tmp/p080.xz
-          echo "e0c6b1ed40d1cc32410eb6b66a7292f11d387792302cb59b5b6dddd1440077d6  /tmp/p080.xz" | sha256sum -c -
-          xz -dc /tmp/p080.xz > /tmp/p080.patch
+          xz -dc .patch/p080.xz > /tmp/p080.patch
           echo "0856b40f5624878e57070bcd892594d371aca7f29ed09e0da6fca2ebe7af9440  /tmp/p080.patch" | sha256sum -c -
           git apply --index -v /tmp/p080.patch
-          git rm -q .patch/p080p00 .patch/p080p01 .patch/p080p02 .patch/p080p03
+          git rm -q -f --ignore-unmatch .patch/p080.xz .patch/p080p00 .patch/p080p01 .patch/p080p02 .patch/p080p03
           git rm -q .github/workflows/apply-080.yml
           git -c user.name="anibee-bot" -c user.email="bot@anibee.app" commit -m "0.2.8: the TV button on the phone's Now Playing, animetsu's browse list"
           git push origin HEAD:main
