@@ -602,23 +602,30 @@ class AniListService {
     String? status,
     String? season,
     int? seasonYear,
+    String? genre,
+    int page = 1,
     int limit = 20,
   }) async {
+    // 0.2.8: [genre] and [page] are what the Browse tab needs — the
+    // site's own catalogue is one long AniList list per sort order
+    // ("Popularity" first, as animetsu opens it), narrowed by the
+    // filter pills, not a search that needs a word typed first.
     const String q =
-        r'query($p:Int,$n:Int,$sort:[MediaSort],$f:MediaFormat,$s:MediaStatus,$season:MediaSeason,$year:Int)'
+        r'query($p:Int,$n:Int,$sort:[MediaSort],$f:MediaFormat,$s:MediaStatus,$season:MediaSeason,$year:Int,$g:String)'
         r'{Page(page:$p,perPage:$n)'
-        r'{media(type:ANIME,isAdult:false,sort:$sort,format:$f,status:$s,season:$season,seasonYear:$year)'
+        r'{media(type:ANIME,isAdult:false,sort:$sort,format:$f,status:$s,season:$season,seasonYear:$year,genre:$g)'
         r'{id idMal title{romaji english}coverImage{large extraLarge}'
         r' bannerImage format status episodes seasonYear averageScore'
         r' genres description nextAiringEpisode{episode airingAt}}}}';
     final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{
-      'p': 1,
+      'p': page,
       'n': limit,
       'sort': <String>[sort],
       'f': format,
       's': status,
       'season': season,
       'year': seasonYear,
+      'g': genre,
     });
     final List<dynamic> media =
         (data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>? ??

@@ -269,6 +269,35 @@ class AirPlayService {
     }
   }
 
+  /// 0.2.8 — keep the hand-off player on the second the phone is on.
+  ///
+  /// A TV can be picked from the Lock Screen / Control Center "Now
+  /// Playing" card, and that hand-off uses the position stored by
+  /// [prepare] (the start of the episode) because nothing on the phone
+  /// has told it otherwise. The episode then restarted on the TV. This
+  /// keeps it in step; the native side seeks its still-paused player.
+  /// Throttled (5 s, 1 s of movement) and silent on failure.
+  static int _lastSyncMs = 0;
+  static DateTime _lastSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> syncPosition(int positionMs) async {
+    if (positionMs <= 0) return;
+    final DateTime now = DateTime.now();
+    if (now.difference(_lastSyncAt).inSeconds < 5) return;
+    if ((positionMs - _lastSyncMs).abs() < 1000) return;
+    _lastSyncAt = now;
+    _lastSyncMs = positionMs;
+    try {
+      await _channel.invokeMethod<void>('position', <String, Object?>{
+        'positionMs': positionMs,
+      });
+    } on MissingPluginException {
+      _supported = false;
+    } on PlatformException {
+      // Best-effort: a missed tick is fixed by the next one.
+    }
+  }
+
   /// Stop the remote player (the caller resumes its own player). The
   /// relay stays warm: the page underneath may hand its stream over
   /// next, and a fresh [prepare] re-points it at the new source.

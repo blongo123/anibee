@@ -296,6 +296,10 @@ class _WatchScreenState extends State<WatchScreen> {
     _progressSub?.cancel();
     _progressSub = widget.trailer.positionStream.listen((Duration pos) {
       if (!mounted || pos <= Duration.zero) return;
+      // 0.2.8: keep the AirPlay hand-off player on this second, so a TV
+      // picked from the Lock Screen / Control Center card continues
+      // here instead of restarting the episode.
+      unawaited(_airplay.syncPosition(pos.inMilliseconds));
       final Duration dur = widget.trailer.player.state.duration;
       if (dur <= Duration.zero) return;
       final DateTime now = DateTime.now();

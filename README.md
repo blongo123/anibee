@@ -11,6 +11,30 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.8 changed
+
+Two requests.
+
+- **The TV can be picked from the phone's own "Now Playing" screen.**
+  Before, the AirPlay hand-off player was built only after a TV had been
+  chosen, so a pick made in the Lock Screen / Control Center card found
+  no player to move and the phone stayed on its own sound; the in-app
+  AirPlay button was the only way. The player now exists (paused, muted)
+  as soon as an episode is prepared, the route is re-checked for two
+  seconds after a pick (iOS reports the old route for a moment), the
+  hand-off works with the app in the background, one rebuild is tried
+  before giving up, and the phone's live position is sent along so the
+  TV continues where the viewer is instead of at 00:00.
+- **Home and Browse list the same anime as the site.** Browse used to
+  show only AniBee's own 39 bundled titles until a word was typed;
+  animetsu opens `/browse` on a full AniList list ("Sort: Popularity",
+  5000 titles). Browse now asks AniList for that list at once, with a
+  Sort pill (Popularity / Trending / Top Rated / Newest) beside Year,
+  Status and Format, and those filters narrow the list with no search
+  word. The bundled list stays only as the offline fallback. Home's
+  "Trending Movies" row now uses the trending order of MOVIE titles,
+  which is the row the site shows.
+
 ## What 0.2.7 changed
 
 Six fixes from one phone-and-tablet report.

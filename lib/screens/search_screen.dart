@@ -72,8 +72,35 @@ class _SearchScreenState extends State<SearchScreen> {
 
   static const List<String> _formats = <String>['All', 'TV', 'Movie'];
 
+  /// 0.2.8 — THE PAGE IS A CATALOGUE FIRST (animetsu's /browse).
+  /// The site opens Browse on a full AniList list sorted by
+  /// "Popularity" (5000 titles for it), with Sort / Format / Year /
+  /// Status / Genre filters that work WITHOUT a search word. AniBee
+  /// used to show only its own 39 bundled titles until the first
+  /// letter was typed, so Browse listed different anime than the site.
+  static const List<String> _sorts = <String>[
+    'Popularity',
+    'Trending',
+    'Top Rated',
+    'Newest',
+  ];
+  String _sort = 'Popularity';
+  List<Anime> _browse = <Anime>[];
+  bool _browseLoading = true;
+
+  String get _sortValue => switch (_sort) {
+    'Trending' => 'TRENDING_DESC',
+    'Top Rated' => 'SCORE_DESC',
+    'Newest' => 'START_DATE_DESC',
+    _ => 'POPULARITY_DESC',
+  };
+
   bool get _filtersActive =>
-      _genre != 'All' || _year != null || _status != 'All' || _format != 'All';
+      _genre != 'All' ||
+      _year != null ||
+      _status != 'All' ||
+      _format != 'All' ||
+      _sort != 'Popularity';
 
   String? get _statusFilter => switch (_status) {
     'Airing' => 'RELEASING',
@@ -89,10 +116,38 @@ class _SearchScreenState extends State<SearchScreen> {
   };
 
   @override
+  void initState() {
+    super.initState();
+    // The catalogue is already on screen when Browse opens — no word
+    // to type, exactly like the site.
+    unawaited(_loadBrowse());
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
     super.dispose();
+  }
+
+  /// The catalogue for the current sort + filters (no search word).
+  /// AniList's answer replaces the bundled list; a failed lookup keeps
+  /// the bundled list, so Browse is never blank.
+  Future<void> _loadBrowse() async {
+    if (_query.trim().length >= 2) return;
+    final List<Anime> got = await widget.anilist.fetchRanked(
+      sort: _sortValue,
+      genre: _genre == 'All' ? null : _genre,
+      seasonYear: _year,
+      status: _statusFilter,
+      format: _formatFilter,
+      limit: 50,
+    );
+    if (!mounted) return;
+    setState(() {
+      _browse = got;
+      _browseLoading = false;
+    });
   }
 
   void _onQueryChanged(String value) {
@@ -192,8 +247,30 @@ class _SearchScreenState extends State<SearchScreen> {
       setState(() => _searching = true);
       unawaited(_runRemoteSearch());
     } else {
+      // No search word: the filters narrow the catalogue itself.
       setState(() {});
+      unawaited(_loadBrowse());
     }
+  }
+
+  Future<void> _pickSort(BuildContext context) async {
+    final String? picked = await showPremiumPicker<String>(
+      context: context,
+      title: 'Sort',
+      selected: _sort,
+      options: <PremiumPickerOption<String>>[
+        for (final String s in _sorts)
+          PremiumPickerOption<String>(value: s, label: s),
+      ],
+    );
+    if (picked == null) return;
+    setState(() {
+      _sort = picked;
+      // A new order: the old list is the wrong order, so show it loading.
+      _browse = <Anime>[];
+      _browseLoading = true;
+    });
+    unawaited(_loadBrowse());
   }
 
   List<Anime> _localResults() {
@@ -289,7 +366,11 @@ class _SearchScreenState extends State<SearchScreen> {
     final Color surface = isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEDEDF1);
     final Color onSurface = isDark ? Colors.white : Colors.black;
 
-    final List<Anime> results = _mergedResults(_localResults());
+    // 0.2.8: with no search word the page shows the AniList catalogue
+    // (animetsu's list), not the bundled 39 titles.
+    final List<Anime> results = _query.trim().length >= 2
+        ? _mergedResults(_localResults())
+        : (_browse.isNotEmpty ? _browse : _localResults());
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 110),
@@ -385,10 +466,24 @@ class _SearchScreenState extends State<SearchScreen> {
         const SizedBox(height: 10),
         // 0.2.11 filters: year / status / format pickers. Each opens
         // the premium picker; 'All' clears that filter.
+        // 0.2.8: Sort joins them (animetsu's own Sort control), and a
+        // Wrap keeps four buttons on one phone line instead of cutting
+        // the last one off at the screen edge.
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: <Widget>[
+              _FilterButton(
+                label: 'Sort',
+                value: _sort,
+                active: _sort != 'Popularity',
+                surface: surface,
+                onSurface: onSurface,
+                secondaryText: secondaryText,
+                onTap: () => _pickSort(context),
+              ),
               _FilterButton(
                 label: 'Year',
                 value: _year == null ? 'All' : '$_year',
@@ -398,7 +493,6 @@ class _SearchScreenState extends State<SearchScreen> {
                 secondaryText: secondaryText,
                 onTap: () => _pickYear(context),
               ),
-              const SizedBox(width: 8),
               _FilterButton(
                 label: 'Status',
                 value: _status,
@@ -408,7 +502,6 @@ class _SearchScreenState extends State<SearchScreen> {
                 secondaryText: secondaryText,
                 onTap: () => _pickStatus(context),
               ),
-              const SizedBox(width: 8),
               _FilterButton(
                 label: 'Format',
                 value: _format,
@@ -553,6 +646,28 @@ class _SearchScreenState extends State<SearchScreen> {
               style: TextStyle(color: secondaryText, fontSize: 12),
             ),
           ),
+        if (_query.trim().length < 2 && results.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              '${results.length} titles · $_sort',
+              style: TextStyle(color: secondaryText, fontSize: 13),
+            ),
+          ),
+        if (_query.trim().length < 2 && _browseLoading && results.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 40),
+            child: Center(
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: primaryText,
+                ),
+              ),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: GridView.builder(
@@ -667,36 +782,35 @@ class _FilterButton extends StatelessWidget {
     final Color textColor = active
         ? (onSurface == Colors.white ? Colors.black : Colors.white)
         : Colors.white;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: active ? onSurface : surface,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  '$label · $value',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: active ? textColor : secondaryText,
-                    fontSize: 13,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  ),
-                ),
-              ),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
+    // 0.2.8: the pills sit in a Wrap, so each one keeps its own width
+    // (four share a phone line, or two lines, and none is cut off).
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: active ? onSurface : surface,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '$label · $value',
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
                 color: active ? textColor : secondaryText,
-                size: 16,
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
               ),
-            ],
-          ),
+            ),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: active ? textColor : secondaryText,
+              size: 16,
+            ),
+          ],
         ),
       ),
     );

@@ -75,6 +75,14 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   /// it if no next episode ever arrives.
   private var endedOnTV = false
   private var endHold: DispatchWorkItem?
+
+  /// 0.2.8 — THE SYSTEM'S OWN TV BUTTON. A TV can also be picked from
+  /// the Lock Screen / Control Center "Now Playing" card. That route
+  /// change arrives while no picker is open, so the hand-off player has
+  /// to exist BEFORE the pick; it is built (paused, muted) as soon as
+  /// the episode is prepared. `handOffRetried` allows one rebuilt
+  /// player if that first attempt still does not reach the TV.
+  private var handOffRetried = false
   private weak var pickerContainer: UIViewController?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -110,6 +118,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       result(isAirPlayRouteActive())
     case "isExternalPlaybackActive":
       result(videoPlayer?.isExternalPlaybackActive ?? false)
+    case "position":
+      updatePosition(call: call)
+      result(nil)
     case "showPicker":
       showPicker(result: result)
     // 0.2.65: the TV's own name, so the app can say where the picture is
@@ -137,11 +148,22 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   }
 
   private func routeChanged() {
+    checkRoute(attempt: 0)
+  }
+
+  /// 0.2.8: `currentRoute` can still report the old output for a moment
+  /// after the notification, which made a pick from the system's Now
+  /// Playing card look dead. Look again a few times before deciding.
+  private func checkRoute(attempt: Int) {
     if isAirPlayRouteActive() {
       // 0.2.67: a TV was picked but this app has no stream registered —
       // without a word the tap looked dead. Say what is missing instead
       // (the app then reloads the episode and can be sent again).
       if preparedURL == nil {
+        if attempt < 4 {
+          retryRouteCheck(attempt + 1)
+          return
+        }
         channel?.invokeMethod(
           "failed",
           arguments: ["message": "Your TV is connected, but nothing is playing yet. Start the episode, then tap the TV button again."]
@@ -149,10 +171,24 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
         return
       }
       startHandOff()
-    } else if videoPlayer != nil {
+      return
+    }
+    if attempt < 4 {
+      retryRouteCheck(attempt + 1)
+      return
+    }
+    // Only a session the TV really had needs stopping. The player that
+    // 0.2.8 prepares in advance stays ready for the next pick.
+    if startedOnTV || (videoPlayer?.isExternalPlaybackActive ?? false) {
       // The TV route went away (or the user switched back to the
       // phone): drop the remote player and let the app resume.
       teardown(notify: true)
+    }
+  }
+
+  private func retryRouteCheck(_ attempt: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      self?.checkRoute(attempt: attempt)
     }
   }
 
@@ -178,6 +214,12 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // A playback session that allows AirPlay, so the system route
     // picker actually offers TVs while the episode is playing.
     configureAudioSession()
+    // 0.2.8: build the hand-off player NOW, paused and muted, so a TV
+    // picked from the system's Now Playing card has a player that was
+    // already there when the route changed. Rebuilt only when the
+    // stream above really changed.
+    handOffRetried = false
+    _ = ensureVideoPlayer()
     // A TV is already selected (Control Center, the in-app picker, or
     // the next episode): hand the new stream over right away.
     if isAirPlayRouteActive() {
@@ -251,6 +293,20 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     teardown(notify: true)
   }
 
+  /// 0.2.8 — the second the phone is on, so a hand-off started from the
+  /// system's Now Playing card continues there instead of at 00:00.
+  private func updatePosition(call: FlutterMethodCall) {
+    guard
+      let args = call.arguments as? [String: Any],
+      let ms = args["positionMs"] as? Int,
+      ms > 0
+    else { return }
+    // Only remember it: seeking the idle player on every tick would
+    // pull data over the phone's Wi-Fi for a picture nobody watches.
+    // `startHandOff` seeks once, at the moment the TV takes it.
+    preparedPositionMs = ms
+  }
+
   // MARK: - Hand-off
 
   private func startHandOff() {
@@ -262,6 +318,15 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // still local — the "sound on the TV, picture on the phone" state
     // the user kept hitting. If the hand-off fails, the app resumes.
     channel?.invokeMethod("starting", arguments: nil)
+    // 0.2.8: start where the phone is (the Lock Screen pick has no other
+    // way to know the second). Only before the TV owns the picture.
+    if !startedOnTV && preparedPositionMs > 0 {
+      player.seek(
+        to: CMTime(value: CMTimeValue(preparedPositionMs), timescale: 1000),
+        toleranceBefore: .zero,
+        toleranceAfter: .zero
+      )
+    }
     player.play()
     if !player.isExternalPlaybackActive && !startedOnTV {
       armHandOffTimeout()
@@ -274,10 +339,10 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     if let existing = videoPlayer {
       return existing
     }
-    guard
-      let url = preparedURL,
-      let host = hostView()
-    else {
+    // 0.2.8: a player can exist without a view. A pick from the Lock
+    // Screen happens while the app is in the background — returning nil
+    // there is why that pick did nothing at all.
+    guard let url = preparedURL else {
       return nil
     }
 
@@ -309,21 +374,29 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
 
     // A video layer inside the app's own view. iOS needs one before it
     // will route the player; it sits behind Flutter and is invisible.
-    let box = UIView(frame: host.bounds)
-    box.isUserInteractionEnabled = false
-    // Fully opaque but BEHIND the Flutter surface: iOS is happy to
-    // route a player whose layer is really in the window, and a layer
-    // that reads as "almost invisible" is one more reason a receiver
-    // can refuse the picture.
-    box.alpha = 1.0
-    box.backgroundColor = .black
-    box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    let layer = AVPlayerLayer(player: newPlayer)
-    layer.frame = box.bounds
-    layer.videoGravity = .resizeAspect
-    box.layer.addSublayer(layer)
-    host.insertSubview(box, at: 0)
-    host.sendSubviewToBack(box)
+    // When there is no view (Lock Screen pick), the player is still
+    // usable for external playback — only the local picture is missing.
+    var box: UIView?
+    var layer: AVPlayerLayer?
+    if let host = hostView() {
+      let newBox = UIView(frame: host.bounds)
+      newBox.isUserInteractionEnabled = false
+      // Fully opaque but BEHIND the Flutter surface: iOS is happy to
+      // route a player whose layer is really in the window, and a layer
+      // that reads as "almost invisible" is one more reason a receiver
+      // can refuse the picture.
+      newBox.alpha = 1.0
+      newBox.backgroundColor = .black
+      newBox.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      let newLayer = AVPlayerLayer(player: newPlayer)
+      newLayer.frame = newBox.bounds
+      newLayer.videoGravity = .resizeAspect
+      newBox.layer.addSublayer(newLayer)
+      host.insertSubview(newBox, at: 0)
+      host.sendSubviewToBack(newBox)
+      box = newBox
+      layer = newLayer
+    }
 
     observeItem(item)
 
@@ -513,6 +586,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       player.play()
       if !startedOnTV {
         startedOnTV = true
+        handOffRetried = false
         // The device list is no longer needed once the TV has it.
         pickerContainer?.dismiss(animated: true)
         pickerContainer = nil
@@ -566,6 +640,17 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       }
       guard strongSelf.isAirPlayRouteActive() else {
         strongSelf.teardown(notify: false)
+        return
+      }
+      // 0.2.8: one rebuilt player before giving up. A TV picked from the
+      // system's Now Playing card only attaches to a player that was
+      // already there; the first attempt can miss it, and the user then
+      // had to come back into the app and tap its own AirPlay button.
+      if !strongSelf.handOffRetried {
+        strongSelf.teardown(notify: false)
+        strongSelf.handOffRetried = true
+        _ = strongSelf.ensureVideoPlayer()
+        strongSelf.startHandOff()
         return
       }
       strongSelf.fail(
@@ -690,6 +775,8 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     playerLayer = nil
     surface?.removeFromSuperview()
     surface = nil
+    // A fresh session may try the rebuild once again (0.2.8).
+    handOffRetried = false
     if notify && hadPlayer && wasStarted {
       // 0.2.64: say where the TV was, so the app's own player resumes
       // the same second instead of restarting the episode.

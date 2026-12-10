@@ -332,10 +332,18 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  /// Live popular movies from AniList (0.2.9). A failed or empty
-  /// query keeps the bundled list — the row never goes blank.
+  /// TRENDING MOVIES (0.2.9). A failed or empty query keeps the bundled
+  /// list — the row never goes blank.
+  ///
+  /// 0.2.8: the row is animetsu's `Trending Movies` (/browse?format=MOVIE
+  /// with the trending sort), not movies by popularity — so the same
+  /// films in the same order as the site's row.
   Future<void> _loadMovies() async {
-    final List<Anime> live = await widget.anilist.fetchMovies();
+    final List<Anime> live = await widget.anilist.fetchRanked(
+      sort: 'TRENDING_DESC',
+      format: 'MOVIE',
+      limit: 20,
+    );
     if (!mounted || live.isEmpty) return;
     setState(() => _movies = live);
   }

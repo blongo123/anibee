@@ -911,6 +911,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       _resumeSeekRetried = true;
       unawaited(_player.seek(Duration(seconds: _resumeTarget!.round())));
     }
+    // 0.2.8: keep the AirPlay hand-off player on this second, so a TV
+    // picked from the Lock Screen / Control Center card continues here
+    // instead of restarting the episode (throttled in the service).
+    if (position.inSeconds > 5) {
+      unawaited(_airplay.syncPosition(position.inMilliseconds));
+    }
     // Periodic progress save (Continue Watching + resume): every
     // 10 s while playing, so a background kill / crash doesn't
     // lose the position — dispose() alone was not enough.
