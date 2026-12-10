@@ -85,7 +85,10 @@ void main() {
       expect(find.byIcon(Icons.search_rounded), findsNothing);
       // Wordmark (a Text.rich — find.text does not match spans)
       // + bell are still there.
-      expect(find.textContaining('Ani'), findsOneWidget);
+      // The hero carries a type chip ("Anime", "TV Show"…) over the
+      // artwork, so 'Ani' can appear more than once; 'Bee' is only in
+      // the wordmark.
+      expect(find.textContaining('Ani'), findsWidgets);
       expect(find.textContaining('Bee'), findsOneWidget);
       expect(find.byTooltip('Notifications'), findsOneWidget);
     });

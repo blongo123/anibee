@@ -12,21 +12,23 @@ import '../services/for_you_service.dart';
 import '../services/viewer_store.dart';
 import '../settings_store.dart';
 import '../theme.dart';
-import '../screens/schedule_screen.dart';
+import 'category_screen.dart';
+import 'schedule_screen.dart';
+import '../widgets/fast_image.dart';
 import '../widgets/poster.dart';
 import '../widgets/premium_picker.dart';
 import '../widgets/recent_releases.dart';
 import '../widgets/reicon_icon.dart';
 import '../widgets/top_notification.dart';
 
-/// Home — Anilili layout (ref anilili-home-reference.jpg), AniBee
-/// branding (name, Frost Glass dark design, Settings accent color).
+/// Home — the animetsu shape (0.2.69), AniBee branding.
 ///
-/// Header (AniBee wordmark + bell + search) -> genre chips -> hero
-/// carousel (EP badge, page indicator, meta, title, genre pill,
-/// Details / Watch Now, dots) -> Continue Watching (long-press hint +
-/// cards) -> NEWEST / POPULAR / TRENDING / TOP RATED tab bar -> poster
-/// grid with score badges. Genre chips + tabs filter the grid.
+/// Full-bleed hero carousel with the wordmark over it (title, "TV Show /
+/// AIRING / year" labels, Watch Now + "+") -> page dots -> Continue
+/// Watching -> Trending Now / Popular / Top Rated / Newest rows, each
+/// straight from AniList with a "see all" arrow -> For You -> Airing
+/// Soon -> Movies -> today's releases. Offline every row falls back to
+/// the bundled catalogue.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -64,17 +66,17 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const List<String> _tabs = <String>[
-    'NEWEST',
-    'POPULAR',
-    'TRENDING',
-    'TOP RATED',
-  ];
-
   final PageController _pageController = PageController();
   Timer? _autoTimer;
   int _page = 0;
-  int _tab = 2; // TRENDING, like the reference.
+
+  /// 0.2.69: the four Home rows, in the order AniList itself ranks
+  /// them. Empty means "not loaded yet, or no network" — each row then
+  /// falls back to the bundled catalogue, so Home is never blank.
+  List<Anime> _trending = const <Anime>[];
+  List<Anime> _popular = const <Anime>[];
+  List<Anime> _topRated = const <Anime>[];
+  List<Anime> _newest = const <Anime>[];
 
   /// MOVIES row (0.2.9, last section on Home): starts on the bundled
   /// list so the row is never blank, then swaps in the live AniList
@@ -130,6 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) unawaited(_loadForYou());
       }),
     );
+    unawaited(_loadRows());
     unawaited(_loadMovies());
     unawaited(_loadAiring());
     _wasConnected = widget.store.anilistConnected;
@@ -140,7 +143,9 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     _autoTimer = Timer.periodic(const Duration(seconds: 5), (Timer t) {
       if (!mounted) return;
-      final int next = (_page + 1) % _heroItems.length;
+      final int count = _heroItems.length;
+      if (count < 2) return;
+      final int next = (_page + 1) % count;
       _pageController.animateToPage(
         next,
         duration: const Duration(milliseconds: 450),
@@ -240,24 +245,59 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Anime> get _catalogue => mockCatalogue();
 
-  List<Anime> get _heroItems => _catalogue.sublist(0, 6);
+  /// 0.2.69: Trending Now — AniList's own trending order, never a local
+  /// re-sort. Falls back to the bundled catalogue when offline so the
+  /// page still has artwork.
+  List<Anime> get _rowTrending =>
+      _trending.isNotEmpty ? _trending : _catalogue.sublist(1, 13);
 
-  List<Anime> get _gridItems {
-    List<Anime> list;
-    switch (_tab) {
-      case 0: // NEWEST
-        list = List<Anime>.of(_catalogue)
-          ..sort((Anime a, Anime b) => b.year.compareTo(a.year));
-      case 1: // POPULAR
-        list = _catalogue.sublist(13, 25);
-      case 3: // TOP RATED
-        list = List<Anime>.of(_catalogue)
-          ..sort((Anime a, Anime b) => b.rating.compareTo(a.rating));
-      case 2: // TRENDING
-      default:
-        list = _catalogue.sublist(1, 13);
+  List<Anime> get _rowPopular =>
+      _popular.isNotEmpty ? _popular : _catalogue.sublist(13, 25);
+
+  List<Anime> get _rowTopRated {
+    if (_topRated.isNotEmpty) return _topRated;
+    return List<Anime>.of(_catalogue)
+      ..sort((Anime a, Anime b) => b.rating.compareTo(a.rating));
+  }
+
+  List<Anime> get _rowNewest {
+    if (_newest.isNotEmpty) return _newest;
+    return List<Anime>.of(_catalogue)
+      ..sort((Anime a, Anime b) => b.year.compareTo(a.year));
+  }
+
+  /// The hero shows the first six trending titles, preferring ones with
+  /// wide banner art (the animetsu hero is a banner, not a poster).
+  List<Anime> get _heroItems {
+    final List<Anime> src = _rowTrending;
+    final List<Anime> withBanner =
+        src.where((Anime a) => (a.bannerUrl ?? '').isNotEmpty).toList();
+    final List<Anime> ordered = <Anime>[...withBanner, ...src];
+    final List<Anime> seen = <Anime>[];
+    for (final Anime a in ordered) {
+      if (seen.contains(a)) continue;
+      seen.add(a);
     }
-    return list;
+    return seen.take(6).toList();
+  }
+
+  /// 0.2.69: load the four rows from AniList, all at once. A row that
+  /// answers with nothing keeps its bundled fallback.
+  Future<void> _loadRows() async {
+    final List<List<Anime>> got = await Future.wait(<Future<List<Anime>>>[
+      widget.anilist.fetchRanked(sort: 'TRENDING_DESC', limit: 20),
+      widget.anilist.fetchRanked(sort: 'POPULARITY_DESC', limit: 20),
+      widget.anilist.fetchRanked(sort: 'SCORE_DESC', limit: 20),
+      widget.anilist.fetchRanked(sort: 'START_DATE_DESC', limit: 20),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _trending = got[0];
+      _popular = got[1];
+      _topRated = got[2];
+      _newest = got[3];
+      _page = 0;
+    });
   }
 
   /// Live popular movies from AniList (0.2.9). A failed or empty
@@ -354,27 +394,19 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color accent = Theme.of(context).colorScheme.primary;
-    final Color primaryText = isDark
-        ? AppTheme.textPrimaryDark
-        : AppTheme.textPrimaryLight;
-    final Color secondaryText = isDark
-        ? AppTheme.textSecondaryDark
-        : AppTheme.textSecondaryLight;
-    final List<Anime> gridItems = _gridItems;
+  // ------------------------------------------------------------ layout
 
-    // Header is PINNED: it stays fixed at the top while only the
-    // content below scrolls (animetsu keeps its wordmark in place).
-    return Column(
-      children: <Widget>[
-        // Header: AniBee wordmark left, bell right. (0.2.25: the
-        // search button is removed — Search lives in the bottom
-        // nav tab. The bell stays.)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 56, 16, 12),
+  /// The wordmark and its two icons, drawn OVER the hero (0.2.69) —
+  /// animetsu keeps its name on the artwork.
+  Widget _topBar(Color accent) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 6, 0),
           child: Row(
             children: <Widget>[
               Text.rich(
@@ -383,17 +415,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     TextSpan(
                       text: 'Ani',
                       style: TextStyle(
-                        color: primaryText,
-                        fontSize: 22,
+                        color: Colors.white,
+                        fontSize: 24,
                         fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                        shadows: const <Shadow>[
+                          Shadow(color: Color(0x99000000), blurRadius: 10),
+                        ],
                       ),
                     ),
                     TextSpan(
                       text: 'Bee',
                       style: TextStyle(
                         color: accent,
-                        fontSize: 22,
+                        fontSize: 24,
                         fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                        shadows: const <Shadow>[
+                          Shadow(color: Color(0x99000000), blurRadius: 10),
+                        ],
                       ),
                     ),
                   ],
@@ -404,12 +444,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: ReiconIcon(
                   Reicon.outline.bell,
                   size: 24,
-                  color: secondaryText,
+                  color: Colors.white,
                 ),
                 tooltip: 'Notifications',
                 onPressed: () {
-                  // 0.2.9: an empty state is not a warning — neutral
-                  // banner (grey info icon), never the yellow error.
+                  // 0.2.9: an empty state is not a warning.
                   TopNotification.show(
                     context,
                     'No notifications yet',
@@ -419,10 +458,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               // 0.2.39: the schedule lives one tap from here.
               IconButton(
-                icon: Icon(
+                icon: const Icon(
                   Icons.calendar_month_rounded,
                   size: 23,
-                  color: secondaryText,
+                  color: Colors.white,
                 ),
                 tooltip: 'Schedule',
                 onPressed: _openSchedule,
@@ -430,56 +469,154 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-        // 0.2.68: the genre chip row is gone — animetsu goes straight
-        // from the wordmark to the artwork, so the page opens on the
-        // posters instead of a row of tumblers.
-        const SizedBox(height: 2),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.only(bottom: 110),
-            children: <Widget>[
-              // Hero carousel.
-              SizedBox(
-                height: 360,
-                child: PageView.builder(
-                  controller: _pageController,
-                  itemCount: _heroItems.length,
-                  onPageChanged: (int i) => setState(() => _page = i),
-                  itemBuilder: (BuildContext context, int index) {
-                    final Anime anime = _heroItems[index];
-                    return _HeroPage(
-                      anime: anime,
-                      index: index,
-                      total: _heroItems.length,
-                      accent: accent,
-                      onDetails: () => widget.onOpenAnime(anime),
-                      onWatchNow: () => widget.onWatchNow(anime),
-                    );
-                  },
+      ),
+    );
+  }
+
+  /// One Home row: title + arrow, then the horizontal artwork.
+  Widget _section({
+    required String title,
+    required List<Anime> items,
+    required Color primaryText,
+    VoidCallback? onMore,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _sectionHeader(title, primaryText: primaryText, onMore: onMore),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 236,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (BuildContext context, int index) {
+              final Anime anime = items[index];
+              return SizedBox(
+                width: 118,
+                child: _PosterCard(
+                  anime: anime,
+                  onTap: () => widget.onOpenAnime(anime),
                 ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 26),
+      ],
+    );
+  }
+
+  /// Row title, with the thin arrow animetsu puts beside it.
+  Widget _sectionHeader(
+    String title, {
+    required Color primaryText,
+    VoidCallback? onMore,
+    Widget? trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+      child: Row(
+        children: <Widget>[
+          Text(
+            title,
+            style: TextStyle(
+              color: primaryText,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const Spacer(),
+          ?trailing,
+          if (onMore != null)
+            IconButton(
+              onPressed: onMore,
+              tooltip: 'See all $title',
+              icon: Icon(
+                Icons.arrow_forward_rounded,
+                size: 20,
+                color: primaryText,
               ),
-              const SizedBox(height: 10),
-              // Carousel dots.
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  for (int i = 0; i < _heroItems.length; i++)
-                    Container(
-                      width: i == _page ? 16 : 6,
-                      height: 6,
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      decoration: BoxDecoration(
-                        color: i == _page
-                            ? accent
-                            : (isDark
-                                  ? const Color(0xFF3A3A48)
-                                  : const Color(0xFFD5D5DE)),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The arrow on a row: the same order, as a full grid.
+  void _openCategory(String title, Future<List<Anime>> Function() load) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => CategoryScreen(
+          title: title,
+          load: load,
+          onOpenAnime: widget.onOpenAnime,
+        ),
+      ),
+    );
+  }
+
+  /// The round "+" on the hero: put the title on Plan to Watch.
+  Future<void> _addToList(Anime anime) async {
+    await widget.store.setListStatus(anime, 'plan');
+    if (!mounted) return;
+    TopNotification.show(context, 'Added to Plan to Watch', success: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color accent = Theme.of(context).colorScheme.primary;
+    final Color primaryText = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+        final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+
+    final List<Anime> hero = _heroItems;
+    final double heroHeight = (MediaQuery.sizeOf(context).height * 0.58)
+        .clamp(340.0, 540.0);
+
+    // 0.2.69: animetsu's page — a full-bleed hero carousel under the
+    // wordmark, then rows of artwork. The tab bar and the poster grid
+    // are gone: "Newest / Popular / Trending / Top rated" are real rows
+    // now, in the order AniList itself ranks them.
+    return Stack(
+      children: <Widget>[
+        ListView(
+          padding: const EdgeInsets.only(bottom: 120),
+          children: <Widget>[
+            // Hero carousel — edge to edge, behind the wordmark.
+            SizedBox(
+              height: heroHeight,
+              child: PageView.builder(
+                controller: _pageController,
+                itemCount: hero.length,
+                onPageChanged: (int i) => setState(() => _page = i),
+                itemBuilder: (BuildContext context, int index) {
+                  final Anime anime = hero[index];
+                  return _HeroPage(
+                    anime: anime,
+                    accent: accent,
+                    onDetails: () => widget.onOpenAnime(anime),
+                    onWatchNow: () => widget.onWatchNow(anime),
+                    onAdd: () => _addToList(anime),
+                  );
+                },
               ),
-              const SizedBox(height: 24),
+            ),
+            const SizedBox(height: 14),
+            _HeroDots(
+              count: hero.length,
+              index: _page,
+              isDark: isDark,
+            ),
+            const SizedBox(height: 22),
               // Continue Watching — driven by REAL persisted progress
               // (0.2.3): the mock catalogue's currentEpisode/minutesLeft
               // no longer feed this row. Hidden when nothing was
@@ -549,67 +686,55 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 },
               ),
-              const SizedBox(height: 24),
-              // NEWEST / POPULAR / TRENDING / TOP RATED tab bar.
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: <Widget>[
-                    for (int i = 0; i < _tabs.length; i++)
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            left: i == 0 ? 0 : 3,
-                            right: i == _tabs.length - 1 ? 0 : 3,
-                          ),
-                          // 0.2.68: animetsu tabs — plain labels with a
-                          // short accent line under the active one, no
-                          // filled pill.
-                          child: InkWell(
-                            onTap: () => setState(() => _tab = i),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    _tabs[i],
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: i == _tab
-                                          ? primaryText
-                                          : secondaryText,
-                                      fontSize: 12,
-                                      fontWeight: i == _tab
-                                          ? FontWeight.w800
-                                          : FontWeight.w600,
-                                      letterSpacing: 0.2,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  AnimatedContainer(
-                                    duration: const Duration(
-                                      milliseconds: 180,
-                                    ),
-                                    curve: Curves.easeOut,
-                                    height: 2,
-                                    width: i == _tab ? 18 : 0,
-                                    decoration: BoxDecoration(
-                                      color: accent,
-                                      borderRadius: BorderRadius.circular(1),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+              // 0.2.69: the four rows, each in AniList's own order.
+              _section(
+                title: 'Trending Now',
+                items: _rowTrending,
+                primaryText: primaryText,
+                onMore: () => _openCategory(
+                  'Trending Now',
+                  () => widget.anilist.fetchRanked(
+                    sort: 'TRENDING_DESC',
+                    limit: 40,
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
+              _section(
+                title: 'Popular',
+                items: _rowPopular,
+                primaryText: primaryText,
+                onMore: () => _openCategory(
+                  'Popular',
+                  () => widget.anilist.fetchRanked(
+                    sort: 'POPULARITY_DESC',
+                    limit: 40,
+                  ),
+                ),
+              ),
+              _section(
+                title: 'Top Rated',
+                items: _rowTopRated,
+                primaryText: primaryText,
+                onMore: () => _openCategory(
+                  'Top Rated',
+                  () => widget.anilist.fetchRanked(
+                    sort: 'SCORE_DESC',
+                    limit: 40,
+                  ),
+                ),
+              ),
+              _section(
+                title: 'Newest',
+                items: _rowNewest,
+                primaryText: primaryText,
+                onMore: () => _openCategory(
+                  'Newest',
+                  () => widget.anilist.fetchRanked(
+                    sort: 'START_DATE_DESC',
+                    limit: 40,
+                  ),
+                ),
+              ),
               // FOR YOU (0.2.39): recommendations from what this viewer
               // watches, finishes and likes — and never anything that
               // resembles a dislike.
@@ -642,7 +767,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       final Anime anime = _forYou[index];
                       return SizedBox(
                         width: 120,
-                        child: _MovieCard(
+                        child: _PosterCard(
                           anime: anime,
                           onTap: () => widget.onOpenAnime(anime),
                         ),
@@ -651,42 +776,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ],
-              // Poster grid with score badges.
-              if (gridItems.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 32),
-                  child: Center(
-                    child: Text(
-                      'Nothing here yet',
-                      style: TextStyle(color: secondaryText, fontSize: 14),
-                    ),
-                  ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    // 0.2.34: width-driven columns — 3 on a phone, more
-                    // on a tablet, poster size unchanged.
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 132,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
-                          childAspectRatio: 0.66,
-                        ),
-                    itemCount: gridItems.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      final Anime anime = gridItems[index];
-                      return _GridCard(
-                        anime: anime,
-                        onTap: () => widget.onOpenAnime(anime),
-                      );
-                    },
-                  ),
-                ),
               // AIRING SOON (0.2.10): upcoming episodes for followed
               // titles, soonest first, with a live countdown. Same
               // header style as MOVIES; the bell asks the iOS
@@ -806,7 +895,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     final Anime movie = _movies[index];
                     return SizedBox(
                       width: 120,
-                      child: _MovieCard(
+                      child: _PosterCard(
                         anime: movie,
                         onTap: () => widget.onOpenAnime(movie),
                       ),
@@ -825,7 +914,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-        ),
+        // Wordmark and its two icons, over the hero (animetsu).
+        _topBar(accent),
       ],
     );
   }
@@ -834,217 +924,245 @@ class _HomeScreenState extends State<HomeScreen> {
 class _HeroPage extends StatelessWidget {
   const _HeroPage({
     required this.anime,
-    required this.index,
-    required this.total,
     required this.accent,
     required this.onDetails,
     required this.onWatchNow,
+    required this.onAdd,
   });
 
   final Anime anime;
-  final int index;
-  final int total;
   final Color accent;
   final VoidCallback onDetails;
   final VoidCallback onWatchNow;
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) {
-    final String epBadge = anime.nextEpisode != null
-        ? 'EP ${anime.nextEpisode} ${(anime.nextEpisodeIn ?? '').toUpperCase()}'
-        : 'EP ${anime.currentEpisode ?? anime.episodeCount}';
-    final String durationMin = mockEpisodes(anime).first.duration
-        .split(':')
-        .first;
-    final String meta =
-        'TV  •  ★ ${anime.rating.toStringAsFixed(1)}  •  $durationMin min';
-    final String genrePill = anime.genres.take(3).join('  •  ');
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            PosterArt(anime: anime, borderRadius: 0, showTitle: false),
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: <Color>[
-                    Colors.black.withValues(alpha: 0.30),
-                    Colors.transparent,
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: 0.78),
-                  ],
-                  stops: const <double>[0.0, 0.35, 0.6, 1.0],
-                ),
+    final Color bg = Theme.of(context).scaffoldBackgroundColor;
+    final String art = (anime.bannerUrl ?? '').isNotEmpty
+        ? anime.bannerUrl!
+        : (anime.posterUrl ?? '');
+    final bool airing = anime.status == 'RELEASING';
+    final String year = anime.year > 0 ? '${anime.year}' : '';
+    return GestureDetector(
+      onTap: onDetails,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          // Wide banner art; the poster is the fallback.
+          ColoredBox(
+            color: bg,
+            child: art.isEmpty
+                ? const SizedBox.shrink()
+                : FastImage(
+                    art,
+                    fit: BoxFit.cover,
+                    placeholder: const SizedBox.shrink(),
+                  ),
+          ),
+          // Readability: dark at the top (the wordmark sits there), the
+          // page colour at the bottom, so the artwork melts into the
+          // first row instead of ending on a hard edge.
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  Colors.black.withValues(alpha: 0.55),
+                  Colors.black.withValues(alpha: 0.10),
+                  Colors.black.withValues(alpha: 0.10),
+                  bg.withValues(alpha: 0.92),
+                  bg,
+                ],
+                stops: const <double>[0.0, 0.22, 0.42, 0.82, 1.0],
               ),
             ),
-            // EP badge top-left.
-            Positioned(
-              top: 12,
-              left: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      Icons.schedule_rounded,
-                      color: Colors.white,
-                      size: 14,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      epBadge,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            // Page indicator top-right.
-            Positioned(
-              top: 12,
-              right: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '${index + 1}/$total',
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 20,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  anime.title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-            // Title block, centered at the bottom.
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 16,
-              child: Column(
-                children: <Widget>[
-                  Text(
-                    meta,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    anime.title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      genrePill,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      ElevatedButton.icon(
-                        onPressed: onDetails,
-                        icon: const Icon(Icons.info_outline_rounded, size: 18),
-                        label: const Text(
-                          'Details',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.black.withValues(alpha: 0.55),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 10,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      ElevatedButton.icon(
-                        onPressed: onWatchNow,
-                        icon: const Icon(
-                          Icons.play_arrow_rounded,
-                          size: 20,
-                          color: Colors.black,
-                        ),
-                        label: const Text(
-                          'Watch Now',
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: Colors.black,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 10,
-                          ),
-                        ),
-                      ),
+                    fontSize: 30,
+                    height: 1.05,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.8,
+                    shadows: <Shadow>[
+                      Shadow(color: Color(0xCC000000), blurRadius: 16),
                     ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 18),
+                // TV Show | AIRING | 2026 — the animetsu hero labels.
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    _HeroChip(_formatLabel(anime.format)),
+                    if (airing) const _HeroChip('AIRING', highlight: true),
+                    if (year.isNotEmpty) _HeroChip(year),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    ElevatedButton.icon(
+                      onPressed: onWatchNow,
+                      icon: const Icon(
+                        Icons.play_arrow_rounded,
+                        size: 22,
+                        color: Colors.black,
+                      ),
+                      label: const Text(
+                        'Watch Now',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 26,
+                          vertical: 14,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    // The round "+" — add it to the list (animetsu).
+                    GestureDetector(
+                      onTap: onAdd,
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.black.withValues(alpha: 0.45),
+                          border: Border.all(
+                            color: accent.withValues(alpha: 0.85),
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 'TV' → 'TV Show' (what animetsu labels it), and so on.
+  static String _formatLabel(String? raw) {
+    switch (raw) {
+      case 'TV':
+        return 'TV Show';
+      case 'TV_SHORT':
+        return 'TV Short';
+      case 'MOVIE':
+        return 'Movie';
+      case 'ONA':
+        return 'ONA';
+      case 'OVA':
+        return 'OVA';
+      case 'SPECIAL':
+        return 'Special';
+      case 'MUSIC':
+        return 'Music';
+      default:
+        return 'Anime';
+    }
+  }
+}
+
+/// One small label on the hero: "TV Show", "AIRING", "2026".
+class _HeroChip extends StatelessWidget {
+  const _HeroChip(this.text, {this.highlight = false});
+
+  final String text;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color = highlight ? const Color(0xFF34C759) : Colors.white;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.42),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: highlight
+              ? const Color(0xFF34C759).withValues(alpha: 0.55)
+              : Colors.white.withValues(alpha: 0.22),
         ),
       ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// The page dots under the hero: a short bar for the page you are on.
+class _HeroDots extends StatelessWidget {
+  const _HeroDots({
+    required this.count,
+    required this.index,
+    required this.isDark,
+  });
+
+  final int count;
+  final int index;
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        for (int i = 0; i < count; i++)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            width: i == index ? 18 : 5,
+            height: 4,
+            margin: const EdgeInsets.symmetric(horizontal: 2.5),
+            decoration: BoxDecoration(
+              color: i == index
+                  ? (isDark ? Colors.white : Colors.black87)
+                  : (isDark ? const Color(0xFF45454F) : const Color(0xFFC9C9D2)),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1189,75 +1307,29 @@ class _ContinueWatchingCard extends StatelessWidget {
   }
 }
 
-class _GridCard extends StatelessWidget {
-  const _GridCard({required this.anime, required this.onTap});
+/// The artwork card every Home row uses (0.2.69): poster, then the
+/// small grey line ("TV  •  2024") over two lines of title — the
+/// animetsu card. No score badge.
+class _PosterCard extends StatelessWidget {
+  const _PosterCard({required this.anime, required this.onTap});
 
   final Anime anime;
   final VoidCallback onTap;
 
-  @override
-  Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Expanded(
-            child: ClipRRect(
-              // 0.2.68: animetsu tiles are rounder and carry no score
-              // badge — the artwork is the card.
-              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
-              child: PosterArt(
-                anime: anime,
-                borderRadius: 0,
-                showTitle: false,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          // animetsu puts the small grey line (year • episodes) ABOVE
-          // the title, so the title is the last thing the eye reads.
-          Text(
-            '${anime.year}${anime.episodeCount > 0 ? '  •  ${anime.episodeCount} eps' : ''}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: isDark
-                  ? AppTheme.textSecondaryDark
-                  : AppTheme.textSecondaryLight,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            anime.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: isDark
-                  ? AppTheme.textPrimaryDark
-                  : AppTheme.textPrimaryLight,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              height: 1.2,
-            ),
-          ),
-        ],
-      ),
-    );
+  /// Type and year, the line animetsu puts above a title.
+  String get _meta {
+    final String kind = switch (anime.format) {
+      'MOVIE' => 'Movie',
+      'ONA' => 'ONA',
+      'OVA' => 'OVA',
+      'SPECIAL' => 'Special',
+      'TV_SHORT' => 'TV Short',
+      'MUSIC' => 'Music',
+      _ => 'TV',
+    };
+    if (anime.year <= 0) return kind;
+    return '$kind  •  ${anime.year}';
   }
-}
-
-/// MOVIES row card (0.2.9): same PosterCard style as the grid card
-/// (poster + score badge + title) — the meta line says "Movie"
-/// instead of an episode count, since a movie is one episode.
-class _MovieCard extends StatelessWidget {
-  const _MovieCard({required this.anime, required this.onTap});
-
-  final Anime anime;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1279,7 +1351,7 @@ class _MovieCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '${anime.year}  •  Movie',
+            _meta,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -1342,30 +1414,35 @@ class _AiringCard extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
               child: PosterArt(anime: anime, borderRadius: 0, showTitle: false),
             ),
           ),
           const SizedBox(height: 8),
+          // The same shape as every other card (meta line over the
+          // title), with the live countdown as the meta line.
+          Text(
+            'EP ${entry.episode} · ${formatAiringCountdown(entry.airingAt)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: accent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
           Text(
             entry.title,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: isDark
                   ? AppTheme.textPrimaryDark
                   : AppTheme.textPrimaryLight,
               fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            formatAiringCountdown(entry.airingAt),
-            style: TextStyle(
-              color: accent,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
             ),
           ),
         ],

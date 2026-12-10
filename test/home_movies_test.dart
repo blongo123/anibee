@@ -154,29 +154,31 @@ void main() {
       );
       await pumpHome(tester, live);
       expect(find.text('Movies'), findsOneWidget);
-      expect(find.text('Test Movie Live'), findsOneWidget);
+      // The mock answers every query with the same two movies, so the
+      // title now appears in the ranked rows as well as the Movies row.
+      expect(find.text('Test Movie Live'), findsWidgets);
       // Bundled-only titles are gone once the live list lands.
       expect(find.text('Spirited Away'), findsNothing);
     });
 
-    // 0.2.68: the genre chip row is gone (animetsu has none), so this
-    // now proves the fixed last section against the section TABS: the
-    // grid changes, the Movies row does not.
-    testWidgets('Movies row ignores the section tabs', (
+    // 0.2.69: Home is rows now, not a tab bar + grid. Offline (this
+    // mock fails every request) the rows fall back to the bundled
+    // catalogue, and Movies is still the last row.
+    testWidgets('offline: rows fall back and Movies stays last', (
       WidgetTester tester,
     ) async {
       final AniListService failing = AniListService(
         client: MockClient((_) async => throw Exception('offline')),
       );
       await pumpHome(tester, failing);
+      expect(find.text('Trending Now'), findsOneWidget);
+      expect(find.text('Newest'), findsOneWidget);
       expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
-      await tester.tap(find.text('NEWEST'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      // The tab changed the grid, but the Movies row is still there.
-      expect(find.text('Movies'), findsOneWidget);
-      expect(find.text('Your Name'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Movies')).dy,
+        greaterThan(tester.getTopLeft(find.text('Trending Now')).dy),
+      );
     });
 
     testWidgets('tapping a movie opens Detail via onOpenAnime', (

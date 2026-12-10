@@ -3,8 +3,31 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.68 as of
-this writing); the release tag matches the version, e.g. `v0.2.68`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.69 as of
+this writing); the release tag matches the version, e.g. `v0.2.69`.
+
+## What 0.2.69 changed
+
+Home is animetsu's page now, with animetsu's data.
+
+- **The hero fills the top of the screen.** The banner art runs edge to
+  edge behind the wordmark, the title sits on the artwork, and the
+  labels "TV Show", "AIRING" (green), and the year sit under it. Below
+  them: one white "Watch Now" pill and a round "+" that puts the title
+  on Plan to Watch. Page dots under the hero instead of counters on it.
+- **All the anime below are real rows now.** "Trending Now", "Popular",
+  "Top Rated" and "Newest" come from AniList in AniList's own order —
+  not from a local list re-sorted by year or score. Each row has the
+  thin arrow animetsu uses, and the arrow opens that row as a full grid
+  of 40 titles.
+- **One card shape.** Poster, then the small grey line ("TV  •  2024")
+  over two lines of title. The Airing Soon card shows its countdown in
+  the same line ("EP 12 · in 2d 4h").
+- **The tab bar and poster grid are gone.** They are replaced by the
+  rows above; Continue Watching, For You, Airing Soon, Movies and the
+  live release feed stay, in that order.
+- Offline, each row falls back to the bundled catalogue, so Home is
+  never empty.
 
 ## What 0.2.68 changed
 

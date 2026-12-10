@@ -11,6 +11,9 @@ class Anime {
     required this.synopsis,
     required this.gradient,
     this.posterUrl,
+    this.bannerUrl,
+    this.format,
+    this.status,
     this.anilistId,
     this.malId,
     this.currentEpisode,
@@ -34,6 +37,20 @@ class Anime {
   /// Real cover poster URL (AniList CDN s4, or TMDB w500). Null = no
   /// poster yet; the UI falls back to the gradient art.
   final String? posterUrl;
+
+  /// Wide banner art (AniList CDN), 0.2.69. The Home hero paints this
+  /// edge to edge; when it is missing the hero falls back to the
+  /// poster art.
+  final String? bannerUrl;
+
+  /// Raw AniList format: 'TV', 'TV_SHORT', 'MOVIE', 'ONA', 'OVA',
+  /// 'SPECIAL'. Shown as the small label on the hero ("TV Show").
+  final String? format;
+
+  /// Raw AniList status: 'RELEASING', 'FINISHED',
+  /// 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'. 'RELEASING' is what
+  /// lights the green AIRING label.
+  final String? status;
 
   /// AniList media id (from the s4 poster URL where known, else
   /// resolved at play time via AniList search). Needed for Miruro
@@ -91,6 +108,9 @@ class Anime {
       synopsis: synopsis ?? this.synopsis,
       gradient: gradient,
       posterUrl: posterUrl,
+      bannerUrl: bannerUrl,
+      format: format,
+      status: status,
       anilistId: anilistId ?? this.anilistId,
       malId: malId ?? this.malId,
       currentEpisode: currentEpisode ?? this.currentEpisode,
@@ -116,6 +136,9 @@ class Anime {
       'genres': genres,
       'synopsis': synopsis,
       'posterUrl': posterUrl,
+      'bannerUrl': bannerUrl,
+      'format': format,
+      'status': status,
       'anilistId': anilistId,
       'malId': malId,
       'currentEpisode': currentEpisode,
@@ -147,6 +170,9 @@ class Anime {
       synopsis: json['synopsis'] as String? ?? '',
       gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
       posterUrl: json['posterUrl'] as String?,
+      bannerUrl: json['bannerUrl'] as String?,
+      format: json['format'] as String?,
+      status: json['status'] as String?,
       anilistId: (json['anilistId'] as num?)?.toInt(),
       malId: (json['malId'] as num?)?.toInt(),
       currentEpisode: (json['currentEpisode'] as num?)?.toInt(),

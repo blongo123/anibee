@@ -590,6 +590,39 @@ class AniListService {
         .toList();
   }
 
+  /// One ranked list from AniList (0.2.69) — the Home rows are real
+  /// answers now: Trending Now, Popular, Top Rated and Newest each ask
+  /// AniList for its own sort order instead of re-sorting a bundled
+  /// local list. Empty on any failure, so a row simply hides.
+  Future<List<Anime>> fetchRanked({
+    String sort = 'TRENDING_DESC',
+    String? format,
+    String? status,
+    int limit = 20,
+  }) async {
+    const String q =
+        r'query($p:Int,$n:Int,$sort:[MediaSort],$f:MediaFormat,$s:MediaStatus)'
+        r'{Page(page:$p,perPage:$n)'
+        r'{media(type:ANIME,isAdult:false,sort:$sort,format:$f,status:$s)'
+        r'{id idMal title{romaji english}coverImage{large extraLarge}'
+        r' bannerImage format status episodes seasonYear averageScore'
+        r' genres description nextAiringEpisode{episode airingAt}}}}';
+    final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{
+      'p': 1,
+      'n': limit,
+      'sort': <String>[sort],
+      'f': format,
+      's': status,
+    });
+    final List<dynamic> media =
+        (data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>? ??
+        <dynamic>[];
+    return media
+        .map((dynamic e) => animeFromMedia(e as Map<String, dynamic>))
+        .whereType<Anime>()
+        .toList();
+  }
+
   /// Per-episode thumbnails for one AniList id (0.2.9): the
   /// `streamingEpisodes` field carries a thumbnail per episode
   /// (titles like "Episode 1"). Returns episode number →
@@ -1876,6 +1909,9 @@ class AniListService {
       genres: genres,
       synopsis: cleanDescription(m['description'] as String?),
       posterUrl: poster,
+      bannerUrl: m['bannerImage'] as String?,
+      format: format.isEmpty ? null : format,
+      status: m['status'] as String?,
       gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
       nextEpisode: nextEpisode,
       nextEpisodeIn: nextEpisodeIn,

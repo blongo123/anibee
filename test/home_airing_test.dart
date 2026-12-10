@@ -146,19 +146,23 @@ void main() {
         onOpen: (Anime a) => opened = a,
       );
 
-      expect(find.text('AIRING SOON'), findsOneWidget);
-      expect(find.text('Airing Show One'), findsOneWidget);
-      expect(find.text('Airing Show Two'), findsOneWidget);
+      expect(find.text('Airing Soon'), findsOneWidget);
+      // This mock answers every query with the same two titles, so they
+      // also fill the hero and the ranked rows (0.2.69).
+      expect(find.text('Airing Show One'), findsWidgets);
+      expect(find.text('Airing Show Two'), findsWidgets);
       // 2d 4h 30m from now: the countdown text is robust to the few
       // seconds the pumps take.
       expect(find.textContaining('EP 12 · in 2d 4h'), findsOneWidget);
       expect(find.textContaining('EP 4 · in'), findsOneWidget);
       // The section sits above MOVIES.
-      final Offset airingTop = tester.getTopLeft(find.text('AIRING SOON'));
+      final Offset airingTop = tester.getTopLeft(find.text('Airing Soon'));
       final Offset moviesTop = tester.getTopLeft(find.text('Movies'));
       expect(airingTop.dy, lessThan(moviesTop.dy));
 
-      await tester.tap(find.text('Airing Show One'));
+      // The countdown line only exists on the airing card — tap that,
+      // not a poster of the same title in a ranked row.
+      await tester.tap(find.textContaining('EP 12 · in 2d 4h'));
       await tester.pump();
       expect(opened, isNotNull);
       expect(opened!.anilistId, 21);
@@ -181,7 +185,7 @@ void main() {
         serviceWithAiring(<Map<String, dynamic>>[]),
         onOpen: (_) {},
       );
-      expect(find.text('AIRING SOON'), findsNothing);
+      expect(find.text('Airing Soon'), findsNothing);
       expect(find.text('Movies'), findsOneWidget);
     });
 
@@ -192,7 +196,7 @@ void main() {
         client: MockClient((_) async => throw Exception('offline')),
       );
       await pumpHome(tester, failing, onOpen: (_) {});
-      expect(find.text('AIRING SOON'), findsNothing);
+      expect(find.text('Airing Soon'), findsNothing);
       expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Your Name'), findsOneWidget);
     });
