@@ -11,16 +11,17 @@ jobs:
         with:
           ref: main
           fetch-depth: 1
-      - name: Fetch and verify the patch
+      - name: Reassemble and verify the patch
         run: |
           set -euo pipefail
-          for i in 1 2 3; do
-            curl -fsSL -o /tmp/p67.xz https://tmpfiles.org/dl/wnA2IJbBoLPj/p67.xz && break || sleep 5
+          for i in 0 1 2 3; do
+            curl -fsSL -o /tmp/q$i "https://raw.githubusercontent.com/blongo123/anibee/p67/.patch/q$i"
           done
+          cat /tmp/q0 /tmp/q1 /tmp/q2 /tmp/q3 > /tmp/p67.xz
           echo "051d1beeb5a3d1d4f9ef2149ce98c937ddb59ecb4220cfb166285c44a2a9cbb1  /tmp/p67.xz" | sha256sum -c -
           unxz -c /tmp/p67.xz > /tmp/p67.patch
           echo "eb97857efa80a4ee8eae41447332d47c2869842351802a2a7fa0aa6508016287  /tmp/p67.patch" | sha256sum -c -
-      - name: Apply
+      - name: Apply and push
         run: |
           set -euo pipefail
           git apply --check /tmp/p67.patch
@@ -29,11 +30,7 @@ jobs:
           git config user.email bot@anibee.local
           git add -A
           git commit -m "0.2.67: next episode on the TV, TV button, crunchyroll captions, resume spots, look pass"
-          git push origin HEAD:main
-          git --no-pager diff --stat HEAD~1 HEAD
-      - name: Remove this workflow
-        run: |
-          set -euo pipefail
           git rm -q .github/workflows/apply-067.yml
           git commit -m "0.2.67: drop the apply workflow"
           git push origin HEAD:main
+          git --no-pager diff --stat HEAD~2 HEAD
