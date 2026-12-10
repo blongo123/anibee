@@ -135,7 +135,7 @@ class StatsCard extends StatelessWidget {
             children: <Widget>[
               _statCell(
                 icon: Icons.thumb_up_rounded,
-                color: accent,
+                color: primary,
                 label: 'LIKES',
                 value: compactCount(s.likes),
                 textColor: primary,
@@ -170,7 +170,7 @@ class StatsCard extends StatelessWidget {
                 children: <Widget>[
                   Expanded(
                     flex: (ratio * 1000).round().clamp(1, 1000),
-                    child: ColoredBox(color: accent),
+                    child: ColoredBox(color: primary),
                   ),
                   Expanded(
                     flex: ((1 - ratio) * 1000).round().clamp(1, 1000),
@@ -471,7 +471,7 @@ class _RelatedRow extends StatelessWidget {
               child: Text(
                 index.toString().padLeft(2, '0'),
                 style: TextStyle(
-                  color: current ? accent : secondary,
+                  color: current ? primary : secondary,
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
                 ),
@@ -537,17 +537,17 @@ class _RelatedRow extends StatelessWidget {
               Container(
                 margin: const EdgeInsets.only(left: 8),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 7,
+                  horizontal: 8,
                   vertical: 3,
                 ),
                 decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.18),
+                  color: primary,
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: Text(
+                child: const Text(
                   'CURRENT',
                   style: TextStyle(
-                    color: accent,
+                    color: Colors.black,
                     fontSize: 8,
                     fontWeight: FontWeight.w900,
                     letterSpacing: 0.4,
@@ -605,7 +605,6 @@ class NextUpCard extends StatelessWidget {
         isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     final Color secondary =
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
-    final Color accent = Theme.of(context).colorScheme.primary;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
       child: InkWell(
@@ -616,7 +615,6 @@ class NextUpCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: accent.withValues(alpha: 0.35)),
           ),
           child: Row(
             children: <Widget>[
@@ -636,7 +634,7 @@ class NextUpCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: accent,
+                        color: primary,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.7,
@@ -671,13 +669,13 @@ class NextUpCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: accent,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.skip_next_rounded,
-                  color: Colors.white,
+                  color: Colors.black,
                   size: 22,
                 ),
               ),

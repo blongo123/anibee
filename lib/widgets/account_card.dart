@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,15 +5,14 @@ import '../services/oauth_service.dart';
 import '../theme.dart';
 import 'fast_image.dart';
 
-/// 0.2.45 — the account surface of Settings, rebuilt around the two
-/// providers instead of two anonymous buttons.
+/// The account surface of the You page, in animetsu's shape (0.2.4).
 ///
-/// Signing out shows the providers as clear, tappable cards; signing in
-/// shows the real profile — banner, picture and name — with the
-/// provider named once, the way animetsu's own profile header does it.
-/// Every sign-in starts with a small sheet that says what the account
-/// is for and links to the provider's own registration page for people
-/// who do not have one yet.
+/// animetsu keeps its profile header flat on the black page: one big
+/// round picture, the name at full white beside it, one grey line under
+/// the name, and quiet grey pills for the actions. No banner, no card,
+/// no frosted glass — the page itself is the surface. Signing out shows
+/// the same block with a "Guest" name, "Sign in required" under it and
+/// the two providers as compact pills.
 enum AccountProvider { anilist, mal }
 
 extension AccountProviderInfo on AccountProvider {
@@ -40,13 +37,13 @@ extension AccountProviderInfo on AccountProvider {
       ? 'Sync your watch history, scores and lists with AniList.'
       : 'Sync your watch history and scores with MyAnimeList.';
 
-  /// Public profile page, opened from the signed-in card.
+  /// Public profile page, opened from the signed-in block.
   String profileUrl(String userName) => isAniList
       ? 'https://anilist.co/user/$userName'
       : 'https://myanimelist.net/profile/$userName';
 }
 
-/// One provider's account state, as the card needs it.
+/// One provider's account state, as the block needs it.
 class AccountProfile {
   const AccountProfile({
     required this.connected,
@@ -100,13 +97,10 @@ class ProviderMark extends StatelessWidget {
   }
 }
 
-/// The account block at the top of Settings.
-///
-/// 0.2.61: it carries the AniList ⇄ MyAnimeList switch. One tap on the
-/// small segmented control in the corner swaps the banner, the picture,
-/// the name and the buttons to the other account — no sign-out, no
-/// menu. AniList has real banners; MAL has no banner field, so its own
-/// profile picture is blurred behind the card instead of a flat colour.
+/// The profile block at the top of the You page: picture, name, one grey
+/// line, then the quiet action pills. It still carries the
+/// AniList ⇄ MyAnimeList switch — one tap swaps the picture, the name and
+/// the actions to the other account.
 class AccountCard extends StatelessWidget {
   const AccountCard({
     super.key,
@@ -152,7 +146,7 @@ class AccountCard extends StatelessWidget {
     final AccountProvider? shown = _shown;
     if (shown == null) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
         child: _SignedOut(configReady: configReady, onConnect: onConnect),
       );
     }
@@ -160,7 +154,7 @@ class AccountCard extends StatelessWidget {
         ? AccountProvider.mal
         : AccountProvider.anilist;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
       child: _SignedIn(
         provider: shown,
         profile: _profileFor(shown),
@@ -211,244 +205,107 @@ class _SignedIn extends StatelessWidget {
         isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     final Color secondaryText =
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
-    final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
     final String? avatarUrl = profile.avatarUrl;
     final String userName = profile.name ?? '${provider.name} user';
 
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          // The banner is the profile's own art, faded into the card so
-          // the name below always stays readable.
-          SizedBox(
-            height: 96,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                _bannerArt(avatarUrl),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[card.withValues(alpha: 0.05), card],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _Avatar(url: avatarUrl, isDark: isDark, size: 88),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const SizedBox(height: 12),
+                  Text(
+                    userName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: primaryText,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
                     ),
                   ),
-                ),
-                // 0.2.61: the one-tap switch, sitting on the artwork.
-                if (onSelect != null)
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: _ProviderSwitch(
-                      selected: provider,
-                      anilistConnected: anilistConnected,
-                      malConnected: malConnected,
-                      onSelect: onSelect!,
+                  const SizedBox(height: 5),
+                  Text(
+                    '${provider.name} · ${profile.connected ? 'Synced' : 'Not linked'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: secondaryText,
+                      fontSize: 13.5,
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Transform.translate(
-                  offset: const Offset(0, -26),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: <Widget>[
-                      _Avatar(url: avatarUrl, isDark: isDark),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                userName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: primaryText,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.2,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: <Widget>[
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: provider.color.withValues(
-                                        alpha: 0.16,
-                                      ),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      provider.name,
-                                      style: TextStyle(
-                                        color: provider.color,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    profile.connected
-                                        ? 'Synced'
-                                        : 'Not linked',
-                                    style: TextStyle(
-                                      color: secondaryText,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+            if (onSelect != null) ...<Widget>[
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 22),
+                child: _ProviderSwitch(
+                  selected: provider,
+                  anilistConnected: anilistConnected,
+                  malConnected: malConnected,
+                  onSelect: onSelect!,
                 ),
-                Row(
-                  children: <Widget>[
-                    if (profile.connected && onOpenProfile != null)
-                      _SmallButton(
-                        label: 'View profile',
-                        onTap: onOpenProfile!,
-                      ),
-                    if (profile.connected) ...<Widget>[
-                      const SizedBox(width: 8),
-                      _SmallButton(
-                        label: 'Sign out',
-                        onTap: onSignOut,
-                        subtle: true,
-                      ),
-                    ] else
-                      _SmallButton(
-                        label: 'Connect ${provider.name}',
-                        onTap: () => onConnect(provider),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Divider(
-                  height: 1,
-                  color: Colors.white.withValues(alpha: 0.06),
-                ),
-                if (!other.connected)
-                  _ConnectRow(
-                    provider: otherProvider,
-                    onTap: () => onConnect(otherProvider),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Row(
-                      children: <Widget>[
-                        ProviderMark(provider: otherProvider, size: 22),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '${otherProvider.name} · ${other.name ?? 'connected'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: secondaryText,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// AniList sends a real banner. MyAnimeList has no banner field at
-  /// all, so its own picture is blown up and blurred underneath the
-  /// card — the switch then changes the artwork too, not just the name.
-  Widget _bannerArt(String? avatar) {
-    final String? banner = profile.bannerUrl;
-    if (provider.isAniList && banner != null && banner.isNotEmpty) {
-      return FastImage(
-        banner,
-        key: ValueKey<String>(banner),
-        fit: BoxFit.cover,
-        errorWidget: _blurredAvatar(avatar),
-      );
-    }
-    if (avatar != null && avatar.isNotEmpty) return _blurredAvatar(avatar);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            provider.color.withValues(alpha: 0.55),
-            provider.color.withValues(alpha: 0.12),
-            const Color(0xFF0B0B10).withValues(alpha: 0.4),
+              ),
+            ],
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _blurredAvatar(String? avatar) {
-    if (avatar == null || avatar.isEmpty) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              provider.color.withValues(alpha: 0.55),
-              provider.color.withValues(alpha: 0.12),
-              const Color(0xFF0B0B10).withValues(alpha: 0.4),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            if (profile.connected && onOpenProfile != null)
+              _SmallButton(label: 'View profile', onTap: onOpenProfile!),
+            if (profile.connected)
+              _SmallButton(
+                label: 'Sign out',
+                onTap: onSignOut,
+                subtle: true,
+              )
+            else
+              _SmallButton(
+                label: 'Connect ${provider.name}',
+                onTap: () => onConnect(provider),
+              ),
+          ],
+        ),
+        if (!other.connected) ...<Widget>[
+          const SizedBox(height: 16),
+          _ConnectRow(
+            provider: otherProvider,
+            onTap: () => onConnect(otherProvider),
+          ),
+        ] else ...<Widget>[
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              ProviderMark(provider: otherProvider, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${otherProvider.name} · ${other.name ?? 'connected'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: secondaryText,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ],
           ),
-        ),
-      );
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: FastImage(
-            avatar,
-            fit: BoxFit.cover,
-            errorWidget: const SizedBox.shrink(),
-          ),
-        ),
-        ColoredBox(color: provider.color.withValues(alpha: 0.22)),
+        ],
       ],
     );
   }
@@ -456,7 +313,7 @@ class _SignedIn extends StatelessWidget {
 
 /// The AniList ⇄ MAL switch: two tiny pills, the active one filled with
 /// its provider's colour. A provider that is not signed in still shows
-/// (dimmed) so the card can offer to connect it.
+/// (dimmed) so the block can offer to connect it.
 class _ProviderSwitch extends StatelessWidget {
   const _ProviderSwitch({
     required this.selected,
@@ -489,21 +346,14 @@ class _ProviderSwitch extends StatelessWidget {
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(20),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              ProviderMark(provider: provider, size: 13),
-              const SizedBox(width: 5),
-              Text(
-                provider.isAniList ? 'AniList' : 'MAL',
-                style: TextStyle(
-                  color: active ? Colors.white : Colors.white70,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.1,
-                ),
-              ),
-            ],
+          child: Text(
+            provider.isAniList ? 'AniList' : 'MAL',
+            style: TextStyle(
+              color: active ? Colors.white : Colors.white70,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.1,
+            ),
           ),
         ),
       );
@@ -512,9 +362,8 @@ class _ProviderSwitch extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.42),
+        color: Colors.white.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -528,28 +377,25 @@ class _ProviderSwitch extends StatelessWidget {
 }
 
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.url, required this.isDark});
+  const _Avatar({required this.url, required this.isDark, this.size = 64});
 
   final String? url;
   final bool isDark;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final Widget fallback = Icon(
       Icons.person_rounded,
-      color: Colors.white.withValues(alpha: 0.75),
-      size: 30,
+      color: Colors.white.withValues(alpha: 0.62),
+      size: size * 0.48,
     );
     return Container(
-      width: 64,
-      height: 64,
+      width: size,
+      height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: isDark ? const Color(0xFF1C1C22) : const Color(0xFFE6E6EA),
-        border: Border.all(
-          color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-          width: 3,
-        ),
+        color: isDark ? const Color(0xFF1C1C1F) : const Color(0xFFE6E6EA),
       ),
       clipBehavior: Clip.antiAlias,
       child: url == null || url!.isEmpty
@@ -557,13 +403,15 @@ class _Avatar extends StatelessWidget {
           : FastImage(
               url!,
               fit: BoxFit.cover,
-              cacheWidth: 128,
+              cacheWidth: (size * 3).round(),
               errorWidget: fallback,
             ),
     );
   }
 }
 
+/// animetsu's quiet pill: dark grey fill, white label. `subtle` is the
+/// same pill with a grey label and no fill.
 class _SmallButton extends StatelessWidget {
   const _SmallButton({
     required this.label,
@@ -585,19 +433,19 @@ class _SmallButton extends StatelessWidget {
     return Material(
       color: subtle
           ? Colors.transparent
-          : (isDark ? Colors.white : Colors.black).withValues(alpha: 0.06),
-      borderRadius: BorderRadius.circular(10),
+          : (isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEFEFF2)),
+      borderRadius: BorderRadius.circular(22),
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(22),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           child: Text(
             label,
             style: TextStyle(
               color: subtle ? secondaryText : primaryText,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
@@ -615,26 +463,26 @@ class _ConnectRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primaryText =
+        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     final Color secondaryText =
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.only(top: 12, bottom: 2),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
           children: <Widget>[
-            ProviderMark(provider: provider, size: 24),
-            const SizedBox(width: 10),
+            ProviderMark(provider: provider, size: 18),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Connect ${provider.name}',
                 style: TextStyle(
-                  color: isDark
-                      ? AppTheme.textPrimaryDark
-                      : AppTheme.textPrimaryLight,
+                  color: primaryText,
                   fontSize: 13,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -646,6 +494,8 @@ class _ConnectRow extends StatelessWidget {
   }
 }
 
+/// Signed out: animetsu's own header — a grey circle, "Guest", "Sign in
+/// required" — and the two providers as compact pills under it.
 class _SignedOut extends StatelessWidget {
   const _SignedOut({required this.configReady, required this.onConnect});
 
@@ -659,62 +509,62 @@ class _SignedOut extends StatelessWidget {
         isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     final Color secondaryText =
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
-    final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-      decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            'Your profile, everywhere',
-            style: TextStyle(
-              color: primaryText,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Sign in to keep your lists, scores and watch history in sync.',
-            style: TextStyle(
-              color: secondaryText,
-              fontSize: 12.5,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: <Widget>[
-              for (final AccountProvider provider
-                  in AccountProvider.values) ...<Widget>[
-                Expanded(
-                  child: _ProviderTile(
-                    provider: provider,
-                    onTap: () => onConnect(provider),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _Avatar(url: null, isDark: isDark, size: 88),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Guest',
+                    style: TextStyle(
+                      color: primaryText,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                    ),
                   ),
-                ),
-                if (provider != AccountProvider.values.last)
-                  const SizedBox(width: 10),
-              ],
-            ],
-          ),
-          if (!configReady)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                'Login setup is still arriving — tap a provider to retry.',
-                style: TextStyle(color: secondaryText, fontSize: 11.5),
+                  const SizedBox(height: 5),
+                  Text(
+                    'Sign in required',
+                    style: TextStyle(color: secondaryText, fontSize: 13.5),
+                  ),
+                ],
               ),
             ),
-        ],
-      ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Row(
+          children: <Widget>[
+            for (final AccountProvider provider
+                in AccountProvider.values) ...<Widget>[
+              Expanded(
+                child: _ProviderTile(
+                  provider: provider,
+                  onTap: () => onConnect(provider),
+                ),
+              ),
+              if (provider != AccountProvider.values.last)
+                const SizedBox(width: 10),
+            ],
+          ],
+        ),
+        if (!configReady)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              'Login setup is still arriving — tap a provider to retry.',
+              style: TextStyle(color: secondaryText, fontSize: 11.5),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -728,23 +578,21 @@ class _ProviderTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primaryText =
+        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     final Color secondaryText =
         isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
     return Material(
-      color: provider.color.withValues(alpha: isDark ? 0.14 : 0.10),
+      color: isDark ? const Color(0xFF141416) : const Color(0xFFF4F4F6),
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: provider.color.withValues(alpha: 0.35)),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           child: Row(
             children: <Widget>[
-              ProviderMark(provider: provider, size: 32),
+              ProviderMark(provider: provider, size: 28),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -756,11 +604,9 @@ class _ProviderTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: isDark
-                            ? AppTheme.textPrimaryDark
-                            : AppTheme.textPrimaryLight,
+                        color: primaryText,
                         fontSize: 13,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -769,7 +615,6 @@ class _ProviderTile extends StatelessWidget {
                       style: TextStyle(
                         color: secondaryText,
                         fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -817,9 +662,8 @@ class _ProviderSheet extends StatelessWidget {
         margin: const EdgeInsets.all(10),
         padding: const EdgeInsets.fromLTRB(22, 12, 22, 20),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141419) : Colors.white,
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          color: isDark ? const Color(0xFF141416) : Colors.white,
+          borderRadius: BorderRadius.circular(24),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -860,10 +704,10 @@ class _ProviderSheet extends StatelessWidget {
               height: 48,
               child: FilledButton(
                 style: FilledButton.styleFrom(
-                  backgroundColor: provider.color,
-                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(24),
                   ),
                 ),
                 onPressed: () => Navigator.of(context).pop(true),
@@ -901,7 +745,7 @@ class _ProviderSheet extends StatelessWidget {
                   child: Text(
                     'Sign up',
                     style: TextStyle(
-                      color: provider.color,
+                      color: primaryText,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                     ),

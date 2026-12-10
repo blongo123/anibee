@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_chrome.dart';
+import '../models.dart';
 import '../services/app_services.dart';
 import '../services/backup_service.dart';
 import '../services/oauth_service.dart';
@@ -16,6 +17,7 @@ import '../services/provider_config.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/account_card.dart';
+import '../widgets/fast_image.dart';
 import '../widgets/oauth_webview.dart';
 import '../widgets/page_route.dart';
 import '../widgets/premium_picker.dart';
@@ -80,7 +82,7 @@ class SettingsScreen extends StatelessWidget {
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
+      padding: const EdgeInsets.fromLTRB(20, 13, 20, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -88,15 +90,15 @@ class SettingsScreen extends StatelessWidget {
             title,
             style: TextStyle(
               color: primaryText,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
             ),
           ),
           if (subtitle != null) ...<Widget>[
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
               subtitle,
-              style: TextStyle(color: secondaryText, fontSize: 12),
+              style: TextStyle(color: secondaryText, fontSize: 12.5),
             ),
           ],
           const SizedBox(height: 10),
@@ -116,6 +118,36 @@ class SettingsScreen extends StatelessWidget {
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
     final Color accent = Theme.of(context).colorScheme.primary;
+
+    // 0.2.4: the numbers animetsu puts under the profile — minutes
+    // watched, episodes watched, titles started. All three come from
+    // the real watch history on this device, never a guess.
+    final int watchedMinutes = store.watchHistory.fold<int>(
+      0,
+      (int sum, WatchEntry e) => sum + e.positionSeconds.round(),
+    ) ~/
+        60;
+    final int watchedEpisodes = store.watchHistory.length;
+    final int watchedTitles = store.watchHistory
+        .map((WatchEntry e) => e.animeId)
+        .toSet()
+        .length;
+
+    final List<_StripItem> historyItems = <_StripItem>[
+      for (final WatchEntry e in store.watchHistory.take(10))
+        _StripItem(
+          title: e.title,
+          note: 'EP ${e.episode}',
+          posterUrl: e.posterUrl,
+        ),
+    ];
+
+    final List<_StripItem> watchlistItems = <_StripItem>[
+      for (final Anime a in store.syncedAnimeList
+          .where((Anime a) => store.listStatus.containsKey(a.id))
+          .take(10))
+        _StripItem(title: a.title, posterUrl: a.posterUrl),
+    ];
 
     Widget pillRow(List<Widget> pills) =>
         Wrap(spacing: 6, runSpacing: 6, children: pills);
@@ -177,9 +209,12 @@ class SettingsScreen extends StatelessWidget {
       builder: (BuildContext context, Widget? _) {
         return Stack(
           children: <Widget>[
-            // 0.2.61: a clean, quiet background (see SettingsBackground)
-            // — no poster collage behind the cards.
-            const SettingsBackground(),
+            // 0.2.4: animetsu's pages are flat black — no gradient, no
+            // glass sheet behind the list.
+            if (isDark)
+              const ColoredBox(color: Color(0xFF000000))
+            else
+              const SettingsBackground(),
             SafeArea(
               bottom: false,
               child: ListView(
@@ -189,8 +224,11 @@ class SettingsScreen extends StatelessWidget {
                   // 0.2.61: Settings has its own header with a way back
                   // to Home, because it is the one page without the
                   // navigation pill.
+                  // 0.2.4: animetsu's page top — a back arrow and the
+                  // page name, nothing else. The profile block below is
+                  // the title of this page.
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 16, 2),
+                    padding: const EdgeInsets.fromLTRB(6, 6, 20, 2),
                     child: Row(
                       children: <Widget>[
                         IconButton(
@@ -204,12 +242,12 @@ class SettingsScreen extends StatelessWidget {
                         ),
                         const SizedBox(width: 2),
                         Text(
-                          'Settings',
+                          'You',
                           style: TextStyle(
                             color: primaryText,
-                            fontSize: 25,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.7,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
                           ),
                         ),
                       ],
@@ -265,6 +303,48 @@ class SettingsScreen extends StatelessWidget {
                         ),
                       );
                     },
+                  ),
+                  // 0.2.4: animetsu's three numbers, then History and
+                  // Watchlist — the real ones, with their own posters.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 0),
+                    child: Row(
+                      children: <Widget>[
+                        _Stat(
+                          value: '$watchedMinutes+',
+                          label: 'Minutes\nWatched',
+                        ),
+                        _Stat(
+                          value: '$watchedEpisodes',
+                          label: 'Episode\nWatched',
+                        ),
+                        _Stat(value: '$watchedTitles', label: 'Total\nAnime'),
+                      ],
+                    ),
+                  ),
+                  _PosterStrip(
+                    title: 'History',
+                    items: historyItems,
+                    emptyText: "Nothing's here yet",
+                    onViewAll: () => AppChrome.instance.selectTab(0),
+                  ),
+                  _PosterStrip(
+                    title: 'Watchlist',
+                    items: watchlistItems,
+                    emptyText: "Nothing's here yet",
+                    onViewAll: () => AppChrome.instance.selectTab(2),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 30, 20, 0),
+                    child: Text(
+                      'Settings',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
                   ),
                   SettingsSection(
                     title: 'ACCOUNT',
@@ -1223,32 +1303,31 @@ class _NavStylePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = Theme.of(context).colorScheme.primary;
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    // animetsu's choice pill: the active one is white with black text,
+    // the others sit quiet on dark grey. No accent colour is used here
+    // so the page stays black, white and grey.
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(20),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: selected
-              ? accent
-              : (isDark ? const Color(0xFF2A2A38) : const Color(0xFFE8E8EF)),
-          borderRadius: BorderRadius.circular(8),
-          border: selected
-              ? null
-              : Border.all(color: Colors.white.withValues(alpha: 0.14)),
+              ? (isDark ? Colors.white : Colors.black)
+              : (isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEDEDF0)),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Text(
           label,
           style: TextStyle(
             color: selected
-                ? Colors.white
+                ? (isDark ? Colors.black : Colors.white)
                 : (isDark
                       ? AppTheme.textSecondaryDark
                       : AppTheme.textSecondaryLight),
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -1294,21 +1373,26 @@ class _DebridTile extends StatelessWidget {
           ? 'Key saved • not verified — tap to retry'
           : 'Not connected • Tap to add API key',
       trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
         decoration: BoxDecoration(
           color: verified
-              ? AppTheme.success.withValues(alpha: 0.15)
-              : Theme.of(context).colorScheme.primary.withValues(alpha: 0.16),
-          borderRadius: BorderRadius.circular(8),
+              ? Colors.white.withValues(alpha: 0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: verified
+              ? null
+              : Border.all(color: Colors.white.withValues(alpha: 0.18)),
         ),
         child: Text(
           verified ? 'Connected' : 'Add key',
           style: TextStyle(
             color: verified
-                ? AppTheme.success
-                : Theme.of(context).colorScheme.primary,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
+                ? (isDark ? Colors.white : Colors.black)
+                : (isDark
+                      ? AppTheme.textSecondaryDark
+                      : AppTheme.textSecondaryLight),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -1372,7 +1456,6 @@ class _SettingsFooterState extends State<SettingsFooter> {
     final Color secondary = isDark
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
-    final Color accent = Theme.of(context).colorScheme.primary;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 32, 16, 0),
       child: Column(
@@ -1413,12 +1496,225 @@ class _SettingsFooterState extends State<SettingsFooter> {
               child: Text(
                 'github.com/sezkc16',
                 style: TextStyle(
-                  color: accent,
+                  color: secondary,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   decoration: TextDecoration.underline,
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One of animetsu's three numbers: the value at full white, the label
+/// small and grey under it.
+class _Stat extends StatelessWidget {
+  const _Stat({required this.value, required this.label});
+
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return Expanded(
+      child: Column(
+        children: <Widget>[
+          Text(
+            value,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: isDark
+                  ? AppTheme.textPrimaryDark
+                  : AppTheme.textPrimaryLight,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: isDark
+                  ? AppTheme.textSecondaryDark
+                  : AppTheme.textSecondaryLight,
+              fontSize: 11.5,
+              height: 1.25,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One poster in a strip: the real cover, the title under it, and an
+/// optional note ("EP 3").
+class _StripItem {
+  const _StripItem({required this.title, this.note, this.posterUrl});
+
+  final String title;
+  final String? note;
+  final String? posterUrl;
+}
+
+/// animetsu's History / Watchlist block: the title with a quiet
+/// "View all" pill on the right, then the posters, or the centred grey
+/// line when there is nothing yet.
+class _PosterStrip extends StatelessWidget {
+  const _PosterStrip({
+    required this.title,
+    required this.items,
+    required this.emptyText,
+    required this.onViewAll,
+  });
+
+  final String title;
+  final List<_StripItem> items;
+  final String emptyText;
+  final VoidCallback onViewAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primaryText = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 30, 16, 0),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Material(
+                color: isDark
+                    ? const Color(0xFF1C1C1F)
+                    : const Color(0xFFEDEDF0),
+                borderRadius: BorderRadius.circular(20),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: onViewAll,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      'View all',
+                      style: TextStyle(
+                        color: secondaryText,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 44, 20, 26),
+            child: Center(
+              child: Text(
+                emptyText,
+                style: TextStyle(color: secondaryText, fontSize: 13.5),
+              ),
+            ),
+          )
+        else
+          SizedBox(
+            height: 196,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+              itemCount: items.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (BuildContext context, int index) =>
+                  _StripPoster(item: items[index]),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _StripPoster extends StatelessWidget {
+  const _StripPoster({required this.item});
+
+  final _StripItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color secondaryText = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    final String? url = item.posterUrl;
+    final Widget fallback = ColoredBox(
+      color: isDark ? const Color(0xFF1C1C1F) : const Color(0xFFE6E6EA),
+      child: Center(
+        child: Icon(
+          Icons.movie_creation_outlined,
+          size: 22,
+          color: secondaryText.withValues(alpha: 0.6),
+        ),
+      ),
+    );
+    return SizedBox(
+      width: 112,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 112,
+              height: 156,
+              child: url == null || url.isEmpty
+                  ? fallback
+                  : FastImage(
+                      url,
+                      fit: BoxFit.cover,
+                      cacheWidth: 300,
+                      errorWidget: fallback,
+                    ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            item.note == null ? item.title : '${item.note} · ${item.title}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: secondaryText,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],

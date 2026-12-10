@@ -154,6 +154,10 @@ class _WatchScreenState extends State<WatchScreen> {
   String _server = 'Miruro';
   bool _endCard = false;
 
+  /// 0.2.4: the orange server hint under the action row was closed for
+  /// this visit (animetsu's hint has the same X).
+  bool _hintDismissed = false;
+
   /// 0.2.55: how far the finger has dragged down on the video (the
   /// "close this page" gesture).
   double _videoDragDy = 0;
@@ -865,6 +869,7 @@ class _WatchScreenState extends State<WatchScreen> {
                         _buildSeriesRow(primaryText),
                         const SizedBox(height: 14),
                         _buildActionRow(isDark, primaryText),
+                        if (!_hintDismissed) _buildServerHint(isDark),
                         if (widget.episodeComments)
                           _buildComments(isDark, primaryText),
                         const SizedBox(height: 16),
@@ -924,6 +929,7 @@ class _WatchScreenState extends State<WatchScreen> {
               _buildSeriesRow(primaryText),
               const SizedBox(height: 14),
               _buildActionRow(isDark, primaryText),
+              if (!_hintDismissed) _buildServerHint(isDark),
               if (widget.episodeComments) _buildComments(isDark, primaryText),
             ],
           ),
@@ -1532,11 +1538,10 @@ class _WatchScreenState extends State<WatchScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          _Pill(
-            icon: Icons.play_arrow_rounded,
-            label: 'Watching',
-            onTap: () => unawaited(_openFullscreen()),
-          ),
+          // 0.2.4: animetsu's white "Add to List" pill sits exactly here
+          // (it replaced the old "Watching" pill — the video is right
+          // above, so a play button there was a second way to do nothing).
+          _AddToListPill(store: widget.store, anime: widget.anime),
         ],
         ),
       ),
@@ -1558,7 +1563,7 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 
   Widget _buildActionRow(bool isDark, Color primaryText) {
-    final Color chip = isDark ? AppTheme.cardDark2 : AppTheme.cardLight;
+    final Color chip = isDark ? _kSurface : const Color(0xFFEFEFF4);
     final int rating = _viewer.ratingFor(_animeKey);
     final bool downloading =
         widget.store.downloadStatus['${widget.anime.id}:${_episode.number}'] ==
@@ -1607,7 +1612,6 @@ class _WatchScreenState extends State<WatchScreen> {
           _Pill(
             icon: Icons.mic_none_rounded,
             label: _subDub,
-            filled: true,
             onTap: () async {
               setState(() {
                 _subDub = _subDub == 'Dub' ? 'Sub' : 'Dub';
@@ -1646,6 +1650,51 @@ class _WatchScreenState extends State<WatchScreen> {
     );
   }
 
+  /// 0.2.4: animetsu's orange hint under the action row. It is the one
+  /// line that tells a person what the "Server" pill is for, and its X
+  /// closes it (animetsu's card has the same X).
+  Widget _buildServerHint(bool isDark) {
+    const Color orange = Color(0xFFF0A33A);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+        decoration: BoxDecoration(
+          color: orange.withValues(alpha: isDark ? 0.10 : 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: orange.withValues(alpha: 0.55)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Icon(Icons.info_outline_rounded, size: 20, color: orange),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                "If the current server doesn't work, feel free to try the "
+                'other available servers.',
+                style: TextStyle(
+                  color: orange,
+                  fontSize: 13,
+                  height: 1.35,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => setState(() => _hintDismissed = true),
+              child: const Padding(
+                padding: EdgeInsets.all(6),
+                child: Icon(Icons.close_rounded, size: 18, color: orange),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Episode? _nextEpisode() {
     for (final Episode e in widget.episodes) {
       if (e.number == _episode.number + 1) return e;
@@ -1659,8 +1708,8 @@ class _WatchScreenState extends State<WatchScreen> {
       child: Container(
         padding: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
-          color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-          borderRadius: BorderRadius.circular(16),
+          color: isDark ? _kSurface : AppTheme.cardLight,
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1701,7 +1750,7 @@ class _WatchScreenState extends State<WatchScreen> {
               decoration: BoxDecoration(
                 color: selected
                     ? (isDark ? Colors.white : AppTheme.textPrimaryLight)
-                    : (isDark ? AppTheme.cardDark2 : AppTheme.cardLight),
+                    : (isDark ? _kSurface : AppTheme.cardLight),
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
@@ -1742,48 +1791,41 @@ class _WatchScreenState extends State<WatchScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: <Widget>[
+              // 0.2.4: animetsu's count pill — a flat grey block, not a
+              // white card, with the two square controls on the right.
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
+                  horizontal: 14,
+                  vertical: 9,
                 ),
                 decoration: BoxDecoration(
-                  color: isDark ? AppTheme.cardDark : AppTheme.cardLight,
-                  borderRadius: BorderRadius.circular(10),
+                  color: isDark ? _kSurface : AppTheme.cardLight,
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   '${widget.episodes.length} Episodes',
                   style: TextStyle(
-                    color: primaryText,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                    color: secondary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ),
               const Spacer(),
-              IconButton(
+              _SquareButton(
+                icon: Icons.refresh_rounded,
                 tooltip: 'Retry episode',
-                onPressed: () {
+                onTap: () {
                   setState(() => _stream = null);
                   unawaited(_openInline());
                 },
-                icon: Icon(
-                  Icons.refresh_rounded,
-                  size: 20,
-                  color: secondary,
-                ),
               ),
-              IconButton(
+              const SizedBox(width: 8),
+              _SquareButton(
+                icon: Icons.swap_vert_rounded,
                 tooltip: _ascending ? 'Newest first' : 'Oldest first',
-                onPressed: () => setState(() => _ascending = !_ascending),
-                icon: Transform.rotate(
-                  angle: _ascending ? 0 : 3.14159,
-                  child: Icon(
-                    Icons.swap_vert_rounded,
-                    size: 20,
-                    color: secondary,
-                  ),
-                ),
+                rotate: !_ascending,
+                onTap: () => setState(() => _ascending = !_ascending),
               ),
             ],
           ),
@@ -1924,25 +1966,19 @@ class _Pill extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.filled = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
 
-  /// White, like the selected "Dub" pill in the reference.
-  final bool filled;
-
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color bg = filled
-        ? Colors.white
-        : (isDark ? AppTheme.cardDark2 : AppTheme.cardLight);
-    final Color fg = filled
-        ? Colors.black
-        : (isDark ? Colors.white : AppTheme.textPrimaryLight);
+    // 0.2.4: one flat animetsu pill — no filled variant, no frosted
+    // white chip; the only white control on the page is "Add to List".
+    final Color bg = isDark ? _kSurface : const Color(0xFFEFEFF4);
+    final Color fg = isDark ? Colors.white : AppTheme.textPrimaryLight;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(23),
@@ -2015,6 +2051,112 @@ class _IconAction extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// animetsu surfaces (0.2.4): the flat near-black grey it paints every
+/// pill, chip and small control with. Not a frosted card — one colour.
+const Color _kSurface = Color(0xFF1C1C1F);
+
+/// 0.2.4: the white "Add to List" pill under the video. In My List it
+/// fills with the flat dark surface and shows a check, so the state is
+/// readable at a glance; tapping flips it either way.
+class _AddToListPill extends StatelessWidget {
+  const _AddToListPill({required this.store, required this.anime});
+
+  final SettingsStore store;
+  final Anime anime;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (BuildContext context, Widget? _) {
+        final bool saved = store.isSaved(anime);
+        final Color bg = saved
+            ? (isDark ? _kSurface : const Color(0xFFE6E6EB))
+            : Colors.white;
+        final Color fg = saved
+            ? (isDark ? Colors.white : AppTheme.textPrimaryLight)
+            : Colors.black;
+        return Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(21),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(21),
+            onTap: () => unawaited(store.toggleSaved(anime)),
+            child: SizedBox(
+              height: 40,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      saved ? 'In My List' : 'Add to List',
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (saved) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Icon(Icons.check_rounded, size: 16, color: fg),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 0.2.4: one flat square control (the refresh and sort buttons beside
+/// the "N Episodes" pill), the animetsu shape: 38 pt, radius 10.
+class _SquareButton extends StatelessWidget {
+  const _SquareButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.rotate = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool rotate;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: isDark ? _kSurface : const Color(0xFFEDEDF2),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Transform.rotate(
+            angle: rotate ? 3.14159 : 0,
+            child: Icon(
+              icon,
+              size: 19,
+              color: isDark ? Colors.white : AppTheme.textPrimaryLight,
+            ),
+          ),
         ),
       ),
     );

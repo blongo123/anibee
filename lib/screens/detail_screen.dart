@@ -26,7 +26,16 @@ import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
 import '../player/mini_player.dart';
 import '../widgets/ui_kit.dart';
+import 'search_screen.dart';
 import 'watch_screen.dart';
+
+/// animetsu's dark surfaces: near-black page, one grey card tone, one
+/// green for "airing". Local on purpose — the rest of the app keeps its
+/// accent colour, this page is deliberately neutral.
+const Color _kSurface = Color(0xFF1C1C1F);
+const Color _kSurfaceLight = Color(0xFFF1F1F4);
+const Color _kMuted = Color(0xFF9A9AA2);
+const Color _kGreen = Color(0xFF4ADE80);
 
 /// Detail screen.
 /// Layout: banner -> title -> My List -> synopsis -> server row
@@ -1026,6 +1035,8 @@ class _DetailScreenState extends State<DetailScreen> {
 
   String _typeText() {
     final String label = formatLabel(_details?.format ?? '');
+    // animetsu prints "TV Show", not "TV".
+    if (label == 'TV') return 'TV Show';
     if (label.isNotEmpty) return label;
     return _anime.episodeCount == 1 ? 'Movie' : 'TV Show';
   }
@@ -1036,13 +1047,12 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   String _seasonText() {
+    // animetsu's middle chip is the season alone ("Fall"); the year has
+    // its own chip beside it.
     final String season = _details?.season ?? '';
-    final int year = (_details?.seasonYear ?? 0) > 0
-        ? _details!.seasonYear
-        : _anime.year;
-    if (season.isEmpty && year <= 0) return '';
-    return <String>[if (season.isNotEmpty) season, if (year > 0) '$year']
-        .join(' ');
+    if (season.isEmpty) return '';
+    final String lower = season.toLowerCase();
+    return lower[0].toUpperCase() + lower.substring(1);
   }
 
   String _yearText() {
@@ -1428,6 +1438,50 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  /// animetsu's search, one tap from the page: the same Search screen the
+  /// Browse tab opens, and any result it opens becomes another page on
+  /// top of this one.
+  void _openSearch() {
+    Navigator.of(context).push(
+      SmoothPageRoute<void>(
+        builder: (BuildContext _) => SearchScreen(
+          anilist: widget.services.anilist,
+          store: _store,
+          onOpenAnime: (Anime anime) {
+            Navigator.of(context).push(
+              SmoothPageRoute<void>(
+                builder: (BuildContext _) => DetailScreen(
+                  anime: anime,
+                  store: _store,
+                  services: widget.services,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Green while it is airing, grey when it is done — animetsu's status
+  /// pill colours.
+  Color _statusTint(String status, {required bool isDark}) {
+    switch (status.toUpperCase()) {
+      case 'RELEASING':
+        return _kGreen;
+      case 'NOT_YET_RELEASED':
+        return const Color(0xFF7CC4FF);
+      case 'CANCELLED':
+        return const Color(0xFFF87171);
+      case 'HIATUS':
+        return const Color(0xFFFBBF24);
+      case 'FINISHED':
+        return _kMuted;
+      default:
+        return isDark ? _kMuted : const Color(0xFF6B6B75);
+    }
+  }
+
   /// Banner + poster + title + chips + synopsis + actions + My List.
   Widget _buildHead(
     BuildContext context,
@@ -1435,6 +1489,7 @@ class _DetailScreenState extends State<DetailScreen> {
     required bool saved,
   }) {
     final UiColors c = UiColors.of(context);
+    final Color surface = c.isDark ? _kSurface : _kSurfaceLight;
     final List<String> chips = <String>[
       _typeText(),
       _seasonText(),
@@ -1442,24 +1497,49 @@ class _DetailScreenState extends State<DetailScreen> {
     ].where((String s) => s.isNotEmpty).toList();
     final String status = statusLabel(_details?.status ?? '');
     final String? banner = _details?.bannerUrl ?? _anime.posterUrl;
-    final double bannerHeight = isWideScreen(context) ? 260 : 190;
+    final double bannerHeight = isWideScreen(context) ? 280 : 210;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        // animetsu's top bar: back on the left, bell and search on the
+        // right, no frosted chrome.
         SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+            padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
             child: Row(
               children: <Widget>[
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),
+                  tooltip: 'Back',
                   icon: Icon(
                     Icons.arrow_back_ios_new_rounded,
-                    size: 19,
+                    size: 20,
                     color: c.primary,
                   ),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Notifications',
+                  onPressed: () {
+                    // 0.2.9: an empty state is not a warning.
+                    TopNotification.show(
+                      context,
+                      'No notifications yet',
+                      neutral: true,
+                    );
+                  },
+                  icon: Icon(
+                    Icons.notifications_none_rounded,
+                    size: 23,
+                    color: c.primary,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Search',
+                  onPressed: _openSearch,
+                  icon: Icon(Icons.search_rounded, size: 24, color: c.primary),
                 ),
               ],
             ),
@@ -1469,11 +1549,11 @@ class _DetailScreenState extends State<DetailScreen> {
         // head for people who want a tighter page.
         if (_viewer.options.banner)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SizedBox(
               height: bannerHeight,
               width: double.infinity,
-              child: NetImage(url: banner, radius: 18),
+              child: NetImage(url: banner, radius: 16),
             ),
           ),
         Padding(
@@ -1485,22 +1565,19 @@ class _DetailScreenState extends State<DetailScreen> {
               // the reference page does it: transformed, not laid out,
               // so the row below keeps its natural height.
               Transform.translate(
-                offset: const Offset(0, -34),
+                offset: const Offset(0, -30),
                 child: Container(
-                  width: 96,
-                  height: 136,
+                  width: 100,
+                  height: 150,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: c.isDark
                           ? Colors.white.withValues(alpha: 0.10)
                           : Colors.black.withValues(alpha: 0.08),
                     ),
                   ),
-                  child: NetImage(
-                    url: _anime.posterUrl,
-                    radius: 13,
-                  ),
+                  child: NetImage(url: _anime.posterUrl, radius: 11),
                 ),
               ),
               const SizedBox(width: 14),
@@ -1517,16 +1594,22 @@ class _DetailScreenState extends State<DetailScreen> {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: c.chip,
-                            borderRadius: BorderRadius.circular(7),
+                            color: _statusTint(
+                              _details?.status ?? '',
+                              isDark: c.isDark,
+                            ).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             status.toUpperCase(),
                             style: TextStyle(
-                              color: c.primary,
-                              fontSize: 10.5,
+                              color: _statusTint(
+                                _details?.status ?? '',
+                                isDark: c.isDark,
+                              ),
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
+                              letterSpacing: 0.7,
                             ),
                           ),
                         ),
@@ -1555,7 +1638,7 @@ class _DetailScreenState extends State<DetailScreen> {
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: accent.withValues(alpha: 0.18),
+                                  color: surface,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
@@ -1563,9 +1646,9 @@ class _DetailScreenState extends State<DetailScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: accent,
+                                    color: c.secondary,
                                     fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
@@ -1584,7 +1667,8 @@ class _DetailScreenState extends State<DetailScreen> {
           child: _SynopsisBlock(
             text: _anime.synopsis,
             color: c.primary,
-            collapsedLines: 3,
+            collapsedLines: 4,
+            fontSize: 15,
           ),
         ),
         // The action row scrolls sideways instead of overflowing: the
@@ -1678,18 +1762,18 @@ class _DetailScreenState extends State<DetailScreen> {
                 vertical: 12,
               ),
               decoration: BoxDecoration(
-                color: c.card,
+                color: surface,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
                 children: <Widget>[
-                  Icon(Icons.bookmark_rounded, color: accent, size: 19),
+                  Icon(Icons.bookmark_rounded, color: c.primary, size: 18),
                   const SizedBox(width: 10),
                   Text(
                     'My List',
                     style: TextStyle(
                       color: c.primary,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       fontSize: 14,
                     ),
                   ),
@@ -2349,10 +2433,14 @@ class _SynopsisBlock extends StatefulWidget {
     required this.text,
     required this.color,
     this.collapsedLines = 5,
+    this.fontSize = 14,
   });
 
   final String text;
   final Color color;
+
+  /// 15 under the animetsu head, 14 inside the tabs.
+  final double fontSize;
 
   /// Lines shown before the "..." (3 under the 0.2.37 head, 5 when
   /// the block is used inside a tab).
@@ -2369,7 +2457,7 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
   Widget build(BuildContext context) {
     final TextStyle style = TextStyle(
       color: widget.color,
-      fontSize: 14,
+      fontSize: widget.fontSize,
       height: 1.5,
     );
     if (widget.text.trim().isEmpty) return const SizedBox.shrink();

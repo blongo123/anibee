@@ -8,6 +8,10 @@ import 'fast_image.dart';
 import 'poster.dart';
 import 'reicon_icon.dart';
 
+/// 0.2.4: animetsu's episode card shape — a flat dark tile with a 14 pt
+/// corner, not the 20 pt lifted card the app drew before.
+const double _kCardRadius = 14;
+
 /// One Miruro-style episode card — the Detail screen's card, shared
 /// with the in-player episode chooser (0.2.11).
 ///
@@ -45,7 +49,7 @@ class EpisodeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color card = isDark ? AppTheme.cardDark : AppTheme.cardLight;
+    final Color card = isDark ? const Color(0xFF232326) : AppTheme.cardLight;
     final Color primaryText = isDark
         ? AppTheme.textPrimaryDark
         : AppTheme.textPrimaryLight;
@@ -66,15 +70,15 @@ class EpisodeCard extends StatelessWidget {
       // without redrawing its pictures.
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+        borderRadius: BorderRadius.circular(_kCardRadius),
         child: Container(
           decoration: BoxDecoration(
             color: card,
-            borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+            borderRadius: BorderRadius.circular(_kCardRadius),
             border: selected ? Border.all(color: accent, width: 1.5) : null,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+            borderRadius: BorderRadius.circular(_kCardRadius),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -83,15 +87,15 @@ class EpisodeCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     SizedBox(
-                      width: 104,
-                      height: 82,
+                      width: 110,
+                      height: 80,
                       child: Stack(
                         children: <Widget>[
                           ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(10),
                             child: SizedBox(
-                              width: 104,
-                              height: 82,
+                              width: 110,
+                              height: 80,
                               // 0.2.9: per-episode thumbnail from
                               // AniList streamingEpisodes. The
                               // poster stays underneath — while the
@@ -127,8 +131,8 @@ class EpisodeCard extends StatelessWidget {
                                 vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.65),
-                                borderRadius: BorderRadius.circular(12),
+                                color: Colors.black.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 'EP ${episode.number}',
@@ -174,8 +178,7 @@ class EpisodeCard extends StatelessWidget {
                               style: TextStyle(
                                 color: primaryText,
                                 fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.1,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             // 0.2.31: no fake synopsis — when Kitsu has
@@ -188,7 +191,7 @@ class EpisodeCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: secondaryText,
-                                  fontSize: 12,
+                                  fontSize: 12.5,
                                   height: 1.35,
                                 ),
                               ),

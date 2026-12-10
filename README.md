@@ -3,8 +3,38 @@
 Personal iOS-only anime app. Miruro-linked, AniList-powered. Not for
 distribution — built for one user, sideloaded with ESign.
 
-Current build: whatever `version:` says in `pubspec.yaml` (0.2.69 as of
-this writing); the release tag matches the version, e.g. `v0.2.69`.
+Current build: whatever `version:` says in `pubspec.yaml` (0.2.4 as of
+this writing); the release tag matches the version, e.g. `v0.2.4`. The
+iOS build number keeps counting up (`+74` here) so an install always
+replaces the old one.
+
+## What 0.2.4 changed
+
+animetsu's look now covers the whole app, not only Home. Version numbers
+restart at 0.2.4 by request; the build number is 74.
+
+- **The anime page** (tap any poster): back arrow with bell and search
+  over flat black, a wide banner artwork with rounded corners, then the
+  poster beside the status pill (green AIRING), the title, and the chips
+  "TV Show / Fall / 2026". Synopsis in white, then a white "Watch Now"
+  pill with round buttons for My List, share, AniList and MAL. The tabs
+  Overview / Episodes / Related / More like this are plain text with a
+  white underline.
+- **The episode page**: full-width artwork at the top, then the round
+  poster, the title and a white "Add to List" pill. Flat dark action
+  pills (like/dislike, Dub, Server, Download, share). An orange server
+  hint you can close. A flat Comments block. Episode tabs as pills, then
+  "N Episodes" with two square sort/retry buttons and episode cards that
+  look like animetsu's: small thumbnail with an "Ep N" badge, title and
+  grey description.
+- **The You tab**: a big round avatar with the name and "Sign in
+  required", three stats (minutes watched, episodes watched, total
+  anime), History and Watchlist blocks with "View all" pills and
+  "Nothing's here yet", then Settings.
+- **Settings**: flat black rows with hairline dividers instead of
+  frosted cards. Every option and toggle is unchanged.
+- No blue accent colour is used on these pages any more: white text,
+  grey secondary text, #1C1C1F surfaces.
 
 ## What 0.2.69 changed
 
