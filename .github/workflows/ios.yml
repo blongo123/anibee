@@ -15,11 +15,6 @@
 # upload is blocked.
 #
 # Trigger: every push to main, or manual Run workflow.
-#
-# 0.2.65: a manual run can name the Mac image it wants (`runner`).
-# macos-latest has repeatedly sat queued for 15 minutes and then been
-# cancelled without ever acquiring a machine; macos-15 is a separate
-# pool, so the same build can be asked for there instead.
 
 name: Build AniBee iOS (Unsigned IPA)
 
@@ -29,9 +24,9 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Mac image to build on (macos-15, macos-14, macos-latest)
+        description: 'Runner label (macos-latest, macos-15, macos-15-intel, macos-14, macos-13)'
         required: false
-        default: macos-latest
+        default: 'macos-latest'
 
 permissions:
   contents: write
@@ -43,7 +38,7 @@ jobs:
   ios:
     name: iOS Build (Unsigned)
     runs-on: ${{ github.event.inputs.runner || 'macos-latest' }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
