@@ -1,0 +1,49 @@
+# Applies the 0.2.9 patch to main, then tags v0.2.9.
+#
+# Runs from the rel-029 branch: a workflow_dispatch entry cannot be
+# triggered until it exists on the default branch, and pushing it to main
+# would build the old code first. The patch itself (xz, base64) lives in
+# apply-090.yml on this branch; this job downloads it, checks its sha256
+# and only then applies it. Both helper files are removed in the commit
+# that lands on main, so main stays clean.
+name: go 0.2.9
+
+on:
+  push:
+    branches: [rel-029]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply the verified patch, commit, tag
+        run: |
+          set -euo pipefail
+          curl -sSL https://raw.githubusercontent.com/blongo123/anibee/rel-029/.github/workflows/apply-090.yml -o /tmp/a.yml
+          python3 -c 'import base64,re;t=open("/tmp/a.yml").read();m=re.search(r"PATCH_B64: \|\n((?: +[A-Za-z0-9+/=]+\n)+)",t);open("/tmp/p290.xz","wb").write(base64.b64decode("".join(l.strip() for l in m.group(1).splitlines())))'
+          xz -t /tmp/p290.xz
+          echo "7b7776bb4caea113dc32ec6f64d1148b9606a04318337bee3c2ebefdc84f6e5c  /tmp/p290.xz" \
+            | sha256sum -c -
+          xz -dc /tmp/p290.xz > /tmp/p290.patch
+          git apply -p1 --verbose /tmp/p290.patch
+          grep -q '^version: 0.2.9+79$' pubspec.yaml
+          grep -q 'sub_bee_caption_290' lib/settings_store.dart
+          grep -q 'openRouteList' packages/anibee_airplay/ios/Classes/AnibeeAirplayPlugin.swift
+          grep -q 'Playing on your TV' lib/screens/full_player_screen.dart
+          grep -q 'subDelayMs = 0' lib/settings_store.dart
+          git config user.name "anibee-bot"
+          git config user.email "anibee-bot@users.noreply.github.com"
+          git add -A
+          git rm .github/workflows/apply-090.yml .github/workflows/go-029.yml
+          git commit -m "0.2.9: captions like the TV, one tap to the TV list, the TV keeps playing" \
+            -m "The caption look is the TV's own (white, bold, no box, thin edge, 20 pt) and the app's silent 200 ms caption delay is gone. The AirPlay button opens the system device list at once, so the next tap is the TV. While the TV plays the phone screen stays on, the player shows a Playing on <TV> card with Stop, and leaving a screen no longer ends the hand-off."
+          git tag -f v0.2.9
+          git push origin HEAD:main
+          git push origin -f v0.2.9
