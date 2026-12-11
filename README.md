@@ -11,6 +11,25 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.10 changed
+
+One request: the dub did not work on the TV.
+
+- **The TV plays the audio the phone is playing.** A hand-off carried
+  the caption language only, so the television chose its own audio: a
+  stream with both languages played the Japanese track while the phone
+  had the dub. The audio language (and the track's name) now travels
+  with the hand-off, the native player selects that track of an
+  `.audible` group, and the relay moves the `DEFAULT` flag of a
+  multi-audio HLS playlist to the dubbed rendition.
+- **A Sub → Dub switch keeps the TV.** The episode is re-resolved in the
+  new audio, so the hand-off session ends on purpose; when it was
+  playing on the TV, the new stream is sent back to the same TV instead
+  of leaving the picture on the phone.
+- **The audio track picker follows the TV.** Choosing an audio track in
+  the player's own panel while the TV has the picture sends that choice
+  to the television too.
+
 ## What 0.2.9 changed
 
 Three requests.

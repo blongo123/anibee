@@ -64,6 +64,38 @@ import 'cast_relay.dart';
 ///
 /// Everything degrades quietly: on a build without the native plugin
 /// every call returns false / no-ops.
+/// 0.2.10 — the audio the phone is playing, in the shape the TV needs.
+///
+/// A hand-off used to carry the caption language only, so the television
+/// chose its own audio track and a dub played in Japanese. [trackLanguage]
+/// and [trackTitle] are the app player's current audio track; when it
+/// names no language, the Sub/Dub choice decides (`en` for a dub,
+/// `ja` for a sub). Pure — unit-tested.
+({String language, String label}) airPlayAudioForTv({
+  required String? trackLanguage,
+  required String? trackTitle,
+  required String subDub,
+}) {
+  final String label = (trackTitle ?? '').trim();
+  String language = audioLanguageCode(trackLanguage ?? '');
+  if (language.isEmpty) language = _audioCodeInLabel(label);
+  if (language.isEmpty) language = subDub == 'Dub' ? 'en' : 'ja';
+  return (language: language, label: label);
+}
+
+/// The language a track title names, e.g. `English 5.1` → `en`. Empty
+/// when no word in [label] is a language. Pure — unit-tested.
+String _audioCodeInLabel(String label) {
+  final String whole = audioLanguageCode(label);
+  if (whole.isNotEmpty) return whole;
+  for (final String word in label.toLowerCase().split(RegExp('[^a-z]+'))) {
+    if (word.isEmpty) continue;
+    final String code = audioLanguageCode(word);
+    if (code.length == 2) return code;
+  }
+  return '';
+}
+
 class AirPlayService {
   AirPlayService() {
     _installHandler();
@@ -239,6 +271,8 @@ class AirPlayService {
     String subtitleLabel = 'English',
     int durationMs = 0,
     int subtitleDelayMs = 0,
+    String? audioLanguage,
+    String audioLabel = '',
   }) async {
     await _registerSubtitles(
       subtitleUrl: subtitleUrl,
@@ -248,6 +282,9 @@ class AirPlayService {
       durationMs: durationMs,
       subtitleDelayMs: subtitleDelayMs,
     );
+    // 0.2.10: a dual-audio stream must offer the phone's audio (the dub)
+    // to the TV as its default, not the source's own default.
+    _relay.setAudioLanguage(audioLanguage);
     final ({String url, Map<String, String> headers}) target =
         await _videoTarget(url, headers);
     try {
@@ -256,6 +293,9 @@ class AirPlayService {
         'headers': target.headers,
         if (language != null && language.isNotEmpty) 'language': language,
         if (positionMs > 0) 'positionMs': positionMs,
+        if (audioLanguage != null && audioLanguage.isNotEmpty)
+          'audioLanguage': audioLanguage,
+        if (audioLabel.isNotEmpty) 'audioLabel': audioLabel,
       });
     } on MissingPluginException {
       _supported = false;
@@ -275,6 +315,8 @@ class AirPlayService {
     String subtitleLabel = 'English',
     int durationMs = 0,
     int subtitleDelayMs = 0,
+    String? audioLanguage,
+    String audioLabel = '',
   }) async {
     await _registerSubtitles(
       subtitleUrl: subtitleUrl,
@@ -284,6 +326,7 @@ class AirPlayService {
       durationMs: durationMs,
       subtitleDelayMs: subtitleDelayMs,
     );
+    _relay.setAudioLanguage(audioLanguage);
     final ({String url, Map<String, String> headers}) target =
         await _videoTarget(url, headers);
     try {
@@ -293,6 +336,9 @@ class AirPlayService {
         'headers': target.headers,
         if (language != null && language.isNotEmpty) 'language': language,
         if (positionMs > 0) 'positionMs': positionMs,
+        if (audioLanguage != null && audioLanguage.isNotEmpty)
+          'audioLanguage': audioLanguage,
+        if (audioLabel.isNotEmpty) 'audioLabel': audioLabel,
       });
       return ok ?? false;
     } on MissingPluginException {

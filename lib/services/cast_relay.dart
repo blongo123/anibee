@@ -367,6 +367,102 @@ String castRelaySubtitleMediaLine(RelaySubtitle subtitle) {
       'URI="subs.m3u8"';
 }
 
+/// 0.2.10 — DUB ON THE TV.
+///
+/// A dual-audio stream lists its languages as `#EXT-X-MEDIA:TYPE=AUDIO`
+/// renditions in the master playlist, and iOS plays the one marked
+/// `DEFAULT=YES`. Several sources mark the Japanese track as the default
+/// even in a dub release, so the TV played Japanese while the phone's
+/// own player had the English track. This flips the default to the
+/// rendition that matches the audio the phone is playing. A master with
+/// no audio renditions — or no matching one — is served unchanged.
+/// Pure — unit-tested.
+String castRelayPreferAudioLang(String master, String language) {
+  final String wanted = audioLanguageCode(language);
+  if (wanted.isEmpty || !master.contains('TYPE=AUDIO')) return master;
+  final List<String> lines = master.replaceAll('\r\n', '\n').split('\n');
+  bool anyMatch = false;
+  for (final String line in lines) {
+    if (_isAudioRendition(line) && _audioRenditionMatches(line, wanted)) {
+      anyMatch = true;
+      break;
+    }
+  }
+  if (!anyMatch) return master;
+  for (int i = 0; i < lines.length; i++) {
+    final String line = lines[i];
+    if (!_isAudioRendition(line)) continue;
+    final bool wantedLine = _audioRenditionMatches(line, wanted);
+    String next = _setAttribute(line, 'DEFAULT', wantedLine ? 'YES' : 'NO');
+    next = _setAttribute(next, 'AUTOSELECT', wantedLine ? 'YES' : 'NO');
+    lines[i] = next;
+  }
+  return lines.join('\n');
+}
+
+/// True for an `#EXT-X-MEDIA` line that describes an AUDIO rendition.
+bool _isAudioRendition(String line) =>
+    line.startsWith('#EXT-X-MEDIA:') && line.contains('TYPE=AUDIO');
+
+/// True when the audio rendition on [line] is the one for [language]
+/// (an ISO 639-1 code such as `en`), by its `LANGUAGE` or its `NAME`.
+bool _audioRenditionMatches(String line, String language) {
+  final Match? lang = RegExp('LANGUAGE="([^"]*)"').firstMatch(line);
+  if (lang != null && audioLanguageCode(lang.group(1)!) == language) {
+    return true;
+  }
+  final Match? name = RegExp('NAME="([^"]*)"').firstMatch(line);
+  if (name != null) {
+    for (final String word in name.group(1)!.toLowerCase().split(
+      RegExp('[^a-z]+'),
+    )) {
+      if (word.isNotEmpty && audioLanguageCode(word) == language) return true;
+    }
+  }
+  return false;
+}
+
+/// `English`, `eng` or `en-GB` → `en`. Empty when the value names no
+/// language this app knows. Pure — unit-tested.
+String audioLanguageCode(String raw) {
+  const Map<String, String> aliases = <String, String>{
+    'eng': 'en',
+    'english': 'en',
+    'jpn': 'ja',
+    'japanese': 'ja',
+    'jp': 'ja',
+    'fra': 'fr',
+    'fre': 'fr',
+    'french': 'fr',
+    'spa': 'es',
+    'spanish': 'es',
+    'por': 'pt',
+    'portuguese': 'pt',
+    'deu': 'de',
+    'ger': 'de',
+    'german': 'de',
+  };
+  final String value = raw.trim().toLowerCase();
+  if (value.isEmpty) return '';
+  final String short = value.split(RegExp('[-_]')).first;
+  final String? mapped = aliases[short] ?? aliases[value];
+  if (mapped != null) return mapped;
+  return short.length == 2 ? short : '';
+}
+
+/// Set one `NAME=value` attribute of a playlist tag line, adding it when
+/// the line does not carry it yet. Pure — unit-tested.
+String _setAttribute(String line, String name, String value) {
+  final RegExp pattern = RegExp('(^|,)$name=[^,]*');
+  if (pattern.hasMatch(line)) {
+    return line.replaceFirstMapped(
+      pattern,
+      (Match m) => '${m.group(1)}$name=$value',
+    );
+  }
+  return '$line,$name=$value';
+}
+
 /// A one-variant master playlist for a source that is ITSELF a media
 /// playlist (0.2.66).
 ///
@@ -727,6 +823,22 @@ class CastRelay {
   /// track the TV shows as well (0 = no shift).
   int _subtitleDelayMs = 0;
 
+  /// 0.2.10: the language of the audio the phone is playing (`en` for a
+  /// dub). A stream that carries several audio renditions has its
+  /// DEFAULT flag moved to this one, so the TV plays the dub too.
+  String? _audioLanguage;
+
+  /// The audio language currently published — a test seam.
+  String? get audioLanguageForTest => _audioLanguage;
+
+  /// 0.2.10: tell the relay which audio the phone is playing, so a
+  /// dual-audio master playlist offers that one to the TV as the
+  /// default. Null / empty leaves every playlist untouched.
+  void setAudioLanguage(String? language) {
+    final String code = language == null ? '' : audioLanguageCode(language);
+    _audioLanguage = code.isEmpty ? null : code;
+  }
+
   /// The caption delay currently applied — a test seam.
   int get subtitleDelayForTest => _subtitleDelayMs;
 
@@ -1070,6 +1182,12 @@ class CastRelay {
       } else if (wrapMediaAsMaster) {
         rewritten = castRelayMediaMasterWithSubtitle(_subtitles.first);
       }
+    }
+    // 0.2.10: the dub the phone is playing becomes the TV's default
+    // audio, instead of whatever the source marked as default.
+    final String? audio = _audioLanguage;
+    if (audio != null && castRelayIsMasterPlaylist(rewritten)) {
+      rewritten = castRelayPreferAudioLang(rewritten, audio);
     }
     final List<int> bytes = utf8.encode(rewritten);
     response.statusCode = HttpStatus.ok;

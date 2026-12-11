@@ -479,6 +479,8 @@ class _WatchScreenState extends State<WatchScreen> {
     // Any pick — a new server, audio or debrid — means a new stream.
     // 0.2.67: and the same second it was at (the TV's, when it has the
     // picture) instead of 00:00.
+    // 0.2.10: a TV that has this page's picture gets the new stream back.
+    final bool wasOnTv = _tvPlaying;
     final Duration tvAt = await _tvPositionBeforeStop();
     final Duration here = tvAt > const Duration(seconds: 1)
         ? tvAt
@@ -492,6 +494,8 @@ class _WatchScreenState extends State<WatchScreen> {
     await widget.trailer.stop();
     if (!mounted) return;
     await _openInline(startAt: here);
+    // 0.2.10: the TV was playing — send the new audio to it.
+    if (wasOnTv && !_tvPlaying && mounted) unawaited(_pickTv());
   }
 
   Future<void> _toggleDownload(Episode episode) async {
@@ -1146,6 +1150,7 @@ class _WatchScreenState extends State<WatchScreen> {
     if (await _airplay.isActive()) {
       final ({String url, String label, String language})? sub =
           _activeSubtitleForTv(stream);
+      final ({String language, String label}) audio = _activeAudioForTv();
       final bool sent = await _airplay.play(
         url: stream.url,
         headers: stream.headers,
@@ -1156,6 +1161,9 @@ class _WatchScreenState extends State<WatchScreen> {
         durationMs: widget.trailer.player.state.duration.inMilliseconds,
         // 0.2.67: the TV gets the same Delay the phone's captions use.
         subtitleDelayMs: widget.store.subDelayMs,
+        // 0.2.10: the TV plays this page's audio (a dub stays a dub).
+        audioLanguage: audio.language,
+        audioLabel: audio.label,
       );
       if (!mounted) return;
       if (sent) return;
@@ -1216,6 +1224,7 @@ class _WatchScreenState extends State<WatchScreen> {
   }) async {
     final ({String url, String label, String language})? sub =
         _activeSubtitleForTv(stream);
+    final ({String language, String label}) audio = _activeAudioForTv();
     await _airplay.prepare(
       url: stream.url,
       headers: stream.headers,
@@ -1227,6 +1236,22 @@ class _WatchScreenState extends State<WatchScreen> {
       durationMs: widget.trailer.player.state.duration.inMilliseconds,
       // 0.2.67: the TV gets the same Delay the phone's captions use.
       subtitleDelayMs: widget.store.subDelayMs,
+      // 0.2.10: the TV plays this page's audio (a dub stays a dub).
+      audioLanguage: audio.language,
+      audioLabel: audio.label,
+    );
+  }
+
+  /// 0.2.10 — the audio this page is playing, for the TV. The hand-off
+  /// used to name the caption language only, so a dub reached the
+  /// television in Japanese. The player's own audio track decides; the
+  /// SUB / DUB choice is the fallback when that track names none.
+  ({String language, String label}) _activeAudioForTv() {
+    final AudioTrack track = widget.trailer.player.state.track.audio;
+    return airPlayAudioForTv(
+      trackLanguage: track.language,
+      trackTitle: track.title,
+      subDub: _subDub,
     );
   }
 
@@ -1353,6 +1378,9 @@ class _WatchScreenState extends State<WatchScreen> {
                               onTap: () async {
                                 Navigator.of(sheetContext).pop();
                                 if (lang == _subDub) return;
+                                // 0.2.10: a TV that is playing gets the
+                                // new audio back once the episode reloads.
+                                final bool wasOnTv = _tvPlaying;
                                 // 0.2.67: keep the exact second. While a
                                 // TV has the picture the phone's player
                                 // is paused, so the TV is asked first.
@@ -1370,6 +1398,9 @@ class _WatchScreenState extends State<WatchScreen> {
                                 await widget.trailer.stop();
                                 if (!mounted) return;
                                 await _openInline(startAt: here);
+                                if (wasOnTv && !_tvPlaying && mounted) {
+                                  unawaited(_pickTv());
+                                }
                               },
                             ),
                         ],

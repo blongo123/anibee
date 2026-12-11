@@ -38,6 +38,14 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private var preparedLanguage: String?
   private var preparedPositionMs: Int = 0
 
+  /// 0.2.10 — THE DUB PLAYED IN JAPANESE ON THE TV. A dual-audio stream
+  /// lists both languages and AVPlayer plays whichever the stream marks
+  /// as default, which on several sources is the Japanese track. These
+  /// carry the audio the PHONE is playing, so the same one is selected
+  /// on the television.
+  private var preparedAudioLanguage: String?
+  private var preparedAudioLabel: String = ""
+
   private var videoPlayer: AVPlayer?
   private var surface: UIView?
   private var playerLayer: AVPlayerLayer?
@@ -220,7 +228,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       url: url,
       headers: args["headers"] as? [String: String] ?? [:],
       language: args["language"] as? String,
-      positionMs: args["positionMs"] as? Int ?? 0
+      positionMs: args["positionMs"] as? Int ?? 0,
+      audioLanguage: args["audioLanguage"] as? String,
+      audioLabel: args["audioLabel"] as? String ?? ""
     )
     // A playback session that allows AirPlay, so the system route
     // picker actually offers TVs while the episode is playing.
@@ -259,7 +269,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       url: url,
       headers: args["headers"] as? [String: String] ?? [:],
       language: args["language"] as? String,
-      positionMs: args["positionMs"] as? Int ?? 0
+      positionMs: args["positionMs"] as? Int ?? 0,
+      audioLanguage: args["audioLanguage"] as? String,
+      audioLabel: args["audioLabel"] as? String ?? ""
     )
     // No TV route: nothing to hand over. The app shows its route
     // picker instead, and the hand-off starts the moment one is picked.
@@ -275,12 +287,16 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     url: URL,
     headers: [String: String],
     language: String?,
-    positionMs: Int
+    positionMs: Int,
+    audioLanguage: String? = nil,
+    audioLabel: String = ""
   ) {
     preparedURL = url
     preparedHeaders = headers
     preparedLanguage = language
     preparedPositionMs = max(0, positionMs)
+    preparedAudioLanguage = audioLanguage
+    preparedAudioLabel = audioLabel
     guard let current = videoPlayer,
           let asset = current.currentItem?.asset as? AVURLAsset else {
       return
@@ -289,7 +305,14 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // carry a token in the query string; a refreshed token is the
     // SAME video and must never tear the TV session down.
     let sameVideo = asset.url.host == url.host && asset.url.path == url.path
-    if sameVideo { return }
+    if sameVideo {
+      // 0.2.10: the SAME video can now arrive with a different audio
+      // (Sub → Dub inside one file) — move the TV to that track.
+      if startedOnTV, let item = current.currentItem {
+        reapplyAudioSelection(item: item)
+      }
+      return
+    }
     // 0.2.64 — THE END-OF-EPISODE BUG. The next episode arrives while
     // the TV owns the picture: replace the item on the SAME player.
     // Tearing the player down dropped external playback for a moment,
@@ -302,7 +325,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
         url: url,
         headers: headers,
         language: language,
-        positionMs: max(0, positionMs)
+        positionMs: max(0, positionMs),
+        audioLanguage: audioLanguage,
+        audioLabel: audioLabel
       )
       return
     }
@@ -367,7 +392,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     let item = makeItem(
       url: url,
       headers: preparedHeaders,
-      language: preparedLanguage
+      language: preparedLanguage,
+      audioLanguage: preparedAudioLanguage,
+      audioLabel: preparedAudioLabel
     )
 
     let newPlayer = AVPlayer(playerItem: item)
@@ -455,7 +482,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   private func makeItem(
     url: URL,
     headers: [String: String],
-    language: String?
+    language: String?,
+    audioLanguage: String? = nil,
+    audioLabel: String = ""
   ) -> AVPlayerItem {
     var options: [String: Any] = [:]
     if !headers.isEmpty {
@@ -470,6 +499,13 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // the TV when the phone's relay was a segment behind).
     item.preferredForwardBufferDuration = 0
     selectSubtitles(item: item, asset: asset, language: language)
+    // 0.2.10: the TV's audio follows the phone's (a dub stays a dub).
+    selectAudio(
+      item: item,
+      asset: asset,
+      language: audioLanguage ?? preparedAudioLanguage,
+      label: audioLabel.isEmpty ? preparedAudioLabel : audioLabel
+    )
     return item
   }
 
@@ -486,6 +522,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       if observed.status == .readyToPlay {
         DispatchQueue.main.async {
           self?.reapplySubtitleSelection(item: observed)
+          self?.reapplyAudioSelection(item: observed)
         }
         return
       }
@@ -562,7 +599,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     url: URL,
     headers: [String: String],
     language: String?,
-    positionMs: Int
+    positionMs: Int,
+    audioLanguage: String? = nil,
+    audioLabel: String = ""
   ) {
     guard let player = videoPlayer else { return }
     handOffTimeout?.cancel()
@@ -582,7 +621,13 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     endHold?.cancel()
     endHold = nil
     lastPositionMs = max(0, positionMs)
-    let item = makeItem(url: url, headers: headers, language: language)
+    let item = makeItem(
+      url: url,
+      headers: headers,
+      language: language,
+      audioLanguage: audioLanguage ?? preparedAudioLanguage,
+      audioLabel: audioLabel.isEmpty ? preparedAudioLabel : audioLabel
+    )
     observeItem(item)
     player.replaceCurrentItem(with: item)
     if positionMs > 0 {
@@ -621,6 +666,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       // showed none while the phone showed them.
       if let item = player.currentItem {
         reapplySubtitleSelection(item: item)
+        reapplyAudioSelection(item: item)
       }
     } else if startedOnTV {
       // 0.2.7: the item simply ENDED. iOS clears the external flag at
@@ -701,6 +747,12 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     let item = AVPlayerItem(asset: asset)
     item.preferredForwardBufferDuration = 0
     selectSubtitles(item: item, asset: asset, language: preparedLanguage)
+    selectAudio(
+      item: item,
+      asset: asset,
+      language: preparedAudioLanguage,
+      label: preparedAudioLabel
+    )
     player.replaceCurrentItem(with: item)
     statusObservation?.invalidate()
     statusObservation = item.observe(\.status, options: [.new]) {
@@ -888,6 +940,85 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     if let first = group.options.first {
       item.select(first, in: group)
     }
+  }
+
+  // MARK: - Audio (0.2.10)
+
+  /// Select the AUDIO track the phone is playing, the first time the
+  /// stream is loaded. `selectAudio` and `reapplyAudioSelection` are
+  /// the same job at two moments: the media selection groups exist only
+  /// after the item starts loading, so both are needed.
+  private func selectAudio(
+    item: AVPlayerItem,
+    asset: AVURLAsset,
+    language: String?,
+    label: String
+  ) {
+    asset.loadValuesAsynchronously(
+      forKeys: ["availableMediaCharacteristicsWithMediaSelectionOptions"]
+    ) {
+      DispatchQueue.main.async {
+        self.applyAudioSelection(item: item, language: language, label: label)
+      }
+    }
+  }
+
+  /// Select the phone's audio track once the item is READY. Without
+  /// this the television kept the source's own default audio — the dub
+  /// played in Japanese even though the phone had the English track.
+  private func reapplyAudioSelection(item: AVPlayerItem) {
+    applyAudioSelection(
+      item: item,
+      language: preparedAudioLanguage,
+      label: preparedAudioLabel
+    )
+  }
+
+  /// The real selection: the track whose language matches, else the one
+  /// whose name contains the label, else nothing (a stream with a single
+  /// audio track needs no choice).
+  private func applyAudioSelection(
+    item: AVPlayerItem,
+    language: String?,
+    label: String
+  ) {
+    guard
+      let asset = item.asset as? AVURLAsset,
+      let group = asset.mediaSelectionGroup(forMediaCharacteristic: .audible),
+      group.options.count > 1
+    else { return }
+    if let language = language, !language.isEmpty {
+      let matches = AVMediaSelectionGroup.mediaSelectionOptions(
+        from: group.options,
+        with: Locale(identifier: language)
+      )
+      if let option = matches.first {
+        selectIfNeeded(item: item, option: option, group: group)
+        return
+      }
+    }
+    let wanted = label.lowercased()
+    if !wanted.isEmpty,
+       let byName = group.options.first(where: {
+         $0.displayName.lowercased().contains(wanted)
+           || wanted.contains($0.displayName.lowercased())
+       }) {
+      selectIfNeeded(item: item, option: byName, group: group)
+    }
+  }
+
+  /// Select [option] unless it is already the one playing.
+  private func selectIfNeeded(
+    item: AVPlayerItem,
+    option: AVMediaSelectionOption,
+    group: AVMediaSelectionGroup
+  ) {
+    if item.currentMediaSelection.selectedMediaOption(in: group) == option {
+      return
+    }
+    item.select(option, in: group)
+    // The TV's player must keep playing through the track change.
+    videoPlayer?.play()
   }
 
   // MARK: - Route helpers

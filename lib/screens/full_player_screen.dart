@@ -1641,12 +1641,27 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
   }
 
+  /// 0.2.10 — the audio the phone is playing, for the TV. A dub used to
+  /// reach the television in Japanese: the hand-off carried the caption
+  /// language only, so the TV kept the stream's own default audio. The
+  /// app player's current audio track wins; the SUB / DUB choice is the
+  /// fallback when the track names no language.
+  ({String language, String label}) _activeAudioForTv() {
+    final AudioTrack track = _player.state.track.audio;
+    return airPlayAudioForTv(
+      trackLanguage: track.language,
+      trackTitle: track.title,
+      subDub: _audioLang,
+    );
+  }
+
   /// Register [stream] (plus the caption track on screen) for AirPlay.
   /// [positionMs] overrides the local player's position — a reload
   /// knows its start second before the player does (0.2.67).
   Future<void> _prepareAirPlay(ResolvedStream stream, {int? positionMs}) async {
     final ({String url, String label, String language})? sub =
         _activeSubtitleForTv();
+    final ({String language, String label}) audio = _activeAudioForTv();
     await _airplay.prepare(
       url: stream.url,
       headers: stream.headers,
@@ -1657,6 +1672,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       durationMs: _player.state.duration.inMilliseconds,
       // 0.2.67: the TV gets the same Delay the phone's captions use.
       subtitleDelayMs: _store.subDelayMs,
+      // 0.2.10: the TV plays the phone's audio (the dub, not Japanese).
+      audioLanguage: audio.language,
+      audioLabel: audio.label,
     );
   }
 
@@ -1727,6 +1745,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // "play on my TV" looked like "choose a TV again". A connected TV
     // now gets the picture straight away.
     if (await _airplay.isActive()) {
+      final ({String language, String label}) audio = _activeAudioForTv();
       final bool sent = await _airplay.play(
         url: stream.url,
         headers: stream.headers,
@@ -1736,6 +1755,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         subtitleLabel: sub?.label ?? 'English',
         durationMs: durationMs,
         subtitleDelayMs: _store.subDelayMs,
+        audioLanguage: audio.language,
+        audioLabel: audio.label,
       );
       if (!mounted) return;
       if (sent) {
@@ -1843,6 +1864,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // need opposite fixes.
     final String? note = _airplay.lastHandOffNote();
     _snack(note == null ? message : '$message $note');
+  }
+
+  /// 0.2.10 — the AUDIO track changed while a TV has the picture: send
+  /// the same choice to the television, so a Sub → Dub move in this
+  /// screen is not heard only on the phone.
+  void _syncTvAudio() {
+    final ResolvedStream? stream = _currentStream;
+    if (!_airplayActive || stream == null) return;
+    unawaited(_prepareAirPlay(stream));
   }
 
   /// 0.2.66 — the caption track changed while a TV has the picture:
@@ -3254,6 +3284,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // audio on the server that is already playing.
     if (sameServer && nextAudio == _audioLang) return;
     final String previousAudio = _audioLang;
+    // 0.2.10: a TV that is playing should play the NEW audio too, not go
+    // dark the moment the episode is re-resolved for the dub.
+    final bool wasOnTv = _airplayActive;
     // 0.2.67: while a TV has the picture the phone's player is paused at
     // the hand-off point — the TV's own second is the one to continue
     // from, so it is asked before the session is replaced.
@@ -3289,6 +3322,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // Never unmute this phone's sound under a TV that has the picture.
     if (!_airplayActive) unawaited(_player.play());
     _pokeControls();
+    // 0.2.10: the TV was playing this episode — put the new audio back on
+    // it (the native side re-hand-offs on prepare; this covers a route
+    // that dropped with the old session).
+    if (wasOnTv && !_airplayActive) unawaited(_onAirPlayTap());
   }
 
   /// Switch SUB ↔ DUB in place (0.2.33): re-resolve the current episode
@@ -3340,6 +3377,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             onTap: () async {
               await _player.setAudioTrack(entry.track);
               if (mounted) setState(() {});
+              // 0.2.10: the TV changes track with the phone.
+              _syncTvAudio();
               _pokeControls();
             },
           ),
