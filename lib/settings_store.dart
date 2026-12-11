@@ -280,7 +280,9 @@ class SettingsStore extends ChangeNotifier {
 
   // --- Player: subtitles ---
   String subFont = 'Inter Semibold';
-  double subSize = 18;
+  // 0.2.9: the look the user pointed at on the TV — white words, bold, no
+  // box, a thin dark edge, 20 pt, at the bottom — is the default now.
+  double subSize = 20;
   int subColorIndex = 0;
   // 0.2.4: background migrated from a bool to a mode ('off' | 'dark' |
   // 'solid'); the bool getter below keeps player_settings_screen.dart
@@ -293,9 +295,13 @@ class SettingsStore extends ChangeNotifier {
   String subBackgroundMode = 'off';
   bool get subBackground => subBackgroundMode != 'off';
   String subPosition = 'Bottom';
-  int subDelayMs = 200;
+  // 0.2.9: NO default delay. 0.2.8 started every caption 200 ms late on
+  // the phone (mpv `sub-delay`) and on the TV (the same offset applied
+  // to the WebVTT the relay serves) — the "subtitles are delayed"
+  // report. The player's panel still shifts them when asked to.
+  int subDelayMs = 0;
   bool subBold = true;
-  String subOutline = 'medium';
+  String subOutline = 'thin';
   int subOpacity = 100;
   String subEncoding = 'auto';
   bool subAutoAdjust = true;
@@ -590,16 +596,16 @@ class SettingsStore extends ChangeNotifier {
     bgStyle = _prefs.getString('bg_style') ?? 'onyx';
     uiTextScale = _prefs.getDouble('ui_text_scale') ?? 1.0;
     subFont = _prefs.getString('sub_font') ?? 'Inter Semibold';
-    subSize = _prefs.getDouble('sub_size') ?? 18;
+    subSize = _prefs.getDouble('sub_size') ?? 20;
     subColorIndex = _prefs.getInt('sub_color') ?? 0;
     // Migrate the old bool ('sub_background'): dark when it was on.
     subBackgroundMode =
         _prefs.getString('sub_background_mode') ??
         ((_prefs.getBool('sub_background') ?? false) ? 'dark' : 'off');
     subPosition = _prefs.getString('sub_position') ?? 'Bottom';
-    subDelayMs = _prefs.getInt('sub_delay_ms') ?? 200;
+    subDelayMs = _prefs.getInt('sub_delay_ms') ?? 0;
     subBold = _prefs.getBool('sub_bold') ?? true;
-    subOutline = _prefs.getString('sub_outline') ?? 'medium';
+    subOutline = _prefs.getString('sub_outline') ?? 'thin';
     // 0.2.67: once, move a device that never chose a caption look from
     // the old default (black box, plain weight) to the new one (bold, no
     // box). A look the user picked stays exactly as it is.
@@ -624,6 +630,36 @@ class SettingsStore extends ChangeNotifier {
       _save('sub_opacity', subOpacity).ignore();
       _save('sub_color', subColorIndex).ignore();
       _save(beeLookDone, true).ignore();
+    }
+    // 0.2.9 — THE LOOK IN THE PHOTO, AND NO DELAY.
+    //
+    // The user pointed at the captions on the TV (white words, bold, no
+    // box, a thin dark edge, at the bottom) and asked for that look, with
+    // no rush and no lag. The app's own overlay is set to exactly that
+    // once per device, and the 200 ms the app silently added to EVERY cue
+    // is removed — that offset was the app's own default, never a choice,
+    // so an untouched device is moved to 0. Anything set afterwards in
+    // the player's subtitle panel stays exactly as it is.
+    const String beeCaption290 = 'sub_bee_caption_290';
+    if (!(_prefs.getBool(beeCaption290) ?? false)) {
+      subSize = 20;
+      subOutline = 'thin';
+      subBackgroundMode = 'off';
+      subBold = true;
+      subOpacity = 100;
+      subColorIndex = 0;
+      subPosition = 'Bottom';
+      subDelayMs = 0;
+      _save('sub_size', subSize).ignore();
+      _save('sub_outline', subOutline).ignore();
+      _save('sub_background_mode', subBackgroundMode).ignore();
+      _save('sub_background', false).ignore();
+      _save('sub_bold', subBold).ignore();
+      _save('sub_opacity', subOpacity).ignore();
+      _save('sub_color', subColorIndex).ignore();
+      _save('sub_position', subPosition).ignore();
+      _save('sub_delay_ms', subDelayMs).ignore();
+      _save(beeCaption290, true).ignore();
     }
     subAutoAdjust = _prefs.getBool('sub_auto_adjust') ?? true;
     subManualPercent = _prefs.getDouble('sub_manual_percent') ?? 0;

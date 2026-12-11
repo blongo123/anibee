@@ -11,6 +11,28 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.9 changed
+
+Three requests.
+
+- **The captions look like the TV's.** White words, bold, no black box,
+  a thin dark edge, 20 pt, at the bottom — the look the user pointed at
+  in a photo of the TV. The app's own overlay is set to it once per
+  device; the subtitle panel still changes any part of it.
+- **Captions are not late any more.** The app silently started every cue
+  200 ms late — its own default `sub-delay`, sent to mpv on the phone and
+  applied to the WebVTT the relay serves to the TV. That default is now
+  0, so phone and TV land on the same word; the Delay slider is still
+  there for a source that really is off.
+- **One tap to the TV, and the phone stays usable.** The AirPlay button
+  now opens the system device list straight away, so the next tap is the
+  TV itself, and picking it starts the hand-off. While the TV plays, the
+  phone's screen no longer goes dark (the idle timer is held off), the
+  player shows a "Playing on <TV>" card with a Stop button instead of a
+  black picture, and the hand-off is no longer ended when the player or
+  the episode page closes — the user can browse the app while the
+  episode runs on the TV.
+
 ## What 0.2.8 changed
 
 Two requests.

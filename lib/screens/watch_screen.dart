@@ -200,6 +200,11 @@ class _WatchScreenState extends State<WatchScreen> {
     _subDub = widget.subDub;
     _stream = widget.stream;
     _server = widget.store.preferredServer;
+    // 0.2.9: a TV may already have the picture (this page was opened while
+    // the TV kept playing). Adopt that state instead of playing the same
+    // episode here too.
+    _tvPlaying = AirPlayService.onTv.value;
+    if (_tvPlaying) unawaited(widget.trailer.player.pause());
     _bindAirPlay();
     _watchStalls();
     _watchProgress();
@@ -279,6 +284,13 @@ class _WatchScreenState extends State<WatchScreen> {
       subtitleLanguage: _storeSubtitleLanguage,
       startAt: resumeFrom,
     );
+    // 0.2.9: a TV already has the picture — this page must not play the
+    // same episode as well (two sounds). The native side reports the TV
+    // state again on every prepare; this makes sure the local picture is
+    // silent even if that report lands before the stream does.
+    if (AirPlayService.onTv.value) {
+      unawaited(widget.trailer.player.pause());
+    }
     // 0.2.65: now that the caption track is picked, register it too —
     // the TV shows the same captions the phone does.
     if (mounted) unawaited(_prepareAirPlay(stream));
@@ -554,10 +566,15 @@ class _WatchScreenState extends State<WatchScreen> {
     _airplayClosedSub?.cancel();
     _airplayFailedSub?.cancel();
     _airplayFinishedSub?.cancel();
-    // The TV session belongs to this page: leaving it ends the
-    // hand-off rather than leaving a TV playing behind a mini window.
-    unawaited(_airplay.stop());
-    _handOffToMini();
+    // 0.2.9: a TV that has the picture KEEPS it when this page closes —
+    // the user asked to keep using the app while the episode plays on the
+    // TV. There is no local picture to shrink into the mini window in that
+    // case, so that hand-off is skipped too. The session ends from the
+    // AirPlay button, the TV's own remote or Control Center.
+    if (!_tvPlaying) {
+      unawaited(_airplay.stop());
+      _handOffToMini();
+    }
     AppChrome.instance.showNav(this);
     // Nobody else is left to clean up the player on this route.
     if (widget.ownsPlayer &&
@@ -1113,6 +1130,12 @@ class _WatchScreenState extends State<WatchScreen> {
   /// it has to be an address the TV can reach) and the picker opens
   /// bound to that player.
   Future<void> _pickTv() async {
+    // 0.2.9: the button is the same control on the way in and on the way
+    // out — while the TV has the picture it stops the hand-off.
+    if (_tvPlaying) {
+      await _airplay.stop();
+      return;
+    }
     final ResolvedStream? stream = _stream;
     if (stream == null) {
       TopNotification.show(context, 'Still finding sources…', neutral: true);
@@ -1482,7 +1505,9 @@ class _WatchScreenState extends State<WatchScreen> {
                   onBack: () => Navigator.of(context).pop(),
                   badge: _tvConnecting
                       ? 'Connecting to TV…'
-                      : 'EP ${_episode.number}',
+                      : _tvPlaying
+                          ? 'On TV'
+                          : 'EP ${_episode.number}',
                   onAirPlay: () => unawaited(_pickTv()),
                   airPlayActive: _tvPlaying,
                   loading: _resolving,

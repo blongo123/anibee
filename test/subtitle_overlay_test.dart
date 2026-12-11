@@ -232,24 +232,25 @@ void main() {
         (WidgetTester tester) async {
       await pumpPlayer(tester);
       await openSubtitlesPanel(tester);
-      expect(find.text('18'), findsOneWidget);
-      expect(store.subSize, 18);
+      // 0.2.9: the default caption size is 20 (the look in the photo).
+      expect(find.text('20'), findsOneWidget);
+      expect(store.subSize, 20);
 
       await tester.tap(find.byIcon(Icons.add_rounded).first);
       await tester.pump();
-      expect(store.subSize, 19);
-      expect(find.text('19'), findsOneWidget);
+      expect(store.subSize, 21);
+      expect(find.text('21'), findsOneWidget);
       // The preview and the overlay read the same store value, so
       // the preview's font size IS the on-screen size.
       final Text preview = tester.widget<Text>(
         find.text('This is a subtitle preview'),
       );
-      expect(preview.style?.fontSize, 19);
+      expect(preview.style?.fontSize, 21);
 
       await tester.tap(find.byIcon(Icons.add_rounded).first);
       await tester.pump();
-      expect(store.subSize, 20);
-      expect(find.text('20'), findsOneWidget);
+      expect(store.subSize, 22);
+      expect(find.text('22'), findsOneWidget);
     });
 
     testWidgets('manual slider is enabled by default (auto-adjust on)',

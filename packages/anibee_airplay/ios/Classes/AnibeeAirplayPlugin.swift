@@ -84,6 +84,17 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
   /// player if that first attempt still does not reach the TV.
   private var handOffRetried = false
   private weak var pickerContainer: UIViewController?
+  private weak var pickerView: AVRoutePickerView?
+
+  /// 0.2.9 — THE PHONE STAYS AWAKE WHILE THE TV PLAYS.
+  ///
+  /// During a hand-off the app's own picture is paused, and iOS used the
+  /// pause as a reason to let the phone go dark and lock mid-episode.
+  /// A locked phone cannot show the app (the report: "the screen goes
+  /// black and I can't interact"), and a locked app can have its stream
+  /// relay suspended. The idle timer is held off while the TV has the
+  /// picture and released the moment the session ends.
+  private var holdsScreenAwake = false
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -224,6 +235,13 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     // the next episode): hand the new stream over right away.
     if isAirPlayRouteActive() {
       startHandOff()
+    }
+    // 0.2.9: this stream is for a screen that was just opened (another
+    // episode, another player) while the TV already has the picture —
+    // say so again, so that screen pauses its own picture and shows the
+    // TV card instead of playing the episode twice.
+    if startedOnTV {
+      channel?.invokeMethod("started", arguments: nil)
     }
     result(nil)
   }
@@ -587,6 +605,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       if !startedOnTV {
         startedOnTV = true
         handOffRetried = false
+        holdScreenAwake(true)
         // The device list is no longer needed once the TV has it.
         pickerContainer?.dismiss(animated: true)
         pickerContainer = nil
@@ -768,6 +787,7 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
     let hadPlayer = videoPlayer != nil
     let wasStarted = startedOnTV
     startedOnTV = false
+    holdScreenAwake(false)
     videoPlayer?.pause()
     videoPlayer?.isMuted = true
     videoPlayer = nil
@@ -916,15 +936,17 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       picker.heightAnchor.constraint(equalToConstant: 96),
     ])
 
+    pickerView = picker
+
     let title = UILabel(frame: .zero)
-    title.text = "Play this on your TV"
+    title.text = "Choose your TV"
     title.textColor = .white
     title.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
     title.textAlignment = .center
     title.numberOfLines = 1
 
     let hint = UILabel(frame: .zero)
-    hint.text = "Tap the AirPlay button, then pick your TV."
+    hint.text = "Your TVs appear in this list. Tap one to start."
     hint.textColor = UIColor(white: 0.8, alpha: 1.0)
     hint.font = UIFont.systemFont(ofSize: 13, weight: .regular)
     hint.textAlignment = .center
@@ -966,7 +988,57 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       pop.backgroundColor = UIColor(white: 0.08, alpha: 1.0)
     }
     host.present(container, animated: true)
+    // 0.2.9: open the device list for the user instead of asking for a
+    // second tap on the AirPlay glyph inside this panel. The delay lets
+    // the panel finish presenting first.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+      self?.openRouteList()
+    }
     result(true)
+  }
+
+  /// Hold the phone's screen on while a TV has the picture (0.2.9), and
+  /// release it only if this plugin was the one holding it.
+  private func holdScreenAwake(_ awake: Bool) {
+    if awake {
+      if !UIApplication.shared.isIdleTimerDisabled {
+        UIApplication.shared.isIdleTimerDisabled = true
+        holdsScreenAwake = true
+      }
+      return
+    }
+    if holdsScreenAwake {
+      UIApplication.shared.isIdleTimerDisabled = false
+      holdsScreenAwake = false
+    }
+  }
+
+  /// 0.2.9 — ONE TAP TO THE TV LIST.
+  ///
+  /// iOS gives an app no way to list AirPlay receivers, so the app cannot
+  /// show a TV list of its own; the system picker is the only place they
+  /// appear. Tapping AniBee's AirPlay button used to open a panel that
+  /// still needed the picker's own glyph, and only then the TV — three
+  /// taps. This sends that glyph a tap as soon as the panel is up, so the
+  /// next tap is the TV itself.
+  ///
+  /// The button inside `AVRoutePickerView` is private, so this walks the
+  /// view for the control it contains. If a future iOS renames or hides
+  /// it, nothing happens and the visible button still works: this can
+  /// only ever save a tap, never remove one.
+  private func openRouteList() {
+    guard let picker = pickerView else { return }
+    if let control = firstControl(in: picker) {
+      control.sendActions(for: .touchUpInside)
+    }
+  }
+
+  private func firstControl(in view: UIView) -> UIControl? {
+    if let control = view as? UIControl { return control }
+    for sub in view.subviews {
+      if let control = firstControl(in: sub) { return control }
+    }
+    return nil
   }
 
   private func isAirPlayRouteActive() -> Bool {

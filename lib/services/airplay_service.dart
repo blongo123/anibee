@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
@@ -110,6 +111,19 @@ class AirPlayService {
   /// Carries the TV's last position in milliseconds.
   static Stream<int> get closed => _closedCtl.stream;
 
+  /// 0.2.9 — THE TV BELONGS TO THE APP, NOT TO ONE SCREEN.
+  ///
+  /// The full player and the watch page used to stop the hand-off in
+  /// their `dispose`, so leaving either screen ended the TV: the user
+  /// could not use the rest of the app while an episode played. The
+  /// session now survives screen changes, and these notifiers carry its
+  /// state, so a screen opened later knows the TV has the picture — and
+  /// pauses its own player instead of playing the episode twice.
+  static final ValueNotifier<bool> onTv = ValueNotifier<bool>(false);
+
+  /// The TV's own name, e.g. "[LG] webOS TV UM6900PUA", or null.
+  static final ValueNotifier<String?> tvName = ValueNotifier<String?>(null);
+
   static void _installHandler() {
     if (_handlerInstalled) return;
     _handlerInstalled = true;
@@ -119,16 +133,20 @@ class AirPlayService {
           _startingCtl.add(null);
         case 'started':
           _startedCtl.add(null);
+          onTv.value = true;
+          unawaited(_readTvName());
         case 'failed':
           final Object? args = call.arguments;
           final String message = args is Map && args['message'] is String
               ? args['message'] as String
               : 'AirPlay could not play this episode.';
           _failedCtl.add(message);
+          _forgetTv();
         case 'finished':
           _finishedCtl.add(_positionMs(call.arguments));
         case 'closed':
           _closedCtl.add(_positionMs(call.arguments));
+          _forgetTv();
       }
       return null;
     });
@@ -140,6 +158,22 @@ class AirPlayService {
       return (args['positionMs'] as num).toInt();
     }
     return 0;
+  }
+
+  /// 0.2.9: the TV stopped — no screen is playing to it any more.
+  static void _forgetTv() {
+    onTv.value = false;
+    tvName.value = null;
+  }
+
+  /// Ask the native side for the TV's name and keep it for the UI.
+  static Future<void> _readTvName() async {
+    try {
+      final String? name = await _channel.invokeMethod<String>('routeName');
+      if (name != null && name.trim().isNotEmpty) tvName.value = name;
+    } catch (_) {
+      // The name is a nicety; the session works without it.
+    }
   }
 
   bool _supported = true;
@@ -302,6 +336,7 @@ class AirPlayService {
   /// relay stays warm: the page underneath may hand its stream over
   /// next, and a fresh [prepare] re-points it at the new source.
   Future<void> stop() async {
+    _forgetTv();
     try {
       await _channel.invokeMethod<void>('stop');
     } on MissingPluginException {

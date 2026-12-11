@@ -644,6 +644,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.64: the TV reached the end of the episode — advance instead of
     // letting our own (paused) player replay it.
     _airplayFinishedSub = AirPlayService.finished.listen(_onAirPlayFinished);
+    // 0.2.9: a TV may already have the picture (this screen was opened
+    // while the TV kept playing). Take that state over at once, so the
+    // same episode does not start here as well.
+    _airplayActive = AirPlayService.onTv.value;
+    _airplayTvName = AirPlayService.tvName.value;
+    if (_airplayActive) unawaited(_player.pause());
     _currentEpisode = widget.initialEpisode;
     _rate = _player.state.rate;
     _fallbackResolver = MiruroResolver();
@@ -780,7 +786,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     AppChrome.instance.showNav(this);
     _stallTimer?.cancel();
     _stallSub?.cancel();
-    unawaited(_airplay.stop());
+    // 0.2.9: a TV that has the picture KEEPS it when this screen closes —
+    // the user asked to keep using the app while the episode plays on the
+    // TV. The session ends from the AirPlay button, the TV's own remote or
+    // Control Center (which reports `closed` like any other stop).
+    if (!_airplayActive) unawaited(_airplay.stop());
     WidgetsBinding.instance.removeObserver(this);
     _positionSub?.cancel();
     _durationSub?.cancel();
@@ -1569,6 +1579,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       subtitleLanguage: _store.subtitleLanguage,
       startAt: startAt ?? Duration.zero,
     );
+    // 0.2.9: a TV already has the picture — this screen must not play the
+    // same episode as well (two sounds). The native side reports the TV
+    // state again on every prepare; this makes sure the local picture is
+    // silent even if that report lands before the stream does.
+    if (AirPlayService.onTv.value) unawaited(_player.pause());
     _englishFetchTried = false;
     unawaited(_maybeFetchEnglishSubtitles(stream));
     // 0.2.35: a dub keeps (or drops) its captions per the setting, and
@@ -1746,6 +1761,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// audio would double otherwise) and mark the button active.
   void _onAirPlayStarted() {
     if (!mounted) return;
+    final bool firstTime = !_airplayActive;
     unawaited(_player.pause());
     setState(() => _airplayActive = true);
     // 0.2.65: name the TV it is playing on, so the button reads like
@@ -1757,9 +1773,62 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
         }
       }),
     );
+    // 0.2.9: one notice per hand-off. The native side repeats `started`
+    // when a new episode is handed to a TV that already has the picture,
+    // and a second notice for every episode would be noise.
+    if (!firstTime) return;
     _snack(_airplayTvName == null
         ? 'Playing on your TV'
         : 'Playing on $_airplayTvName');
+  }
+
+  /// 0.2.9 — WHAT THE PHONE SHOWS WHILE THE TV PLAYS.
+  ///
+  /// The local picture is paused during a hand-off, and iOS let the phone
+  /// go dark on top of that: the user could not see or use the app while
+  /// the episode played on the TV. The video itself is skipped from the
+  /// tree while a TV has it (the poster behind it shows instead), and this
+  /// card says where the picture is and offers the way back.
+  Widget _buildTvStage() {
+    final String name = _airplayTvName?.trim() ?? '';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(
+              Icons.airplay_rounded,
+              color: Colors.white,
+              size: 40,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              name.isEmpty ? 'Playing on your TV' : 'Playing on $name',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'You can keep using the app — the episode stays on the TV.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: () => unawaited(_airplay.stop()),
+              icon: const Icon(Icons.stop_circle_outlined, size: 18),
+              label: const Text('Stop the TV'),
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _onAirPlayFailed(String message) {
@@ -4242,7 +4311,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
             children: <Widget>[
               // Poster behind everything: the screen is never blank.
               PosterArt(anime: widget.anime, showTitle: false),
-              if (!hasError)
+              if (!hasError && !_airplayActive)
                 ValueListenableBuilder<double>(
                   valueListenable: _videoScale,
                   builder: (BuildContext context, double scale, Widget? _) {
@@ -4360,6 +4429,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   ),
                 ),
               if (!hasError) _buildPinchListener(child: _buildGestures()),
+              // 0.2.9: the TV owns the picture — say so on the phone, above
+              // the gesture layer so its Stop button answers a tap.
+              if (!hasError && _airplayActive) _buildTvStage(),
               if (!hasError && _controlsVisible && !_controlsLocked)
                 _buildControls(accent),
               // 0.2.52: the full-screen "More episodes" carousel.
