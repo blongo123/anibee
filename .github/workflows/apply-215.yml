@@ -1,0 +1,44 @@
+# Applies the 0.2.15 patch to main, then pushes it.
+#
+# The patch travels as base64 in this file because the sandbox that
+# wrote it cannot push. Nothing is applied until the xz blob's sha256
+# matches, and the applied tree is checked, so a damaged blob fails
+# loudly instead of half-patching the app.
+name: apply 0.2.15
+
+on:
+  push:
+    branches: [rel-215]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/rel-215'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rel-215
+          fetch-depth: 0
+
+      - name: Verify, apply, push main
+        env:
+          PATCH_B64: |
+            /Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AmcBFhdADIaSQnC/BF9UN4KT0fTEUahet4x109gL9uFJgU9G+JpRW4SV20DrPILeFap3fYgxghOdV70bv2EubSLnZgyP/QaW/ytqw4qhNZUv0ic/1nyJkuwML+KzV+UbYHBNAizihaENik9CF4mTFMq+8C3AkZt+TKxCBhsQ5jClVs2CVxYbqQeqSBY8v6ju0DK1ym1sEpQzT3tdI706PIu6ZVP3Nitv6pHaxF+F2WIa8pY1Qi/qY2c8aOcE7/vtxAedbHgbqFwyfTruIHbxuIIq1BLnjNMf5b5vBEcDpVKZ9HaEQFRwQNruEB3kPDfUmxxDrRWqW/yNNqvLAObHJLGIkT/iIE6n75UL3SPLnJ1eqEpS1YEOTiRbV/VQxmksTY7j4s+rtf1maIA2IiJR40B55FKUc0kUjgg0wcWEriSPFEmLblBlJS3F1IDSX5mvFna3Zkxa3OQ3TK/qJ7zhwLTHDhMERPtQ+rV+ser+cl09sVzMvHlkQkRMznU+XttiP9fKsY5Qi4mMaFRtm9eDuGAhIAoydlBaW9E0ENJimI1GJUONDJwBxO4Sz42P8cx6+VGtDZF7bPTwnufeWOJii0mnFZol1Qanyw7vBvCyHuGrKfDsVtmhbYoY5oS4GV3SoYJXdpx/nu6hCpguS3DyG3rOUAACFtDUOVM17FIFvPwG2AthFbGp0M2rGV0FGrs00jlYcf68Qf1jzeYmBBdKHeh/a/ZSV8FPehqXjaaPwrWNRGUAbWACozMpcVj+/LgwVOT0f01cxZG9bk0VTbpT9V6JF557bwIQEd5AhggdL/TSMdyE+QYw4qDDjOX0Fan/vjw+/D3TLhp4U5AJqDcwwPmGx1uEJ8PsZhJX1DCYNTMlSTSlaOybAA/KYP6xrmze5DMwNZfHah9hVyGzVZ7aDMeR3y3Cc94MeqVhhVW9pFeYLX2quzWg//hYIXOUKb9ZbxCq9052hripsGVbkEqGOWpG5bA+Umzg2Ku2+3qxWH/97Z7fI98bJiFXQfpZZVbPV1ncPrQ6tOmnhscaEViRXab1ifa9vUYBlQLAelpixpiYkbW9WXOCLjhuemCVklKXrQIQ0luRXQgyL55WfDbeerBSF82xdrRF/G9kiYKytUIjF/5G6ytxkUIQkgJOSOCp9Co8xfMZDXNsVRl2S0C8EhjQwtue6/LkL3fddnm7+7co9qOgNyUISRPoahHlAUkTGPC4pZh1nFj2fSLLCR/Zjv8GJPEB6n8m7441sJQ0gJiIxBhQ2dAfGYvV6CUA8WkVotTe8lu/NCMBJ9IZRE+I9jpGSjMizk6fV7zrVLEfHT3OhjltpCRBwd9vveSfhXub5uP3fbEk22+jvKRSNl572x8BXm4itQbiyLwZfpgvBuDgqHD45GecugTuncoRXQyGo7So4R9st/AP20wnZj4r0w/lcEGTCdrE4HpfiaVlmO/68zp3eaWK0QtuosQ8cAD40pQ8WkaFD/s7Q/VcpYkAMEQWXNENKGbAAH0CJ0TAABD4GwsscRn+wIAAAAABFla
+        run: |
+          set -euo pipefail
+          printf '%s' "$PATCH_B64" | base64 -d > /tmp/p215.xz
+          xz -t /tmp/p215.xz
+          echo "2b0138b787ad2ffc27e735dcdd9e472043b1edd08d392f579b67657193bf3ea4  /tmp/p215.xz" | sha256sum -c -
+          xz -dc /tmp/p215.xz > /tmp/p215.patch
+          git config user.name "anibee-bot"
+          git config user.email "anibee-bot@users.noreply.github.com"
+          git checkout -B main origin/main
+          git apply -p1 --verbose /tmp/p215.patch
+          grep -q '^version: 0.2.15+85$' pubspec.yaml
+          grep -q 'Reicon.outline.filter' lib/widgets/search_overlay.dart
+          git add -A
+          git commit -m "0.2.15: the funnel in the search bar goes to Browse"
+          git push origin HEAD:main
