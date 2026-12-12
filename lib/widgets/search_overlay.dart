@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:reicon_flutter/reicon_flutter.dart';
 
 import '../app_chrome.dart';
 import '../models.dart';
 import '../services/animetsu_service.dart';
 import 'poster.dart';
+import 'reicon_icon.dart';
 
 /// 0.2.13 — SEARCH IS A SMALL POP-UP, NOT A PAGE.
 ///
@@ -318,6 +320,25 @@ class _SearchPanelState extends State<SearchPanel> {
                   color: Colors.white38,
                 ),
               ),
+            const SizedBox(width: 6),
+            // 0.2.15: the funnel in the right corner of the field, the
+            // same control the site's search bar carries. Tap it to
+            // leave search and land on Browse.
+            Tooltip(
+              message: 'Browse',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onOpenBrowse,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: ReiconIcon(
+                    Reicon.outline.filter,
+                    size: 19,
+                    color: Colors.white70,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),

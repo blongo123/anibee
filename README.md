@@ -30,6 +30,14 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.15 changed
+
+One request: the funnel in the search bar.
+
+- **The search field has the site's funnel in its right corner.** Tap
+  it: the search card closes, the keyboard goes away, and the app lands
+  on Browse — the same place the little bar under the field goes.
+
 ## What 0.2.14 changed
 
 One request: the top artwork, My List, and the schedule in the bar.
