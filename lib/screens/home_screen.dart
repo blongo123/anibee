@@ -20,6 +20,7 @@ import '../widgets/poster.dart';
 import '../widgets/premium_picker.dart';
 import '../widgets/recent_releases.dart';
 import '../widgets/reicon_icon.dart';
+import '../widgets/search_overlay.dart';
 import '../widgets/top_notification.dart';
 
 /// Home — the animetsu shape (0.2.69), AniBee branding.
@@ -495,10 +496,32 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: 'Schedule',
                 onPressed: _openSchedule,
               ),
+              // 0.2.12: the magnifier opens the search pop-up, like the
+              // site — nothing is fetched until a name is typed.
+              IconButton(
+                icon: const Icon(
+                  Icons.search_rounded,
+                  size: 24,
+                  color: Colors.white,
+                ),
+                tooltip: 'Search',
+                onPressed: () => _openSearch(),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  /// 0.2.12: the search pop-up over Home. Its answers come from
+  /// animetsu's own search, with AniList behind it.
+  Future<void> _openSearch() async {
+    await showSearchOverlay(
+      context,
+      animetsu: _animetsu,
+      anilistSearch: (String query) => widget.anilist.searchAnime(query),
+      onOpenAnime: widget.onOpenAnime,
     );
   }
 

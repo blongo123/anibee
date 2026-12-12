@@ -30,6 +30,25 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.12 changed
+
+One request: search should open as a pop-up, like animetsu.
+
+- **The magnifier opens a search sheet.** Home and every title page now
+  have the magnifier in their top bar. Tapping it opens a sheet over the
+  page: a text field, then results underneath, and an X to close. The
+  field is ready to type into at once.
+- **Nothing loads until you type.** The sheet asks for an answer only
+  after two letters, then one request per pause in typing (220 ms). It
+  does not load a catalogue first — that was the "always loaded"
+  feeling.
+- **The results look like the site's.** Poster, title, then
+  "TV Show · 24 Episodes · FINISHED" and "Fall 2023". The answers come
+  from animetsu's own search; AniList stands behind it when that answer
+  is empty or unreachable, so the sheet still works on a bad connection.
+- The Browse tab stays as it was: the full catalogue page. The pop-up is
+  the quick search.
+
 ## What 0.2.11 changed
 
 Five reports: the wrong Home rows, no episode pictures, dead season taps,

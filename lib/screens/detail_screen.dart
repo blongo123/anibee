@@ -27,7 +27,7 @@ import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
 import '../player/mini_player.dart';
 import '../widgets/ui_kit.dart';
-import 'search_screen.dart';
+import '../widgets/search_overlay.dart';
 import 'watch_screen.dart';
 
 /// animetsu's dark surfaces: near-black page, one grey card tone, one
@@ -1499,28 +1499,26 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  /// animetsu's search, one tap from the page: the same Search screen the
-  /// Browse tab opens, and any result it opens becomes another page on
-  /// top of this one.
-  void _openSearch() {
-    Navigator.of(context).push(
-      SmoothPageRoute<void>(
-        builder: (BuildContext _) => SearchScreen(
-          anilist: widget.services.anilist,
-          store: _store,
-          onOpenAnime: (Anime anime) {
-            Navigator.of(context).push(
-              SmoothPageRoute<void>(
-                builder: (BuildContext _) => DetailScreen(
-                  anime: anime,
-                  store: _store,
-                  services: widget.services,
-                ),
-              ),
-            );
-          },
-        ),
-      ),
+  /// 0.2.12: animetsu's search pop-up, opened from this page's own
+  /// magnifier. A tap on a result closes the sheet and opens that
+  /// title as another page on top of this one.
+  Future<void> _openSearch() async {
+    await showSearchOverlay(
+      context,
+      animetsu: widget.services.animetsu,
+      anilistSearch: (String query) => widget.services.anilist.searchAnime(query),
+      onOpenAnime: (Anime anime) {
+        if (!mounted) return;
+        Navigator.of(context).push(
+          SmoothPageRoute<void>(
+            builder: (BuildContext _) => DetailScreen(
+              anime: anime,
+              store: _store,
+              services: widget.services,
+            ),
+          ),
+        );
+      },
     );
   }
 

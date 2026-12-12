@@ -147,6 +147,21 @@ class AnimetsuSeason {
   }
 }
 
+/// One search answer, shaped for the search pop-up: the title, the
+/// small line the site prints under it ("TV Show · 24 Episodes ·
+/// FINISHED") and the season line ("Fall 2023").
+class AnimetsuSearchHit {
+  const AnimetsuSearchHit({
+    required this.anime,
+    this.meta = '',
+    this.seasonLine = '',
+  });
+
+  final Anime anime;
+  final String meta;
+  final String seasonLine;
+}
+
 class AnimetsuService {
   AnimetsuService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -156,6 +171,7 @@ class AnimetsuService {
   static const Duration homeTtl = Duration(minutes: 10);
   static const Duration episodesTtl = Duration(hours: 24);
   static const Duration infoTtl = Duration(hours: 6);
+  static const Duration searchTtl = Duration(minutes: 10);
 
   final Map<String, _Entry> _mem = <String, _Entry>{};
 
@@ -291,6 +307,19 @@ class AnimetsuService {
     };
   }
 
+  /// Search animetsu's own catalogue — the list the site shows under
+  /// its search field. Empty for a query shorter than two letters, so
+  /// nothing is loaded before the user types.
+  Future<List<AnimetsuSearchHit>> search(String query) async {
+    final String q = query.trim();
+    if (q.length < 2) return const <AnimetsuSearchHit>[];
+    final dynamic json = await _get(
+      '/api/search?query=${Uri.encodeQueryComponent(q)}',
+      searchTtl,
+    );
+    return animetsuSearchHits(json);
+  }
+
   /// Full metadata for one AniList id (seasons, relations, studios...).
   /// Cached and returned raw; the typed helpers below read it.
   Future<Map<String, dynamic>?> info(int anilistId) async {
@@ -359,6 +388,85 @@ List<Anime> animetsuAnimeList(dynamic json) {
     out.add(anime);
   }
   return out;
+}
+
+/// The `results` list of a `/api/search` answer, in the site's order.
+List<AnimetsuSearchHit> animetsuSearchHits(dynamic json) {
+  final dynamic raw = json is Map<String, dynamic> ? json['results'] : json;
+  if (raw is! List<dynamic>) return const <AnimetsuSearchHit>[];
+  final List<AnimetsuSearchHit> out = <AnimetsuSearchHit>[];
+  final Set<String> seen = <String>{};
+  for (final dynamic item in raw) {
+    if (item is! Map<String, dynamic>) continue;
+    final Anime? anime = animetsuAnime(item);
+    if (anime == null || !seen.add(anime.id)) continue;
+    out.add(
+      AnimetsuSearchHit(
+        anime: anime,
+        meta: animetsuMetaLine(
+          format: item['format'] as String?,
+          episodes: (item['episodes'] as num?)?.toInt() ??
+              (item['total_eps'] as num?)?.toInt() ??
+              0,
+          status: item['status'] as String?,
+        ),
+        seasonLine: animetsuSeasonLine(
+          season: item['season'] as String?,
+          year: (item['seasonYear'] as num?)?.toInt() ??
+              (item['year'] as num?)?.toInt() ??
+              0,
+        ),
+      ),
+    );
+  }
+  return out;
+}
+
+/// "TV Show · 24 Episodes · FINISHED" — the line under a search result.
+String animetsuMetaLine({
+  String? format,
+  int episodes = 0,
+  String? status,
+}) {
+  final String kind = switch (format) {
+    'MOVIE' => 'Movie',
+    'ONA' => 'ONA',
+    'OVA' => 'OVA',
+    'SPECIAL' => 'Special',
+    'TV_SHORT' => 'TV Short',
+    'MUSIC' => 'Music',
+    _ => 'TV Show',
+  };
+  final String count = episodes > 0
+      ? '${episodes == 1 ? '1 Episode' : '$episodes Episodes'}'
+      : '';
+  final String state = switch (status) {
+    'RELEASING' => 'AIRING',
+    'FINISHED' => 'FINISHED',
+    'NOT_YET_RELEASED' => 'NOT YET AIRED',
+    'HIATUS' => 'HIATUS',
+    'CANCELLED' => 'CANCELLED',
+    _ => '',
+  };
+  return <String>[
+    kind,
+    if (count.isNotEmpty) count,
+    if (state.isNotEmpty) state,
+  ].join(' · ');
+}
+
+/// "Fall 2023" — the airing season under a search result. The year
+/// alone when the season is unknown.
+String animetsuSeasonLine({String? season, int year = 0}) {
+  final String name = switch (season) {
+    'WINTER' => 'Winter',
+    'SPRING' => 'Spring',
+    'SUMMER' => 'Summer',
+    'FALL' => 'Fall',
+    _ => '',
+  };
+  if (name.isEmpty) return year > 0 ? '$year' : '';
+  return year > 0 ? '$name $year' : name;
 }
 
 /// `1999-10-20` / `1999-10-20T14:15:00Z` → `Oct 20, 1999` (the shape the
