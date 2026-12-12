@@ -437,9 +437,11 @@ String animetsuMetaLine({
     'MUSIC' => 'Music',
     _ => 'TV Show',
   };
-  final String count = episodes > 0
-      ? '${episodes == 1 ? '1 Episode' : '$episodes Episodes'}'
-      : '';
+  final String count = episodes <= 0
+      ? ''
+      : episodes == 1
+      ? '1 Episode'
+      : '$episodes Episodes';
   final String state = switch (status) {
     'RELEASING' => 'AIRING',
     'FINISHED' => 'FINISHED',
