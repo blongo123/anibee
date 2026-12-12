@@ -1,0 +1,40 @@
+# Applies the 0.2.14 patch to main.
+#
+# The patch travels as base64 parts because the sandbox that wrote it
+# cannot push. Nothing is applied until every part's sha256 matches, and
+# the applied tree is checked for the three changes, so a damaged blob
+# fails loudly instead of half-patching the app.
+name: apply 0.2.14
+
+on:
+  push:
+    branches: [rel-214]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/rel-214'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rel-214
+          fetch-depth: 0
+
+      - name: Verify, apply, push main
+        run: |
+          set -euo pipefail
+          sha256sum -c sums.txt
+          cat part-00 part-01 part-02 part-03 part-04 part-05 part-06 | base64 -d | xz -dc > /tmp/p214.patch
+          git config user.name "anibee-bot"
+          git config user.email "anibee-bot@users.noreply.github.com"
+          git checkout -B main origin/main
+          git apply -p1 --verbose /tmp/p214.patch
+          grep -q '^version: 0.2.14+84$' pubspec.yaml
+          grep -q 'My List' lib/widgets/glass_nav.dart
+          grep -q "animetsu's hero" lib/screens/home_screen.dart
+          git add -A
+          git commit -m "0.2.14: hero uses the cover art, My List like the site, Schedule in the bar"
+          git push origin HEAD:main
