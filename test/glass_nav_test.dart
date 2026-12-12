@@ -54,7 +54,7 @@ void main() {
     expect(bar.items.length, 5);
     expect(
       bar.items.map((LiquidGlassNavItem i) => i.label).toList(),
-      <String>['Home', 'Browse', 'Collection', 'Downloads', 'Settings'],
+      <String>['Home', 'Schedule', 'Browse', 'My List', 'You'],
     );
     expect(bar.activeColor, const Color(0xFF34C759));
     expect(bar.selectedIndex, 0);
@@ -108,9 +108,9 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
     for (final String label in <String>[
       'Home',
+      'Schedule',
       'Browse',
-      'Collection',
-      'Downloads',
+      'My List',
       'You',
     ]) {
       expect(find.text(label), findsOneWidget);
@@ -223,7 +223,8 @@ void main() {
       tester.getCenter(find.text('Browse').first),
     );
     await tester.pump();
-    expect(tapped, 1);
+    // 0.2.14: Home, Schedule, Browse, My List, You.
+    expect(tapped, 2);
   });
 
   testWidgets('0.2.14: glass base layer is present under the package bar',
@@ -259,7 +260,7 @@ void main() {
     expect(rect.height, 64);
     expect(rect.bottom, 844 - 20);
     await tester.tapAt(
-      tester.getCenter(find.text('Downloads').first),
+      tester.getCenter(find.text('My List').first),
     );
     await tester.pump();
     expect(tapped, 3);
@@ -368,10 +369,10 @@ void main() {
   group('0.2.16 single-render nav — no ghost/reflection', () {
     const List<String> labels = <String>[
       'Home',
+      'Schedule',
       'Browse',
-      'Collection',
-      'Downloads',
-      'Settings',
+      'My List',
+      'You',
     ];
 
     testWidgets('glass renders each nav label exactly once',

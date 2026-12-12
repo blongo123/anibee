@@ -15,7 +15,6 @@ import '../services/viewer_store.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import 'category_screen.dart';
-import 'schedule_screen.dart';
 import '../widgets/fast_image.dart';
 import '../widgets/poster.dart';
 import '../widgets/premium_picker.dart';
@@ -113,17 +112,6 @@ class _HomeScreenState extends State<HomeScreen> {
         );
     if (!mounted) return;
     setState(() => _forYou = items);
-  }
-
-  void _openSchedule() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) => ScheduleScreen(
-          anilist: widget.anilist,
-          onOpenAnime: widget.onOpenAnime,
-        ),
-      ),
-    );
   }
 
   /// Ticks the countdown text once a minute while airings show.
@@ -295,20 +283,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ..sort((Anime a, Anime b) => b.year.compareTo(a.year));
   }
 
-  /// The hero shows the first six trending titles, preferring ones with
-  /// wide banner art (the animetsu hero is a banner, not a poster).
-  List<Anime> get _heroItems {
-    final List<Anime> src = _rowTrending;
-    final List<Anime> withBanner =
-        src.where((Anime a) => (a.bannerUrl ?? '').isNotEmpty).toList();
-    final List<Anime> ordered = <Anime>[...withBanner, ...src];
-    final List<Anime> seen = <Anime>[];
-    for (final Anime a in ordered) {
-      if (seen.contains(a)) continue;
-      seen.add(a);
-    }
-    return seen.take(6).toList();
-  }
+  /// The hero shows the first six trending titles, in animetsu's own
+  /// order.
+  ///
+  /// 0.2.14: the hero used to prefer titles with wide banner art. That
+  /// was the whole bug — the site's hero paints the PORTRAIT key visual
+  /// (the cover), while AniList's banner is a 1900x400 strip. Cropping
+  /// that strip into a tall hero kept about a fifth of its width, so the
+  /// art looked zoomed in and was upscaled several times ("low quality").
+  /// The hero now uses the cover, exactly like the site.
+  List<Anime> get _heroItems => _rowTrending.take(6).toList();
 
   /// 0.2.11: ONE request paints every Home row.
   ///
@@ -491,16 +475,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 },
               ),
-              // 0.2.39: the schedule lives one tap from here.
-              IconButton(
-                icon: const Icon(
-                  Icons.calendar_month_rounded,
-                  size: 23,
-                  color: Colors.white,
-                ),
-                tooltip: 'Schedule',
-                onPressed: _openSchedule,
-              ),
+              // 0.2.14: the schedule moved to the bottom navigation bar
+              // (animetsu's own placement) — no calendar in this bar.
               // 0.2.13: the magnifier opens the small search pop-up, and
               // turns into an X while that card is open — tap the X to
               // leave the search area, like the site.
@@ -639,8 +615,10 @@ class _HomeScreenState extends State<HomeScreen> {
         : AppTheme.textSecondaryLight;
 
     final List<Anime> hero = _heroItems;
-    final double heroHeight = (MediaQuery.sizeOf(context).height * 0.58)
-        .clamp(340.0, 540.0);
+    // 0.2.14: animetsu's hero is about 0.53 of the phone's height — the
+    // old 0.58 made the crop tighter than the site's.
+    final double heroHeight = (MediaQuery.sizeOf(context).height * 0.53)
+        .clamp(320.0, 520.0);
 
     // 0.2.69: animetsu's page — a full-bleed hero carousel under the
     // wordmark, then rows of artwork. The tab bar and the poster grid
@@ -985,7 +963,7 @@ class _HomeScreenState extends State<HomeScreen> {
               // Browse, like animetsu.
               onOpenBrowse: () {
                 _closeSearch();
-                AppChrome.instance.setTab(1);
+                AppChrome.instance.setTab(2);
               },
             ),
           ),
@@ -1015,9 +993,13 @@ class _HeroPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color bg = Theme.of(context).scaffoldBackgroundColor;
-    final String art = (anime.bannerUrl ?? '').isNotEmpty
-        ? anime.bannerUrl!
-        : (anime.posterUrl ?? '');
+    // 0.2.14: the PORTRAIT cover is the hero art, like animetsu. The wide
+    // banner is only a fallback for a title whose cover is missing — it
+    // is far too small to fill a tall hero, which is why the hero looked
+    // zoomed in and blurry before.
+    final String art = (anime.posterUrl ?? '').isNotEmpty
+        ? anime.posterUrl!
+        : (anime.bannerUrl ?? '');
     final bool airing = anime.status == 'RELEASING';
     final String year = anime.year > 0 ? '${anime.year}' : '';
     return GestureDetector(
@@ -1025,7 +1007,7 @@ class _HeroPage extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          // Wide banner art; the poster is the fallback.
+          // The cover art, cropped to the hero box like the site.
           ColoredBox(
             color: bg,
             child: art.isEmpty

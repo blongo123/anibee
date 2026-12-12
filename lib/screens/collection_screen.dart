@@ -1,12 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:reicon_flutter/reicon_flutter.dart';
 
 import '../models.dart';
 import '../services/app_services.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/poster.dart';
+import '../widgets/premium_picker.dart';
+import '../widgets/reicon_icon.dart';
 
 /// Collection: the user's anime lists, in animetsu's order — All,
 /// Planning, Watching, On hold, Dropped, Finished, Rewatching — with a
@@ -97,6 +100,15 @@ class _CollectionScreenState extends State<CollectionScreen> {
   bool _syncing = false;
   _SortChoice _sort = _SortChoice.recent;
 
+  /// 0.2.14: the funnel beside "Sort by" — a format filter (TV, Movie,
+  /// OVA…), the same control animetsu puts on My List. Null = every
+  /// format.
+  String? _format;
+
+  /// 0.2.14: the small arrow beside "Sort by" flips the order, like the
+  /// site's own direction button.
+  bool _descending = true;
+
   @override
   void initState() {
     super.initState();
@@ -141,16 +153,25 @@ class _CollectionScreenState extends State<CollectionScreen> {
   /// library — every title with a status. 'paused' is On hold and
   /// 'repeating' is Rewatching, the same status values the AniList /
   /// MAL pull writes.
-  static const List<({String label, String status})> _tabs =
-      <({String label, String status})>[
-        (label: 'All', status: 'all'),
-        (label: 'Planning', status: 'plan'),
-        (label: 'Watching', status: 'watching'),
-        (label: 'On hold', status: 'paused'),
-        (label: 'Dropped', status: 'dropped'),
-        (label: 'Finished', status: 'finished'),
-        (label: 'Rewatching', status: 'repeating'),
+  /// 0.2.14: every pill carries the little icon animetsu draws in it
+  /// (list, bookmark, play, pause, cross, tick, repeat).
+  static final List<({String label, String status, String icon})> _tabs =
+      <({String label, String status, String icon})>[
+        (label: 'All', status: 'all', icon: Reicon.outline.list),
+        (label: 'Planning', status: 'plan', icon: Reicon.outline.bookmark),
+        (label: 'Watching', status: 'watching', icon: Reicon.outline.play),
+        (label: 'On hold', status: 'paused', icon: Reicon.outline.pause),
+        (label: 'Dropped', status: 'dropped', icon: Reicon.outline.closeCircle),
+        (label: 'Finished', status: 'finished', icon: Reicon.outline.check),
+        (label: 'Rewatching', status: 'repeating', icon: Reicon.outline.repeat),
       ];
+
+  /// 0.2.14: the funnel's format, applied to one list.
+  List<Anime> _withFormat(List<Anime> items) {
+    final String? format = _format;
+    if (format == null) return items;
+    return items.where((Anime a) => a.format == format).toList();
+  }
 
   /// Apply the chosen order to one list. "Recently added" has no
   /// stored timestamp: the merged catalogue keeps insertion order
@@ -178,7 +199,56 @@ class _CollectionScreenState extends State<CollectionScreen> {
         );
         break;
     }
-    return out;
+    // 0.2.14: the direction button beside "Sort by" flips the order.
+    return _descending ? out : out.reversed.toList();
+  }
+
+  /// The format filter behind the funnel button: only the formats this
+  /// list actually holds, plus "All formats".
+  Future<void> _pickFilter(List<Anime> items) async {
+    final List<String> formats = items
+        .map((Anime a) => a.format ?? '')
+        .where((String f) => f.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final String? picked = await showPremiumPicker<String>(
+      context: context,
+      title: 'Filter by format',
+      selected: _format ?? '',
+      options: <PremiumPickerOption<String>>[
+        const PremiumPickerOption(value: '', label: 'All formats'),
+        for (final String format in formats)
+          PremiumPickerOption(
+            value: format,
+            label: _formatLabel(format),
+          ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _format = picked.isEmpty ? null : picked);
+  }
+
+  /// 'TV' → 'TV Show', the label animetsu prints.
+  static String _formatLabel(String raw) {
+    switch (raw) {
+      case 'TV':
+        return 'TV Show';
+      case 'TV_SHORT':
+        return 'TV Short';
+      case 'MOVIE':
+        return 'Movie';
+      case 'ONA':
+        return 'ONA';
+      case 'OVA':
+        return 'OVA';
+      case 'SPECIAL':
+        return 'Special';
+      case 'MUSIC':
+        return 'Music';
+      default:
+        return raw;
+    }
   }
 
   Future<void> _pickSort() async {
@@ -286,10 +356,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
               .toList();
         }
 
-        final List<List<Anime>> lists = <List<Anime>>[
-          for (int i = 0; i < _tabs.length; i++) inList(_tabs[i].status),
-        ];
-        final List<Anime> current = _sorted(lists[_tab], catalogue);
+        // The tab's whole list (the funnel offers the formats it holds),
+        // then the funnel, then the order.
+        final List<Anime> base = inList(_tabs[_tab].status);
+        final List<Anime> current = _sorted(_withFormat(base), catalogue);
 
         return ListView(
           padding: const EdgeInsets.only(bottom: 110),
@@ -327,34 +397,51 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 ],
               ),
             ),
+            // 0.2.14: the pills alone across the width, each with its
+            // little icon, like the site.
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                itemCount: _tabs.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (BuildContext context, int i) {
+                  return _ListTab(
+                    label: _tabs[i].label,
+                    icon: _tabs[i].icon,
+                    selected: i == _tab,
+                    onTap: () => setState(() => _tab = i),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+            // The funnel, "Sort by" and the direction arrow, ended to
+            // the right — animetsu's second row of controls.
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: <Widget>[
-                  // Seven tabs never fit an iPhone width: scroll them,
-                  // and keep "Sort by" pinned to the right edge.
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: <Widget>[
-                          for (int i = 0; i < _tabs.length; i++)
-                            Padding(
-                              padding: EdgeInsets.only(
-                                right: i == _tabs.length - 1 ? 0 : 8,
-                              ),
-                              child: _ListTab(
-                                label: _tabs[i].label,
-                                selected: i == _tab,
-                                onTap: () => setState(() => _tab = i),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                  _IconPill(
+                    icon: Reicon.outline.filter,
+                    tooltip: 'Filter by format',
+                    active: _format != null,
+                    onTap: () => _pickFilter(base),
                   ),
                   const SizedBox(width: 8),
                   _SortPill(label: _sort.label, onTap: _pickSort),
+                  const SizedBox(width: 8),
+                  _IconPill(
+                    icon: _descending
+                        ? Reicon.outline.arrowDown
+                        : Reicon.outline.arrowUp,
+                    tooltip: _descending
+                        ? 'Newest first — tap for oldest first'
+                        : 'Oldest first — tap for newest first',
+                    onTap: () => setState(() => _descending = !_descending),
+                  ),
                 ],
               ),
             ),
@@ -365,6 +452,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   ? _EmptyList(
                       key: ValueKey<String>('empty-${_tabs[_tab].status}'),
                       tab: _tabs[_tab].status,
+                      filtered: _format != null && base.isNotEmpty,
                       secondaryText: secondaryText,
                       primaryText: primaryText,
                     )
@@ -420,11 +508,15 @@ class _CollectionScreenState extends State<CollectionScreen> {
 class _ListTab extends StatelessWidget {
   const _ListTab({
     required this.label,
+    required this.icon,
     required this.selected,
     required this.onTap,
   });
 
   final String label;
+
+  /// Reicon path data drawn before the label (0.2.14).
+  final String icon;
   final bool selected;
   final VoidCallback onTap;
 
@@ -443,19 +535,79 @@ class _ListTab extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
         ),
         alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: selected
-                ? Colors.black
-                : (isDark
-                      ? AppTheme.textSecondaryDark
-                      : AppTheme.textSecondaryLight),
-            fontSize: 13,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ReiconIcon(
+              icon,
+              size: 15,
+              color: selected
+                  ? Colors.black
+                  : (isDark
+                        ? AppTheme.textSecondaryDark
+                        : AppTheme.textSecondaryLight),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected
+                    ? Colors.black
+                    : (isDark
+                          ? AppTheme.textSecondaryDark
+                          : AppTheme.textSecondaryLight),
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 0.2.14: a square control pill (funnel, sort direction) beside
+/// "Sort by" — the site's two icon buttons.
+class _IconPill extends StatelessWidget {
+  const _IconPill({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final String icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color fg = active
+        ? (isDark ? Colors.black : Colors.white)
+        : (isDark
+              ? AppTheme.textSecondaryDark
+              : AppTheme.textSecondaryLight);
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          width: 38,
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active
+                ? (isDark ? Colors.white : Colors.black)
+                : (isDark ? const Color(0xFF1C1C1F) : const Color(0xFFEDEDF2)),
+            borderRadius: BorderRadius.circular(999),
           ),
+          child: ReiconIcon(icon, size: 17, color: fg),
         ),
       ),
     );
@@ -522,31 +674,25 @@ class _EmptyList extends StatelessWidget {
     required this.tab,
     required this.secondaryText,
     required this.primaryText,
+    this.filtered = false,
   });
 
   final String tab;
   final Color secondaryText;
   final Color primaryText;
 
+  /// The list has titles, but the format filter hides them all
+  /// (0.2.14).
+  final bool filtered;
+
   @override
   Widget build(BuildContext context) {
     final String body;
-    switch (tab) {
-      case 'finished':
-        body = 'Finish a series and it lands here.';
-      case 'plan':
-        body = 'Titles you save for later show up here.';
-      case 'dropped':
-        body = 'Titles you drop show up here.';
-      case 'paused':
-        body = 'Pause a series and it waits here.';
-      case 'repeating':
-        body = 'Titles you rewatch show up here.';
-      case 'all':
-        body = 'Connect AniList or MyAnimeList, or save a title, to fill it.';
-      case 'watching':
-      default:
-        body = 'Start watching a title and it lands here.';
+    if (filtered) {
+      body = 'No title in this list has that format. Tap the funnel to '
+          'clear it.';
+    } else {
+      body = _bodyFor(tab);
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 56),
@@ -570,5 +716,25 @@ class _EmptyList extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _bodyFor(String tab) {
+    switch (tab) {
+      case 'finished':
+        return 'Finish a series and it lands here.';
+      case 'plan':
+        return 'Titles you save for later show up here.';
+      case 'dropped':
+        return 'Titles you drop show up here.';
+      case 'paused':
+        return 'Pause a series and it waits here.';
+      case 'repeating':
+        return 'Titles you rewatch show up here.';
+      case 'all':
+        return 'Connect AniList or MyAnimeList, or save a title, to fill it.';
+      case 'watching':
+      default:
+        return 'Start watching a title and it lands here.';
+    }
   }
 }

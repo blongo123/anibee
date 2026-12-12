@@ -15,8 +15,8 @@ import 'settings_store.dart';
 import 'widgets/top_notification.dart';
 import 'screens/collection_screen.dart';
 import 'screens/detail_screen.dart';
-import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/schedule_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/watch_screen.dart';
@@ -322,8 +322,18 @@ class _AppShellState extends State<AppShell> {
                 onWatchNow: (Anime anime) => _openAnime(anime, autoPlay: true),
               ),
             ),
+            // 0.2.14: animetsu's order — Schedule, then Browse, then
+            // My List. Downloads has no destination on the site; it is
+            // still reachable from Settings → Downloads.
             _TabFade(
               active: tab == 1,
+              child: ScheduleScreen(
+                anilist: widget.services.anilist,
+                onOpenAnime: _openAnime,
+              ),
+            ),
+            _TabFade(
+              active: tab == 2,
               child: SearchScreen(
                 onOpenAnime: _openAnime,
                 anilist: widget.services.anilist,
@@ -331,21 +341,12 @@ class _AppShellState extends State<AppShell> {
               ),
             ),
             _TabFade(
-              active: tab == 2,
+              active: tab == 3,
               child: CollectionScreen(
                 store: widget.store,
                 services: widget.services,
                 onOpenAnime: _openAnime,
-                onBrowse: () => AppChrome.instance.setTab(1),
-              ),
-            ),
-            _TabFade(
-              active: tab == 3,
-              child: DownloadsScreen(
-                store: widget.store,
-                services: widget.services,
-                onPlayDownload: _playOffline,
-                embedded: true,
+                onBrowse: () => AppChrome.instance.setTab(2),
               ),
             ),
             _TabFade(

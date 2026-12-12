@@ -332,7 +332,7 @@ class SettingsScreen extends StatelessWidget {
                     title: 'Watchlist',
                     items: watchlistItems,
                     emptyText: "Nothing's here yet",
-                    onViewAll: () => AppChrome.instance.selectTab(2),
+                    onViewAll: () => AppChrome.instance.selectTab(3),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 30, 20, 0),

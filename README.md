@@ -30,6 +30,29 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.14 changed
+
+One request: the top artwork, My List, and the schedule in the bar.
+
+- **The hero art is the site's art.** Home's big top picture used the
+  wide AniList banner (1900x400). A tall hero shows only about a fifth of
+  that strip, so the art looked zoomed in and was upscaled — the "low
+  quality" on screen. It now uses the title's portrait cover, the same
+  picture animetsu paints, cropped to a hero that is 0.53 of the screen
+  height (the site's size).
+- **Every hero slide uses the same art as its poster** — the list no
+  longer prefers titles that happen to have a banner, so no slide shows a
+  different picture from the one below it.
+- **Collection is My List.** The third bottom destination now reads My
+  List with the site's bar-chart icon. The page has icons in every list
+  pill (All / Planning / Watching / On hold / Dropped / Finished /
+  Rewatching), and under them the site's three controls: a funnel that
+  filters by format, "Sort by", and an arrow that flips the order.
+- **Schedule is in the bottom bar** (second destination, before Browse),
+  where animetsu keeps it, and no longer in Home's top-right corner.
+- **Downloads left the bar.** The site has no Downloads destination;
+  downloads stay one tap away in Settings → Downloads.
+
 ## What 0.2.13 changed
 
 Search is now the small animetsu card, and the bottom bar says Browse.

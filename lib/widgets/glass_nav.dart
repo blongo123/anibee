@@ -75,13 +75,17 @@ class GlassNavBar extends StatelessWidget {
 
   // Navigation icons are Reicon Outline (reicon.dev, MIT) — no generic
   // Material icons on the nav pill.
+  // 0.2.14: animetsu's five destinations, in the site's order — Home,
+  // Schedule, Browse, My List, You. Schedule moved here from the top
+  // right of Home, and Collection is now My List. Downloads is not a
+  // destination on the site; it lives in Settings → Downloads.
   static final List<_NavItem> _items = <_NavItem>[
     _NavItem(Reicon.outline.home, 'Home'),
-    // 0.2.13: the site's second destination is Browse, not Search —
+    _NavItem(Reicon.outline.calendar, 'Schedule'),
+    // 0.2.13: the site's third destination is Browse, not Search —
     // search itself is the pop-up on Home and on a title page.
     _NavItem(Reicon.outline.grid, 'Browse'),
-    _NavItem(Reicon.outline.bookmark, 'Collection'),
-    _NavItem(Reicon.outline.download, 'Downloads'),
+    _NavItem(Reicon.outline.chart, 'My List'),
     _NavItem(Reicon.outline.settings, 'You'),
   ];
 

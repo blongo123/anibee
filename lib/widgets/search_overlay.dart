@@ -33,7 +33,9 @@ Future<void> showSearchOverlay(
         // Close the card, then land on the Browse tab (which also
         // leaves whatever page is under it).
         Navigator.of(context).pop();
-        AppChrome.instance.selectTab(1);
+        // 0.2.14: Browse is the third destination now that Schedule sits
+        // in the bar (Home, Schedule, Browse, My List, You).
+        AppChrome.instance.selectTab(2);
       };
   return showGeneralDialog<void>(
     context: context,
