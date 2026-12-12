@@ -30,6 +30,38 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.11 changed
+
+Five reports: the wrong Home rows, no episode pictures, dead season taps,
+a black full screen, and an app that felt slow.
+
+- **Home is the site's Home.** The rows now come from animetsu's own
+  feed (`api.animetsu.site/api/home`), in the site's order: Trending
+  Now, Popular This Season, Top Rated, Top Upcoming, Trending Movies.
+  The old rows asked AniList for a single sort order and could keep a
+  stale answer, which is why the page showed titles nobody was watching
+  any more.
+- **Every episode has its own picture.** The still comes from animetsu's
+  episode list (`img`, a screencap per episode), with title, short
+  description and air date. AniList's few `streamingEpisodes` stills and
+  the poster stay as the fallback only.
+- **A season tap always opens that season.** Both the "Next season" card
+  under the episodes and the season tiles on the Related tab switched
+  only after an AniList round trip, and did nothing when that answer was
+  slow or empty. The page now opens from the season data already on
+  screen, and the full entry fills in behind it. Animetsu's own season
+  list is the fallback.
+- **Full screen keeps the picture.** Opening the episode full screen
+  re-opened the stream the page was already playing: the output went
+  black while the sound continued, and the episode restarted. The same
+  stream is now handed over without a reload, the watch page stops
+  drawing its own copy of the video while the full player is up, and a
+  watchdog rebuilds a dead video output at the same second.
+- **Faster.** One request paints Home instead of four; the Kitsu episode
+  request is skipped when animetsu already answered; episode stills and
+  metadata are cached on disk; artwork downloads run six at a time
+  instead of forty.
+
 ## What 0.2.9 changed
 
 Three requests.

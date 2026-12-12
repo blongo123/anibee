@@ -5,6 +5,7 @@ import '../settings_store.dart';
 import 'airing_notifications.dart';
 import 'airing_service.dart';
 import 'anilist_service.dart';
+import 'animetsu_service.dart';
 import 'anikage_resolver.dart';
 import 'animesama_resolver.dart';
 import 'anisuge_resolver.dart';
@@ -37,7 +38,9 @@ class AppServices {
     required this.airingNotifications,
     this.configService,
     KitsuEpisodes? kitsuEpisodes,
-  })  : anisuge = anisuge ?? AnisugeResolver(anilist: anilist),
+    AnimetsuService? animetsu,
+  })  : animetsu = animetsu ?? AnimetsuService(),
+        anisuge = anisuge ?? AnisugeResolver(anilist: anilist),
         anikage = anikage ?? AnikageResolver(anilist: anilist),
         kitsuEpisodes = kitsuEpisodes ?? KitsuEpisodes(),
         animesama = animesama ??
@@ -58,6 +61,7 @@ class AppServices {
     final AniListService anilist = AniListService();
     return AppServices(
       anilist: anilist,
+      animetsu: AnimetsuService(),
       miruro: MiruroResolver(anilist: anilist),
       anisuge: AnisugeResolver(anilist: anilist),
       anikage: AnikageResolver(anilist: anilist),
@@ -79,6 +83,12 @@ class AppServices {
   }
 
   final AniListService anilist;
+
+  /// 0.2.11: animetsu's own catalogue API — the Home rows, the
+  /// per-episode stills and the season list all come from here, so the
+  /// app shows what the site shows.
+  final AnimetsuService animetsu;
+
   final MiruroResolver miruro;
 
   /// AniSuge (0.2.24): anisuge.tv, AnimeWave clone — same backend

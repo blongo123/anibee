@@ -656,14 +656,27 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _fallbackAniSkip = AniSkipService();
 
     // Landscape + immersive, like a real video player.
-    SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    //
+    // 0.2.11: the rotation is asked for AFTER the first frame. Asking
+    // for it inside initState rotates the window while the route is
+    // still animating in — iOS lays the new window out behind the
+    // transition and the first frames of the episode are painted into
+    // a surface the screen has already left, which is one way a full
+    // screen opens black.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    });
 
-    // Hand the shared player to the full screen, apply Settings.
-    unawaited(widget.trailer.expandToFull());
+    // Hand the shared player to the full screen, apply Settings. While a
+    // TV has the picture the surface is handed over silent — this screen
+    // must not start the same episode on the phone.
+    unawaited(widget.trailer.expandToFull(play: !_airplayActive));
+    _watchSurface();
     unawaited(widget.trailer.applyHwdec(_store.hwDecoding));
     _applySubtitlePipeline();
     // 0.2.20: start Cast discovery when the player opens, not at
@@ -696,6 +709,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // silent — no data simply means no Skip button).
     unawaited(_loadSkipTimes(_currentEpisode));
   }
+
+  /// 0.2.11: the black-picture watchdog (see [_watchSurface]).
+  Timer? _surfaceTimer;
+  int _surfaceRepairs = 0;
 
   /// 0.2.60: "invisible failover". A stream that buffers for 12 s with
   /// the picture stuck asks the watch page for another provider at the
@@ -758,6 +775,52 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
   }
 
+  /// 0.2.11 — THE PICTURE CANNOT STAY BLACK.
+  ///
+  /// mpv feeds one texture, and it can drop its video output while the
+  /// audio keeps playing (a decoder/segment hiccup on HLS does it). The
+  /// app cannot see frames, but it can see what the video output is
+  /// painting: the texture id and the rectangle the native side reports.
+  /// While an episode is playing past its first second, no texture — or
+  /// the 1-pixel placeholder — means the output is dead. The repair is
+  /// mpv's own: switch the video track off and on again, which rebuilds
+  /// the output chain on the same player at the same second.
+  void _watchSurface() {
+    _surfaceTimer?.cancel();
+    _surfaceTimer = Timer.periodic(const Duration(seconds: 3), (Timer _) {
+      if (!mounted || _inPip) return;
+      if (widget.trailer.loadError != null || _airplayActive) return;
+      if (!_player.state.playing) return;
+      if (_player.state.position < const Duration(seconds: 1)) return;
+      // Only a definite signal repairs the output: no texture at all,
+      // or a 1-pixel one. A platform that reports no rectangle must
+      // never be read as "dead" — that would toggle the video track on
+      // a perfectly good picture.
+      final int? id = widget.trailer.controller.id.value;
+      final Rect? rect = widget.trailer.controller.rect.value;
+      final bool textureMissing = id == null || id <= 0;
+      final bool rectDead = rect != null && (rect.width <= 1 || rect.height <= 1);
+      final bool painting = !textureMissing && !rectDead;
+      if (painting) {
+        _surfaceRepairs = 0;
+        return;
+      }
+      if (_surfaceRepairs >= 2) return;
+      _surfaceRepairs++;
+      unawaited(_restartVideoOutput());
+    });
+  }
+
+  Future<void> _restartVideoOutput() async {
+    await _setMpvProperty(_player, 'vid', 'no');
+    await widget.trailer.applyHwdec(_store.hwDecoding);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (!mounted) return;
+    await _setMpvProperty(_player, 'vid', 'auto');
+    if (!mounted) return;
+    if (!_player.state.playing) unawaited(_player.play());
+  }
+
   void _watchForStalls() {
     _stallSub?.cancel();
     _stallSub = _player.stream.buffering.listen((bool buffering) {
@@ -784,6 +847,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.68: restore the bar FIRST — a failure later in this clean-up
     // must never leave the user without navigation.
     AppChrome.instance.showNav(this);
+    _surfaceTimer?.cancel();
     _stallTimer?.cancel();
     _stallSub?.cancel();
     // 0.2.9: a TV that has the picture KEEPS it when this screen closes —
@@ -1567,6 +1631,31 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// uses, so the verify-and-retry rule in [_onPosition] applies to it
   /// as well — a seek that mpv drops no longer restarts the episode.
   Future<void> _loadStream(ResolvedStream stream, {Duration? startAt}) async {
+    // 0.2.11 — THE PICTURE THAT IS ALREADY THERE IS NOT RE-OPENED.
+    //
+    // The watch page hands this screen the very stream its own player is
+    // already showing, through the same mpv instance. Re-opening it here
+    // tore the video output down and let it come back on its own: the
+    // full screen went BLACK (sound kept playing) and the episode
+    // restarted at 00:00 — and the wait for the new open is exactly the
+    // "slow" the user feels when the picture should just grow.
+    //
+    // Same URL, loaded, healthy, and no jump asked for = nothing to load.
+    // Every other case (another episode, Sub ⇄ Dub, another server, a
+    // retry after an error, a resume target) still re-opens.
+    final bool alreadyLive = widget.trailer.loaded &&
+        !widget.trailer.isDisposed &&
+        widget.trailer.loadError == null &&
+        widget.trailer.url == stream.url &&
+        (startAt == null || startAt <= const Duration(seconds: 5));
+    if (alreadyLive) {
+      _currentStream = stream;
+      _englishFetchTried = false;
+      unawaited(_maybeFetchEnglishSubtitles(stream));
+      unawaited(_applyDubSubtitles());
+      unawaited(_prepareAirPlay(stream, positionMs: null));
+      return;
+    }
     if (startAt != null && startAt > const Duration(seconds: 5)) {
       _resumeApplied = true;
       _resumeTarget = startAt.inSeconds.toDouble();

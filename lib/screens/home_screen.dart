@@ -7,6 +7,7 @@ import '../models.dart';
 import '../services/airing_notifications.dart';
 import '../services/airing_service.dart';
 import '../services/anilist_service.dart';
+import '../services/animetsu_service.dart';
 import '../services/app_services.dart';
 import '../services/for_you_service.dart';
 import '../services/viewer_store.dart';
@@ -25,10 +26,10 @@ import '../widgets/top_notification.dart';
 ///
 /// Full-bleed hero carousel with the wordmark over it (title, "TV Show /
 /// AIRING / year" labels, Watch Now + "+") -> page dots -> Continue
-/// Watching -> Trending Now / Popular / Top Rated / Newest rows, each
-/// straight from AniList with a "see all" arrow -> For You -> Airing
-/// Soon -> Movies -> today's releases. Offline every row falls back to
-/// the bundled catalogue.
+/// Watching -> Trending Now / Popular This Season / Top Rated /
+/// Top Upcoming rows, each straight from animetsu's own feed with a
+/// "see all" arrow -> For You -> Airing Soon -> Movies -> today's
+/// releases. Offline every row falls back to the bundled catalogue.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -70,18 +71,22 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _autoTimer;
   int _page = 0;
 
-  /// 0.2.69: the four Home rows, in the order AniList itself ranks
-  /// them. Empty means "not loaded yet, or no network" — each row then
-  /// falls back to the bundled catalogue, so Home is never blank.
-  List<Anime> _trending = const <Anime>[];
-  List<Anime> _popular = const <Anime>[];
-  List<Anime> _topRated = const <Anime>[];
-  List<Anime> _upcoming = const <Anime>[];
+  /// 0.2.11: every Home row comes from animetsu's own feed, so the page
+  /// matches the site. Null means "not loaded yet, or offline" — each
+  /// row then falls back to the bundled catalogue, so Home is never
+  /// blank.
+  AnimetsuHome? _home;
+
+  /// The client that answers with the feed. The app passes AppServices
+  /// down; tests (and an unwired Home) share one fallback instance so
+  /// they never build a second cache.
+  static final AnimetsuService _fallbackAnimetsu = AnimetsuService();
+  AnimetsuService get _animetsu =>
+      widget.services?.animetsu ?? _fallbackAnimetsu;
 
   /// MOVIES row (0.2.9, last section on Home): starts on the bundled
-  /// list so the row is never blank, then swaps in the live AniList
-  /// popular movies when the query answers. Fixed bottom section —
-  /// it ignores the genre chips and the tab bar.
+  /// list so the row is never blank, then swaps in animetsu's `movies`
+  /// row when the feed answers. Fixed bottom section.
   List<Anime> _movies = mockMovies();
 
   /// AIRING SOON (0.2.10): upcoming episodes for followed titles
@@ -132,8 +137,11 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) unawaited(_loadForYou());
       }),
     );
-    unawaited(_loadRows());
-    unawaited(_loadMovies());
+    unawaited(_loadHome());
+    // The movies row starts its own (cheap, cached) answer at the same
+    // time: a slow or missing feed must never leave that row blank. The
+    // feed's own `movies` list wins when it has one.
+    unawaited(_loadMoviesFallback());
     unawaited(_loadAiring());
     _wasConnected = widget.store.anilistConnected;
     widget.store.addListener(_onStoreChanged);
@@ -245,41 +253,38 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Anime> get _catalogue => mockCatalogue();
 
-  /// 0.2.69: Trending Now — AniList's own trending order, never a local
-  /// re-sort. Falls back to the bundled catalogue when offline so the
-  /// page still has artwork.
-  List<Anime> get _rowTrending =>
-      _trending.isNotEmpty ? _trending : _catalogue.sublist(1, 13);
+  /// 0.2.11: Trending Now — animetsu's own trending order, never a
+  /// local re-sort. Falls back to the bundled catalogue when offline so
+  /// the page still has artwork.
+  List<Anime> get _rowTrending => _row(_home?.trending, 1, 13);
 
-  /// 0.2.6: "Popular This Season" — AniList popularity narrowed to the
-  /// season that is airing now, so the row always matches the site.
-  List<Anime> get _rowPopular =>
-      _popular.isNotEmpty ? _popular : _catalogue.sublist(13, 25);
+  /// 0.2.11: "Popular This Season" — animetsu's `seasonal` row, which
+  /// is the site's own pick of the shows airing now.
+  List<Anime> get _rowPopular => _row(_home?.seasonal, 13, 25);
 
-  /// The anime season that is airing now (AniList quarters).
-  static (String, int) _seasonNow([DateTime? at]) {
-    final DateTime now = at ?? DateTime.now();
-    final int m = now.month;
-    final String season = m <= 3
-        ? 'WINTER'
-        : m <= 6
-        ? 'SPRING'
-        : m <= 9
-        ? 'SUMMER'
-        : 'FALL';
-    return (season, now.year);
+  /// A live row, or the bundled catalogue slice when the feed has not
+  /// answered (first frame, offline).
+  List<Anime> _row(List<Anime>? live, int from, int to) {
+    if (live != null && live.isNotEmpty) return live;
+    final List<Anime> fallback = _catalogue;
+    if (fallback.isEmpty) return const <Anime>[];
+    final int end = to > fallback.length ? fallback.length : to;
+    final int start = from >= end ? 0 : from;
+    return fallback.sublist(start, end);
   }
 
   List<Anime> get _rowTopRated {
-    if (_topRated.isNotEmpty) return _topRated;
+    final List<Anime>? live = _home?.top;
+    if (live != null && live.isNotEmpty) return live;
     return List<Anime>.of(_catalogue)
       ..sort((Anime a, Anime b) => b.rating.compareTo(a.rating));
   }
 
-  /// 0.2.6: "Top Upcoming" — AniList titles that have not started yet,
-  /// most anticipated first.
+  /// 0.2.11: "Top Upcoming" — animetsu's `upcoming` row: titles that
+  /// have not started yet, most anticipated first.
   List<Anime> get _rowUpcoming {
-    if (_upcoming.isNotEmpty) return _upcoming;
+    final List<Anime>? live = _home?.upcoming;
+    if (live != null && live.isNotEmpty) return live;
     return List<Anime>.of(_catalogue)
       ..sort((Anime a, Anime b) => b.year.compareTo(a.year));
   }
@@ -299,52 +304,36 @@ class _HomeScreenState extends State<HomeScreen> {
     return seen.take(6).toList();
   }
 
-  /// 0.2.69: load the Home rows from AniList, all at once. A row that
-  /// answers with nothing keeps its bundled fallback.
+  /// 0.2.11: ONE request paints every Home row.
   ///
-  /// 0.2.6: the rows are the site's own — Trending Now, Popular This
-  /// Season, Top Rated and Top Upcoming.
-  Future<void> _loadRows() async {
-    final (String, int) season = _seasonNow();
-    final List<List<Anime>> got = await Future.wait(<Future<List<Anime>>>[
-      widget.anilist.fetchRanked(sort: 'TRENDING_DESC', limit: 20),
-      widget.anilist.fetchRanked(
-        sort: 'POPULARITY_DESC',
-        status: 'RELEASING',
-        season: season.$1,
-        seasonYear: season.$2,
-        limit: 20,
-      ),
-      widget.anilist.fetchRanked(sort: 'SCORE_DESC', limit: 20),
-      widget.anilist.fetchRanked(
-        sort: 'POPULARITY_DESC',
-        status: 'NOT_YET_RELEASED',
-        limit: 20,
-      ),
-    ]);
-    if (!mounted) return;
+  /// The rows used to be four separate AniList queries plus a fifth for
+  /// the movies — five round trips on every cold home, and an old one
+  /// could keep stale titles on screen. animetsu's feed answers with
+  /// every row at once, in the site's own order, and the service keeps
+  /// it (10 minutes in memory, then on disk), so coming back to Home
+  /// costs no network at all.
+  Future<void> _loadHome() async {
+    final AnimetsuHome? home = await _animetsu.home();
+    if (!mounted || home == null) return;
     setState(() {
-      _trending = got[0];
-      _popular = got[1];
-      _topRated = got[2];
-      _upcoming = got[3];
+      _home = home;
+      if (home.movies.isNotEmpty) _movies = home.movies;
       _page = 0;
     });
   }
 
-  /// TRENDING MOVIES (0.2.9). A failed or empty query keeps the bundled
-  /// list — the row never goes blank.
-  ///
-  /// 0.2.8: the row is animetsu's `Trending Movies` (/browse?format=MOVIE
-  /// with the trending sort), not movies by popularity — so the same
-  /// films in the same order as the site's row.
-  Future<void> _loadMovies() async {
+  /// TRENDING MOVIES (0.2.9): the one row AniList still answers for, so
+  /// the row is never blank while the feed is slow, offline, or has no
+  /// `movies` list. The feed's own `movies` row wins once it lands.
+  Future<void> _loadMoviesFallback() async {
     final List<Anime> live = await widget.anilist.fetchRanked(
       sort: 'TRENDING_DESC',
       format: 'MOVIE',
       limit: 20,
     );
     if (!mounted || live.isEmpty) return;
+    // The feed already filled the row — keep its own pick.
+    if ((_home?.movies ?? const <Anime>[]).isNotEmpty) return;
     setState(() => _movies = live);
   }
 
@@ -733,10 +722,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 primaryText: primaryText,
                 onMore: () => _openCategory(
                   'Trending Now',
-                  () => widget.anilist.fetchRanked(
-                    sort: 'TRENDING_DESC',
-                    limit: 40,
-                  ),
+                  () => Future<List<Anime>>.value(_rowTrending),
                 ),
               ),
               _section(
@@ -745,16 +731,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 primaryText: primaryText,
                 onMore: () => _openCategory(
                   'Popular This Season',
-                  () {
-                    final (String, int) season = _seasonNow();
-                    return widget.anilist.fetchRanked(
-                      sort: 'POPULARITY_DESC',
-                      status: 'RELEASING',
-                      season: season.$1,
-                      seasonYear: season.$2,
-                      limit: 40,
-                    );
-                  },
+                  () => Future<List<Anime>>.value(_rowPopular),
                 ),
               ),
               _section(
@@ -763,10 +740,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 primaryText: primaryText,
                 onMore: () => _openCategory(
                   'Top Rated',
-                  () => widget.anilist.fetchRanked(
-                    sort: 'SCORE_DESC',
-                    limit: 40,
-                  ),
+                  () => Future<List<Anime>>.value(_rowTopRated),
                 ),
               ),
 
@@ -946,11 +920,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 primaryText: primaryText,
                 onMore: () => _openCategory(
                   'Top Upcoming',
-                  () => widget.anilist.fetchRanked(
-                    sort: 'POPULARITY_DESC',
-                    status: 'NOT_YET_RELEASED',
-                    limit: 40,
-                  ),
+                  () => Future<List<Anime>>.value(_rowUpcoming),
                 ),
               ),
               // RECENT RELEASES (0.2.39): today's episodes only, as an

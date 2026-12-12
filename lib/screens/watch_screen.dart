@@ -10,6 +10,7 @@ import '../models.dart';
 import '../player/mini_player.dart';
 import '../services/airplay_service.dart';
 import '../services/anilist_service.dart';
+import '../services/animetsu_service.dart';
 import '../player/trailer_player.dart';
 import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
@@ -143,6 +144,12 @@ class _WatchScreenState extends State<WatchScreen> {
   StreamSubscription<Duration>? _progressSub;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   late Episode _episode;
+
+  /// 0.2.11: this page's own copy of the episode list. Detail hands the
+  /// list over with every episode's still already on it; a page opened
+  /// from Continue Watching has none, so [_loadEpisodeStills] fills them
+  /// in and the cards repaint from here.
+  late List<Episode> _episodes;
   ResolvedStream? _stream;
   late String _subDub;
   String? _debrid;
@@ -197,6 +204,7 @@ class _WatchScreenState extends State<WatchScreen> {
     // navigation bar (the other is the full-screen player).
     AppChrome.instance.hideNav(this);
     _episode = widget.initialEpisode;
+    _episodes = widget.episodes;
     _subDub = widget.subDub;
     _stream = widget.stream;
     _server = widget.store.preferredServer;
@@ -209,6 +217,7 @@ class _WatchScreenState extends State<WatchScreen> {
     _watchStalls();
     _watchProgress();
     unawaited(_loadNextSeason());
+    unawaited(_loadEpisodeStills());
     _completedSub = widget.trailer.player.stream.completed.listen(
       _onCompleted,
     );
@@ -223,7 +232,7 @@ class _WatchScreenState extends State<WatchScreen> {
   String get _threadKey => '$_animeKey#ep${_episode.number}';
 
   List<Episode> get _orderedEpisodes {
-    final List<Episode> list = List<Episode>.of(widget.episodes)
+    final List<Episode> list = List<Episode>.of(_episodes)
       ..sort(
         (Episode a, Episode b) =>
             _ascending ? a.number.compareTo(b.number) : b.number.compareTo(a.number),
@@ -719,7 +728,18 @@ class _WatchScreenState extends State<WatchScreen> {
       final ({List<SeasonInfo> entries, bool failed}) family =
           await widget.services.anilist.fetchFamily(id);
       if (!mounted) return;
-      final SeasonInfo? next = nextFamilyEntry(id, family.entries);
+      List<SeasonInfo> entries = family.entries;
+      // 0.2.11: no AniList family (a season with no relation edge yet,
+      // a rate limit) used to mean no card at all. animetsu lists the
+      // family itself, so the card still appears.
+      if (entries.length < 2) {
+        final List<SeasonInfo> fromSite = seasonInfosFromAnimetsu(
+          await widget.services.animetsu.seasons(id),
+        );
+        if (!mounted) return;
+        if (fromSite.length > entries.length) entries = fromSite;
+      }
+      final SeasonInfo? next = nextFamilyEntry(id, entries);
       if (next == null || next.id == id) return;
       setState(() => _nextSeason = next);
     } catch (_) {
@@ -727,18 +747,35 @@ class _WatchScreenState extends State<WatchScreen> {
     }
   }
 
-  /// Open the next season / movie / OVA: its real AniList entry, then its
-  /// episode page playing the first episode.
+  /// 0.2.11 — the episode list's own episode pictures.
+  ///
+  /// Detail already puts animetsu's still on each episode it hands over;
+  /// a page opened straight from Continue Watching has none. One cached
+  /// request fills them in, and the cards repaint from [_episodes].
+  Future<void> _loadEpisodeStills() async {
+    if (_episodes.every((Episode e) => e.thumbnailUrl != null)) return;
+    final int? id = widget.anime.anilistId ??
+        await widget.services.anilist.resolveId(widget.anime.title);
+    if (id == null || !mounted) return;
+    final Map<int, AnimetsuEpisode> stills =
+        await widget.services.animetsu.episodeMap(id);
+    if (!mounted || stills.isEmpty) return;
+    if (widget.anime.anilistId != null && widget.anime.anilistId != id) return;
+    setState(() {
+      _episodes = applyAnimetsuEpisodes(_episodes, stills);
+    });
+  }
+
+  /// Open the next season / movie / OVA: its own page, playing the first
+  /// episode.
+  ///
+  /// 0.2.11: built from the family row we already have, so the tap opens
+  /// the page at once. It used to wait for an AniList lookup first and
+  /// did nothing when that lookup was slow or dead — the dead "Next
+  /// season" card the user reported.
   Future<void> _openSeason(SeasonInfo season) async {
-    final Anime? entry = await widget.services.anilist.mediaById(season.id);
     if (!mounted) return;
-    if (entry == null) {
-      TopNotification.show(context, 'That season did not load — try again.');
-      return;
-    }
-    final Anime anime = entry.copyWith(
-      seasonNumber: season.tvIndex > 0 ? season.tvIndex : entry.seasonNumber,
-    );
+    final Anime anime = animeFromSeasonInfo(season);
     await Navigator.of(context).push(
       SmoothPageRoute<void>(
         builder: (BuildContext context) => DetailScreen(
@@ -855,7 +892,11 @@ class _WatchScreenState extends State<WatchScreen> {
     if (_scroll.hasClients && _scroll.offset > 4) _scroll.jumpTo(0);
     // 0.2.67: the full player answers the TV's end-of-episode event while
     // it is up, so this page stays quiet for that stretch.
-    _fullScreenOpen = true;
+    // 0.2.11: this page stops drawing the picture while the full player
+    // owns it. Two `Video` widgets on one controller lost the texture
+    // (a black screen with the sound still playing); the Hero flight
+    // carries the still frame across, so the slot can be black here.
+    setState(() => _fullScreenOpen = true);
     final PlayerExit exit =
         await Navigator.of(context).push<PlayerExit>(
               // Cross-fade, not a sideways slide: the video's own Hero
@@ -906,8 +947,8 @@ class _WatchScreenState extends State<WatchScreen> {
             ) ??
             PlayerExit.closed;
     // 0.2.67: the full player is gone — this page owns the TV again.
-    _fullScreenOpen = false;
     if (!mounted) return;
+    setState(() => _fullScreenOpen = false);
     // 0.2.7: the player closed to make room for the next season — this
     // page must not reload the finished episode underneath it.
     if (_seasonChangePending) {
@@ -1494,11 +1535,16 @@ class _WatchScreenState extends State<WatchScreen> {
                 flightShuttleBuilder: videoHeroFlightBuilder(
                   widget.trailer.controller,
                 ),
-                child: Video(
-                  controller: widget.trailer.controller,
-                  controls: NoVideoControls,
-                  fit: BoxFit.contain,
-                ),
+                // 0.2.11: while the full player is up it owns the one
+                // `Video` surface for this controller. Drawing a second
+                // one here blanked the picture in full screen.
+                child: _fullScreenOpen
+                    ? const ColoredBox(color: Colors.black)
+                    : Video(
+                        controller: widget.trailer.controller,
+                        controls: NoVideoControls,
+                        fit: BoxFit.contain,
+                      ),
               ),
               if (_error != null)
                 ColoredBox(
@@ -2132,7 +2178,7 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 
   Episode? _nextEpisode() {
-    for (final Episode e in widget.episodes) {
+    for (final Episode e in _episodes) {
       if (e.number == _episode.number + 1) return e;
     }
     return null;

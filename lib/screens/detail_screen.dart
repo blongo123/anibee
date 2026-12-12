@@ -9,6 +9,7 @@ import '../app_chrome.dart';
 import '../models.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
+import '../services/animetsu_service.dart';
 import '../services/app_services.dart';
 import '../services/kitsu_episodes.dart';
 import '../services/miruro_resolver.dart';
@@ -247,8 +248,24 @@ class _DetailScreenState extends State<DetailScreen> {
     // specials and ONAs are part of the story and belong in the row.
     final ({List<SeasonInfo> entries, bool failed}) family =
         await _services.anilist.fetchFamily(anilistId);
-    final List<SeasonInfo> seasons = family.entries;
+    List<SeasonInfo> seasons = family.entries;
+    bool failed = family.failed;
     if (!mounted) return;
+    // 0.2.11: AniList's relation walk cannot always answer (a season
+    // with no edge yet, a rate limit, a dead query), and an empty family
+    // meant no season tiles and no "Next season" card at all. animetsu
+    // lists the same family in one cached request — use it when AniList
+    // came back short.
+    if (seasons.length < 2) {
+      final List<SeasonInfo> fromSite = seasonInfosFromAnimetsu(
+        await _services.animetsu.seasons(anilistId),
+      );
+      if (!mounted) return;
+      if (fromSite.length > seasons.length) {
+        seasons = fromSite;
+        failed = false;
+      }
+    }
     // 0.2.30: heal the season number for entries opened from Search /
     // Continue Watching, which never carried one — without it the
     // title-based resolvers play S1.
@@ -258,7 +275,7 @@ class _DetailScreenState extends State<DetailScreen> {
     setState(() {
       _seasons = seasons;
       _seasonsLoading = false;
-      _seasonsFailed = family.failed;
+      _seasonsFailed = failed;
       if (number != null && _anime.seasonNumber != number) {
         _anime = _anime.copyWith(seasonNumber: number);
       }
@@ -282,13 +299,26 @@ class _DetailScreenState extends State<DetailScreen> {
   /// itself), so scrolling never re-fetches. The identity guard
   /// drops a stale response if the user switched seasons mid-fetch.
   Future<void> _loadEpisodeThumbnails() async {
-    final Anime animeAtCall = _anime;
     final int? anilistId = await _anilistId();
     if (anilistId == null) return;
+    // 0.2.11: animetsu's own episode stills first — one real screencap
+    // per episode (the pictures the site shows), plus that episode's
+    // title, description and air date. AniList's `streamingEpisodes`
+    // (a handful of "Episode 1" stills) stays as the fallback.
+    final Map<int, AnimetsuEpisode> stills =
+        await _services.animetsu.episodeMap(anilistId);
+    if (!mounted) return;
+    if (_anime.anilistId != null && _anime.anilistId != anilistId) return;
+    if (stills.isNotEmpty) {
+      setState(() {
+        _episodes = applyAnimetsuEpisodes(_episodes, stills);
+      });
+      return;
+    }
     final Map<int, String> thumbs = await _services.anilist
         .fetchEpisodeThumbnails(anilistId, episodeCount: _anime.episodeCount);
     if (!mounted || thumbs.isEmpty) return;
-    if (!identical(_anime, animeAtCall)) return;
+    if (_anime.anilistId != null && _anime.anilistId != anilistId) return;
     setState(() {
       _episodes = _episodes
           .map(
@@ -316,6 +346,14 @@ class _DetailScreenState extends State<DetailScreen> {
   Future<void> _loadEpisodeMetadata() async {
     final int? anilistId = await _anilistId();
     if (anilistId == null) return;
+    // 0.2.11: when animetsu already described every episode (title,
+    // description, air date, still) this second request is one more
+    // wait for nothing — and its late answer used to overwrite the
+    // real screencap. Animetsu is cached by then, so the check is free.
+    final Map<int, AnimetsuEpisode> animetsu =
+        await _services.animetsu.episodeMap(anilistId);
+    if (!mounted) return;
+    if (animetsu.isNotEmpty) return;
     final List<KitsuEpisodeMeta> metas =
         await _services.kitsuEpisodes.fetchForAnilistId(
       anilistId,
@@ -335,7 +373,10 @@ class _DetailScreenState extends State<DetailScreen> {
           synopsis: meta.synopsis,
           airDate: meta.airDate,
           duration: meta.durationString,
-          thumbnailUrl: meta.thumbnailUrl,
+          // 0.2.11: never overwrite a still animetsu already gave us —
+          // this metadata call lands later and used to replace the real
+          // screencap with the poster fallback.
+          thumbnailUrl: ep.thumbnailUrl ?? meta.thumbnailUrl,
         );
       }).toList();
     });
@@ -424,34 +465,29 @@ class _DetailScreenState extends State<DetailScreen> {
   /// own AniList entry and rebuild the episodes through the existing
   /// path (mockEpisodes + the same resolver). The banner, title,
   /// synopsis and rating follow the season's own entry.
+  /// 0.2.11 — switch to another season / movie / OVA.
+  ///
+  /// The page switches AT ONCE from the family row we already hold, then
+  /// the AniList entry fills in the banner, synopsis, score and status
+  /// when it arrives. It used to wait for that lookup first: on a slow
+  /// or rate-limited connection the tile did nothing (or showed a
+  /// message) — the dead taps the user reported on the Related tab and
+  /// on the "Next season" card.
   Future<void> _selectSeason(SeasonInfo season) async {
     if (_selectingSeason ||
         season.id == (_anime.anilistId ?? _resolvedAnilistId)) {
       return;
     }
-    setState(() => _selectingSeason = true);
-    final Anime? next = await _services.anilist.mediaById(season.id);
-    if (!mounted) return;
-    if (next == null) {
-      setState(() => _selectingSeason = false);
-      TopNotification.show(context, 'Season load nahi hua — dobara try karo.');
-      return;
-    }
-    // 0.2.30: carry the chain position into the new entry — the
-    // resolvers need it to tell S2+ from S1 (same title).
-    // 0.2.33: a movie / OVA between two seasons must not shift the
-    // season numbers — the family carries its own TV index.
     setState(() {
-      // A movie / OVA / special has no season position: keep the
-      // entry's own (null) season number so the resolver treats it as
-      // a standalone title instead of "season 3".
-      _anime = next.copyWith(
-        seasonNumber: season.tvIndex > 0
-            ? season.tvIndex
-            : next.seasonNumber,
-      );
-      _episodes = mockEpisodes(next);
+      // 0.2.11: not a loading flag any more — the page has already
+      // switched, so another tile stays tappable.
       _selectingSeason = false;
+      // 0.2.30: carry the chain position into the new entry — the
+      // resolvers need it to tell S2+ from S1 (same title). A movie /
+      // OVA / special has no position, so it stays standalone.
+      _anime = animeFromSeasonInfo(season);
+      _resolvedAnilistId = season.id;
+      _episodes = mockEpisodes(_anime);
       // 0.2.35: a new entry has its own AniList stats, overview and
       // recommendations — drop the old ones instead of showing the
       // previous season's numbers.
@@ -461,11 +497,33 @@ class _DetailScreenState extends State<DetailScreen> {
       _showAllCharacters = false;
       _similar = const <Anime>[];
     });
-    // The new season has its own episode thumbnails (0.2.9) and
-    // its own real episode metadata from Kitsu (0.2.31).
     unawaited(_loadExtras());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
+    // The full entry (banner, synopsis, rating, status) arrives after
+    // the page has already switched. A failure here leaves the page on
+    // the family data — never a dead tap.
+    final Anime? full = await _services.anilist.mediaById(season.id);
+    if (!mounted) return;
+    setState(() {
+      if (full == null || _anime.anilistId != season.id) return;
+      _anime = full.copyWith(
+        seasonNumber: season.tvIndex > 0
+            ? season.tvIndex
+            : full.seasonNumber,
+      );
+      // A movie / OVA reports 0 episodes on AniList; the family row had
+      // the real count, so only rebuild when the full entry disagrees.
+      if (_anime.episodeCount > 0 &&
+          _anime.episodeCount != _episodes.length) {
+        _episodes = mockEpisodes(_anime);
+      }
+    });
+    if (full != null) {
+      unawaited(_loadExtras());
+      unawaited(_loadEpisodeThumbnails());
+      unawaited(_loadEpisodeMetadata());
+    }
   }
 
   /// 0.2.49: a player handed to the mini window is no longer ours to

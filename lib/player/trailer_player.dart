@@ -532,18 +532,27 @@ class TrailerPlayer extends ChangeNotifier {
   }
 
   /// Hand the surface to the full player screen.
-  Future<void> expandToFull() async {
+  ///
+  /// 0.2.11: [play] is false when a TV already holds the picture — the
+  /// screen must hand over the surface (and stay silent) instead of
+  /// starting the same episode on the phone as well.
+  Future<void> expandToFull({bool play = true}) async {
     final int generation = _loadGeneration;
     _inlineActive = false;
     notifyListeners();
+    if (!play) return;
+    // 0.2.11: the picture starts first. Volume and the playlist mode are
+    // settings, not gates — waiting for both before play() was one full
+    // round trip of a black screen between the two routes.
+    final Future<void> mode = _player.setPlaylistMode(PlaylistMode.none);
     await _player.setVolume(100);
-    // 0.2.10: none, not `single` (which loops the media — see
-    // loadStream). The full player owns the end-of-episode card.
-    await _player.setPlaylistMode(PlaylistMode.none);
     // 0.2.27: a stop (or a newer load) may have landed while this
     // was awaiting — do not restart audio for a closed player.
     if (generation != _loadGeneration) return;
     await _player.play();
+    // 0.2.10: none, not `single` (which loops the media — see
+    // loadStream). The full player owns the end-of-episode card.
+    unawaited(mode);
   }
 
   /// 0.2.49: the full player was closed by dragging DOWN onto the

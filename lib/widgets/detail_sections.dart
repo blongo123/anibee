@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/anilist_service.dart';
+import '../services/animetsu_service.dart';
 import '../theme.dart';
 import 'fast_image.dart';
 import 'poster.dart';
@@ -565,6 +566,59 @@ class _RelatedRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 0.2.11 — one family entry as an [Anime], built from the season row we
+/// already hold.
+///
+/// The Related tiles and the "Next season" card open this at once. They
+/// used to wait for a separate AniList lookup first, so on a slow or
+/// rate-limited connection the tap did nothing at all (the dead taps the
+/// user reported). The full entry still arrives afterwards and fills in
+/// the banner, synopsis, score and status.
+Anime animeFromSeasonInfo(SeasonInfo info) {
+  return Anime(
+    id: 'anilist-${info.id}',
+    anilistId: info.id,
+    title: info.title,
+    rating: 0,
+    year: info.year ?? 0,
+    episodeCount: info.episodes,
+    genres: const <String>[],
+    synopsis: '',
+    posterUrl: info.coverUrl,
+    format: info.format.isEmpty ? null : info.format,
+    seasonNumber: info.tvIndex > 0 ? info.tvIndex : null,
+    gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
+  );
+}
+
+/// 0.2.11 — animetsu's season list as the app's [SeasonInfo]s.
+///
+/// AniList's relation walk has no answer for a brand-new season (no edge
+/// yet), after a rate limit, or when the family genuinely is not linked.
+/// animetsu lists the same family in one cached request, so the season
+/// row and the "Next season" card still appear.
+List<SeasonInfo> seasonInfosFromAnimetsu(List<AnimetsuSeason> seasons) {
+  final List<SeasonInfo> out = <SeasonInfo>[];
+  int tv = 0;
+  for (final AnimetsuSeason season in seasons) {
+    final bool isTv = season.format == 'TV' || season.format == 'TV_SHORT';
+    if (isTv) tv++;
+    out.add(
+      SeasonInfo(
+        id: season.anilistId,
+        title: season.title,
+        format: season.format,
+        episodes: season.episodes,
+        year: season.year > 0 ? season.year : null,
+        coverUrl: season.coverUrl,
+        sortKey: season.year > 0 ? season.year * 10000 : 0,
+        tvIndex: isTv ? tv : 0,
+      ),
+    );
+  }
+  return out;
 }
 
 /// The entry that comes AFTER [anilistId] in the family's release order —

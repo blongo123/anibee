@@ -38,8 +38,23 @@ class ImageDiskCache {
 
   final http.Client _client = http.Client();
 
+  /// 0.2.11: at most six downloads at a time. A Home page asks for
+  /// forty posters at once; forty parallel TLS handshakes on a phone
+  /// connection made every one of them slow (and the video resolve
+  /// behind them slower still). Six keeps the pipe busy without a
+  /// queue of stalled sockets.
+  static const int _maxDownloads = 6;
+  int _activeDownloads = 0;
+
   /// One download per URL even when ten widgets ask for it at once.
   final Map<String, Future<File?>> _pending = <String, Future<File?>>{};
+
+  Future<void> _acquireSlot() async {
+    while (_activeDownloads >= _maxDownloads) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    _activeDownloads++;
+  }
 
   /// URLs that just failed, and when. A dead cover (deleted server-side,
   /// blocked CDN, no signal) used to be re-requested by every rebuild of
@@ -138,6 +153,7 @@ class ImageDiskCache {
   }
 
   Future<File?> _download(String url) async {
+    await _acquireSlot();
     try {
       final http.Response resp = await _client
           .get(
@@ -158,6 +174,8 @@ class ImageDiskCache {
       return file;
     } catch (_) {
       return null;
+    } finally {
+      _activeDownloads--;
     }
   }
 
