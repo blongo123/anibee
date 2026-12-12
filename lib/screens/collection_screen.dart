@@ -8,7 +8,6 @@ import '../services/app_services.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/poster.dart';
-import '../widgets/premium_picker.dart';
 import '../widgets/reicon_icon.dart';
 
 /// Collection: the user's anime lists, in animetsu's order — All,
@@ -100,10 +99,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
   bool _syncing = false;
   _SortChoice _sort = _SortChoice.recent;
 
-  /// 0.2.14: the funnel beside "Sort by" — a format filter (TV, Movie,
-  /// OVA…), the same control animetsu puts on My List. Null = every
-  /// format.
-  String? _format;
+  /// 0.2.16: the funnel beside "Sort by" opens the site's filter
+  /// sheet — Format, Status, Country, Genre and Year. Nothing is
+  /// picked at the start (= the whole list), and only the values the
+  /// library actually holds are offered.
+  _Filters _filters = const _Filters();
 
   /// 0.2.14: the small arrow beside "Sort by" flips the order, like the
   /// site's own direction button.
@@ -166,12 +166,6 @@ class _CollectionScreenState extends State<CollectionScreen> {
         (label: 'Rewatching', status: 'repeating', icon: Reicon.outline.repeat),
       ];
 
-  /// 0.2.14: the funnel's format, applied to one list.
-  List<Anime> _withFormat(List<Anime> items) {
-    final String? format = _format;
-    if (format == null) return items;
-    return items.where((Anime a) => a.format == format).toList();
-  }
 
   /// Apply the chosen order to one list. "Recently added" has no
   /// stored timestamp: the merged catalogue keeps insertion order
@@ -203,30 +197,22 @@ class _CollectionScreenState extends State<CollectionScreen> {
     return _descending ? out : out.reversed.toList();
   }
 
-  /// The format filter behind the funnel button: only the formats this
-  /// list actually holds, plus "All formats".
-  Future<void> _pickFilter(List<Anime> items) async {
-    final List<String> formats = items
-        .map((Anime a) => a.format ?? '')
-        .where((String f) => f.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    final String? picked = await showPremiumPicker<String>(
+  /// 0.2.16: the funnel opens animetsu's filter sheet. Taps apply to
+  /// the grid at once, so the sheet can stay open while the list
+  /// behind it changes.
+  Future<void> _openFilter(List<Anime> library) async {
+    await showModalBottomSheet<void>(
       context: context,
-      title: 'Filter by format',
-      selected: _format ?? '',
-      options: <PremiumPickerOption<String>>[
-        const PremiumPickerOption(value: '', label: 'All formats'),
-        for (final String format in formats)
-          PremiumPickerOption(
-            value: format,
-            label: _formatLabel(format),
-          ),
-      ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext context) => _FilterSheet(
+        library: library,
+        initial: _filters,
+        onChanged: (_Filters next) {
+          if (mounted) setState(() => _filters = next);
+        },
+      ),
     );
-    if (picked == null || !mounted) return;
-    setState(() => _format = picked.isEmpty ? null : picked);
   }
 
   /// 'TV' → 'TV Show', the label animetsu prints.
@@ -356,10 +342,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
               .toList();
         }
 
-        // The tab's whole list (the funnel offers the formats it holds),
-        // then the funnel, then the order.
+        // The whole library (what the filter sheet offers and counts),
+        // then the tab's list, then the filters, then the order.
+        final List<Anime> library = inList('all');
         final List<Anime> base = inList(_tabs[_tab].status);
-        final List<Anime> current = _sorted(_withFormat(base), catalogue);
+        final List<Anime> current = _sorted(_filters.apply(base), catalogue);
 
         return ListView(
           padding: const EdgeInsets.only(bottom: 110),
@@ -426,9 +413,9 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 children: <Widget>[
                   _IconPill(
                     icon: Reicon.outline.filter,
-                    tooltip: 'Filter by format',
-                    active: _format != null,
-                    onTap: () => _pickFilter(base),
+                    tooltip: 'Filter',
+                    active: !_filters.isEmpty,
+                    onTap: () => _openFilter(library),
                   ),
                   const SizedBox(width: 8),
                   _SortPill(label: _sort.label, onTap: _pickSort),
@@ -452,7 +439,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                   ? _EmptyList(
                       key: ValueKey<String>('empty-${_tabs[_tab].status}'),
                       tab: _tabs[_tab].status,
-                      filtered: _format != null && base.isNotEmpty,
+                      filtered: !_filters.isEmpty && base.isNotEmpty,
                       secondaryText: secondaryText,
                       primaryText: primaryText,
                     )
@@ -689,8 +676,8 @@ class _EmptyList extends StatelessWidget {
   Widget build(BuildContext context) {
     final String body;
     if (filtered) {
-      body = 'No title in this list has that format. Tap the funnel to '
-          'clear it.';
+      body = 'No title in this list matches these filters. Tap the '
+          'funnel to clear them.';
     } else {
       body = _bodyFor(tab);
     }
@@ -736,5 +723,367 @@ class _EmptyList extends StatelessWidget {
       default:
         return 'Start watching a title and it lands here.';
     }
+  }
+}
+
+/// One axis of the filter sheet.
+enum _FilterKind { format, status, country, genre, year }
+
+/// 0.2.16: what the funnel holds. Empty sets = nothing picked = the
+/// whole list, which is how the sheet opens. Every axis is a set, so a
+/// user can pick TV Show and Movie together.
+class _Filters {
+  const _Filters({
+    this.formats = const <String>{},
+    this.statuses = const <String>{},
+    this.countries = const <String>{},
+    this.genres = const <String>{},
+    this.years = const <String>{},
+  });
+
+  final Set<String> formats;
+  final Set<String> statuses;
+  final Set<String> countries;
+  final Set<String> genres;
+  final Set<String> years;
+
+  bool get isEmpty =>
+      formats.isEmpty &&
+      statuses.isEmpty &&
+      countries.isEmpty &&
+      genres.isEmpty &&
+      years.isEmpty;
+
+  Set<String> forKind(_FilterKind kind) {
+    switch (kind) {
+      case _FilterKind.format:
+        return formats;
+      case _FilterKind.status:
+        return statuses;
+      case _FilterKind.country:
+        return countries;
+      case _FilterKind.genre:
+        return genres;
+      case _FilterKind.year:
+        return years;
+    }
+  }
+
+  /// A copy with one value flipped on or off. Pure.
+  _Filters withToggled(_FilterKind kind, String value) {
+    final Set<String> next = Set<String>.of(forKind(kind));
+    if (!next.remove(value)) next.add(value);
+    return _Filters(
+      formats: kind == _FilterKind.format ? next : formats,
+      statuses: kind == _FilterKind.status ? next : statuses,
+      countries: kind == _FilterKind.country ? next : countries,
+      genres: kind == _FilterKind.genre ? next : genres,
+      years: kind == _FilterKind.year ? next : years,
+    );
+  }
+
+  /// Every picked axis must match: Format TV + Status Finished = the
+  /// finished TV shows only. Nothing picked = the list unchanged.
+  List<Anime> apply(List<Anime> items) {
+    if (isEmpty) return items;
+    return items.where((Anime a) {
+      if (formats.isNotEmpty && !formats.contains(a.format ?? '')) return false;
+      if (statuses.isNotEmpty && !statuses.contains(a.status ?? '')) {
+        return false;
+      }
+      if (countries.isNotEmpty && !countries.contains(a.country)) return false;
+      if (genres.isNotEmpty && !a.genres.any(genres.contains)) return false;
+      if (years.isNotEmpty && !years.contains(a.year.toString())) return false;
+      return true;
+    }).toList();
+  }
+}
+
+/// One row in the sheet: the stored value, the label the user reads and
+/// how many titles in the library carry it.
+class _FilterOption {
+  const _FilterOption(this.value, this.label, this.count);
+
+  final String value;
+  final String label;
+  final int count;
+}
+
+class _FilterSection {
+  const _FilterSection(this.kind, this.title, this.options);
+
+  final _FilterKind kind;
+  final String title;
+  final List<_FilterOption> options;
+}
+
+/// The site's filter sheet: Format, Status, Country, Genre and Year as
+/// collapsible blocks, each option with its count. An axis with no
+/// value in the library is left out completely, so a list with no OVA
+/// never offers OVA. Taps apply at once — the sheet stays open.
+class _FilterSheet extends StatefulWidget {
+  const _FilterSheet({
+    required this.library,
+    required this.initial,
+    required this.onChanged,
+  });
+
+  final List<Anime> library;
+  final _Filters initial;
+  final ValueChanged<_Filters> onChanged;
+
+  @override
+  State<_FilterSheet> createState() => _FilterSheetState();
+}
+
+class _FilterSheetState extends State<_FilterSheet> {
+  late _Filters _filters = widget.initial;
+  final Set<_FilterKind> _closed = <_FilterKind>{};
+
+  String _countryLabel(String code) {
+    switch (code) {
+      case 'JP':
+        return 'Japan';
+      case 'CN':
+        return 'China';
+      case 'KR':
+        return 'South Korea';
+      case 'TW':
+        return 'Taiwan';
+      case 'US':
+        return 'United States';
+      default:
+        return code;
+    }
+  }
+
+  /// Every value of one axis that the library holds, with its count,
+  /// most common first.
+  List<_FilterOption> _tally(
+    Iterable<String> Function(Anime) values,
+    String Function(String) label,
+  ) {
+    final Map<String, int> counts = <String, int>{};
+    for (final Anime a in widget.library) {
+      for (final String v in values(a)) {
+        if (v.isEmpty) continue;
+        counts[v] = (counts[v] ?? 0) + 1;
+      }
+    }
+    final List<String> keys = counts.keys.toList()
+      ..sort((String a, String b) {
+        final int byCount = counts[b]!.compareTo(counts[a]!);
+        if (byCount != 0) return byCount;
+        return label(a).toLowerCase().compareTo(label(b).toLowerCase());
+      });
+    return <_FilterOption>[
+      for (final String k in keys) _FilterOption(k, label(k), counts[k]!),
+    ];
+  }
+
+  List<_FilterSection> _sections() {
+    final List<_FilterOption> formats = _tally(
+      (Anime a) => <String>[a.format ?? ''],
+      _CollectionScreenState._formatLabel,
+    );
+    // The two states the user asked for: Finished and Airing.
+    final List<_FilterOption> statuses = _tally(
+      (Anime a) {
+        if (a.status == 'FINISHED') return <String>['FINISHED'];
+        if (a.status == 'RELEASING') return <String>['RELEASING'];
+        return const <String>[];
+      },
+      (String s) => s == 'FINISHED' ? 'Finished' : 'Airing',
+    );
+    final List<_FilterOption> countries = _tally(
+      (Anime a) => <String>[a.country],
+      _countryLabel,
+    );
+    final List<_FilterOption> genres = _tally(
+      (Anime a) => a.genres,
+      (String g) => g,
+    );
+    final List<_FilterOption> years = _tally(
+      (Anime a) => a.year > 0 ? <String>['${a.year}'] : const <String>[],
+      (String y) => y,
+    )..sort((_FilterOption a, _FilterOption b) => b.value.compareTo(a.value));
+    return <_FilterSection>[
+      _FilterSection(_FilterKind.format, 'Format', formats),
+      _FilterSection(_FilterKind.status, 'Status', statuses),
+      _FilterSection(_FilterKind.country, 'Country', countries),
+      _FilterSection(_FilterKind.genre, 'Genre', genres),
+      _FilterSection(_FilterKind.year, 'Year', years),
+    ];
+  }
+
+  void _toggle(_FilterKind kind, String value) {
+    final _Filters next = _filters.withToggled(kind, value);
+    setState(() => _filters = next);
+    widget.onChanged(next);
+  }
+
+  void _clear() {
+    setState(() => _filters = const _Filters());
+    widget.onChanged(_filters);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color surface = isDark ? const Color(0xFF1C1C1F) : Colors.white;
+    final Color box = isDark ? const Color(0xFF2C2C31) : const Color(0xFFEDEDF2);
+    final Color text = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color grey = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+        ),
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(height: 8),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white24 : Colors.black26,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+              child: Row(
+                children: <Widget>[
+                  Text(
+                    'Filters',
+                    style: TextStyle(
+                      color: text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (!_filters.isEmpty)
+                    TextButton(
+                      onPressed: _clear,
+                      child: const Text('Clear all'),
+                    ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                children: <Widget>[
+                  for (final _FilterSection s in _sections())
+                    if (s.options.isNotEmpty)
+                      _section(s, box, text, grey),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _section(
+    _FilterSection s,
+    Color box,
+    Color text,
+    Color grey,
+  ) {
+    final bool open = !_closed.contains(s.kind);
+    final Set<String> picked = _filters.forKind(s.kind);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          InkWell(
+            onTap: () => setState(() {
+              if (open) {
+                _closed.add(s.kind);
+              } else {
+                _closed.remove(s.kind);
+              }
+            }),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              decoration: BoxDecoration(
+                color: box,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      s.title,
+                      style: TextStyle(
+                        color: text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    open
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: grey,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (open)
+            for (final _FilterOption o in s.options)
+              InkWell(
+                onTap: () => _toggle(s.kind, o.value),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          o.label,
+                          style: TextStyle(
+                            color: picked.contains(o.value) ? text : grey,
+                            fontSize: 14.5,
+                            fontWeight: picked.contains(o.value)
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${o.count}',
+                        style: TextStyle(
+                          color: picked.contains(o.value) ? text : grey,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
   }
 }

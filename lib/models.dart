@@ -14,6 +14,7 @@ class Anime {
     this.bannerUrl,
     this.format,
     this.status,
+    this.country = '',
     this.anilistId,
     this.malId,
     this.currentEpisode,
@@ -51,6 +52,12 @@ class Anime {
   /// 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'. 'RELEASING' is what
   /// lights the green AIRING label.
   final String? status;
+
+  /// 0.2.16: AniList's countryOfOrigin — 'JP' for almost every anime,
+  /// 'CN' / 'KR' / 'TW' for the rest. '' = not known yet (a bundled
+  /// catalogue entry, or a list pulled before this build). My List's
+  /// Country filter reads it.
+  final String country;
 
   /// AniList media id (from the s4 poster URL where known, else
   /// resolved at play time via AniList search). Needed for Miruro
@@ -97,6 +104,7 @@ class Anime {
     String? nextEpisodeAt,
     String? synopsis,
     int? seasonNumber,
+    String? country,
   }) {
     return Anime(
       id: id,
@@ -111,6 +119,7 @@ class Anime {
       bannerUrl: bannerUrl,
       format: format,
       status: status,
+      country: country ?? this.country,
       anilistId: anilistId ?? this.anilistId,
       malId: malId ?? this.malId,
       currentEpisode: currentEpisode ?? this.currentEpisode,
@@ -139,6 +148,7 @@ class Anime {
       'bannerUrl': bannerUrl,
       'format': format,
       'status': status,
+      'country': country,
       'anilistId': anilistId,
       'malId': malId,
       'currentEpisode': currentEpisode,
@@ -173,6 +183,7 @@ class Anime {
       bannerUrl: json['bannerUrl'] as String?,
       format: json['format'] as String?,
       status: json['status'] as String?,
+      country: json['country'] as String? ?? '',
       anilistId: (json['anilistId'] as num?)?.toInt(),
       malId: (json['malId'] as num?)?.toInt(),
       currentEpisode: (json['currentEpisode'] as num?)?.toInt(),

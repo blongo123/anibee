@@ -1565,7 +1565,7 @@ class AniListService {
           r'{lists{entries{'
           r'status progress media{id idMal title{romaji english native}'
           r'coverImage{large extraLarge}format episodes seasonYear'
-          r'averageScore genres description status}}}}';
+          r'averageScore genres description status countryOfOrigin}}}}';
       final Map<String, dynamic>? data = await _post(
         q,
         <String, Object?>{'u': me.id},
@@ -1925,6 +1925,9 @@ class AniListService {
       bannerUrl: m['bannerImage'] as String?,
       format: format.isEmpty ? null : format,
       status: m['status'] as String?,
+      // 0.2.16: 'JP' for almost every anime; '' when the node did
+      // not ask for it (only the list query does).
+      country: (m['countryOfOrigin'] as String?) ?? '',
       gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
       nextEpisode: nextEpisode,
       nextEpisodeIn: nextEpisodeIn,

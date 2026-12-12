@@ -30,6 +30,25 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.16 changed
+
+One request: the funnel on My List now opens the site's filter sheet.
+
+- **Format, Status, Country, Genre and Year**, each a block you can
+  fold, each option with the number of titles that carry it. Nothing is
+  picked at the start, so My List opens on the whole list.
+- Every block is a multi-pick: TV Show and Movie together, Airing and
+  Finished together. All picked blocks must match at once.
+- **A value that no title in the list holds is not offered at all.** A
+  list with no OVA never shows OVA; the same for Movie, TV Show, a
+  status, a country, a genre or a year.
+- Status offers the two the user asked for: **Finished** and **Airing**.
+- **Country comes from AniList's `countryOfOrigin`**, now carried on
+  every title (and saved with the list). Japan is the normal case; a
+  Chinese, Korean or Taiwanese title lands in its own country instead.
+- Counts are taken over the whole list, and a tap applies to the grid
+  behind the sheet at once. "Clear all" appears once anything is picked.
+
 ## What 0.2.15 changed
 
 One request: the funnel in the search bar.
