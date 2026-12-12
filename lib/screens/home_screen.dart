@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
 
+import '../app_chrome.dart';
 import '../models.dart';
 import '../services/airing_notifications.dart';
 import '../services/airing_service.dart';
@@ -71,6 +72,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final PageController _pageController = PageController();
   Timer? _autoTimer;
   int _page = 0;
+
+  /// 0.2.13: the search pop-up is open on this page. The magnifier in
+  /// the top bar becomes an X while it is, like animetsu.
+  bool _searchOpen = false;
 
   /// 0.2.11: every Home row comes from animetsu's own feed, so the page
   /// matches the site. Null means "not loaded yet, or offline" — each
@@ -496,16 +501,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: 'Schedule',
                 onPressed: _openSchedule,
               ),
-              // 0.2.12: the magnifier opens the search pop-up, like the
-              // site — nothing is fetched until a name is typed.
+              // 0.2.13: the magnifier opens the small search pop-up, and
+              // turns into an X while that card is open — tap the X to
+              // leave the search area, like the site.
               IconButton(
-                icon: const Icon(
-                  Icons.search_rounded,
+                icon: Icon(
+                  _searchOpen ? Icons.close_rounded : Icons.search_rounded,
                   size: 24,
                   color: Colors.white,
                 ),
-                tooltip: 'Search',
-                onPressed: () => _openSearch(),
+                tooltip: _searchOpen ? 'Close search' : 'Search',
+                onPressed: _searchOpen ? _closeSearch : _openSearch,
               ),
             ],
           ),
@@ -514,15 +520,17 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 0.2.12: the search pop-up over Home. Its answers come from
-  /// animetsu's own search, with AniList behind it.
-  Future<void> _openSearch() async {
-    await showSearchOverlay(
-      context,
-      animetsu: _animetsu,
-      anilistSearch: (String query) => widget.anilist.searchAnime(query),
-      onOpenAnime: widget.onOpenAnime,
-    );
+  /// 0.2.13: the search pop-up, drawn inside Home rather than as a
+  /// full-screen page — a small card near the top over a blurred page.
+  /// The top bar keeps working, so its magnifier can show the X.
+  void _openSearch() {
+    setState(() => _searchOpen = true);
+  }
+
+  void _closeSearch() {
+    if (!_searchOpen) return;
+    setState(() => _searchOpen = false);
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   /// One Home row: title + arrow, then the horizontal artwork.
@@ -957,6 +965,31 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
+        // 0.2.13: the search card, its blurred backdrop, and the top bar
+        // last so its X stays tappable while the card is open.
+        if (_searchOpen) ...<Widget>[
+          Positioned.fill(child: SearchBackdrop(onTap: _closeSearch)),
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 52,
+            left: 10,
+            right: 10,
+            child: SearchPanel(
+              animetsu: _animetsu,
+              anilistSearch: (String query) =>
+                  widget.anilist.searchAnime(query),
+              onOpenAnime: (Anime anime) {
+                _closeSearch();
+                widget.onOpenAnime(anime);
+              },
+              // The small bar under the field: leave search and land on
+              // Browse, like animetsu.
+              onOpenBrowse: () {
+                _closeSearch();
+                AppChrome.instance.setTab(1);
+              },
+            ),
+          ),
+        ],
         // Wordmark and its two icons, over the hero (animetsu).
         _topBar(accent),
       ],

@@ -54,7 +54,7 @@ void main() {
     expect(bar.items.length, 5);
     expect(
       bar.items.map((LiquidGlassNavItem i) => i.label).toList(),
-      <String>['Home', 'Search', 'Collection', 'Downloads', 'Settings'],
+      <String>['Home', 'Browse', 'Collection', 'Downloads', 'Settings'],
     );
     expect(bar.activeColor, const Color(0xFF34C759));
     expect(bar.selectedIndex, 0);
@@ -108,7 +108,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
     for (final String label in <String>[
       'Home',
-      'Search',
+      'Browse',
       'Collection',
       'Downloads',
       'You',
@@ -216,11 +216,11 @@ void main() {
       isDark: true,
       onTap: (int i) => tapped = i,
     );
-    // Two 'Search' labels exist (base layer + package bar, same
+    // Two 'Browse' labels exist (base layer + package bar, same
     // spot) — tap the coordinate; the topmost (package bar) must
     // answer.
     await tester.tapAt(
-      tester.getCenter(find.text('Search').first),
+      tester.getCenter(find.text('Browse').first),
     );
     await tester.pump();
     expect(tapped, 1);
@@ -368,7 +368,7 @@ void main() {
   group('0.2.16 single-render nav — no ghost/reflection', () {
     const List<String> labels = <String>[
       'Home',
-      'Search',
+      'Browse',
       'Collection',
       'Downloads',
       'Settings',

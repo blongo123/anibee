@@ -113,7 +113,7 @@ void main() {
     expect(find.byType(GlassNavBar), findsOneWidget);
     // Tap the Search tab — the Search screen's field appears, which
     // proves the pill is not just painted but tappable.
-    await tester.tap(find.text('Search'));
+    await tester.tap(find.text('Browse'));
     await tester.pump();
     expect(find.byType(TextField), findsOneWidget);
   });

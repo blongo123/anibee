@@ -1,28 +1,40 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../app_chrome.dart';
 import '../models.dart';
 import '../services/animetsu_service.dart';
 import 'poster.dart';
 
-/// 0.2.12 — SEARCH IS A POP-UP, NOT A PAGE.
+/// 0.2.13 — SEARCH IS A SMALL POP-UP, NOT A PAGE.
 ///
-/// animetsu's magnifier opens a sheet over the page you are on: a text
-/// field, then its own results underneath, and an X to close. Nothing
-/// is fetched until the first two letters are typed. AniBee's Browse
-/// tab loaded a whole catalogue the moment it opened, which is the
-/// difference the user pointed at.
+/// animetsu's magnifier opens a compact card near the top of the page:
+/// a text field, a hairline under it, and only as much list as the
+/// answer needs. Nothing is fetched until the first two letters are
+/// typed. The rest of the page stays visible behind a blurred, darkened
+/// backdrop. AniBee's 0.2.12 sheet filled the whole screen with an
+/// empty box, which is the "too big and bulky" the user reported.
 ///
 /// The results are animetsu's own search (`/api/search`), with AniList
-/// as the fallback when that answer is empty or unavailable, so the
-/// sheet still works on a bad connection.
+/// as the fallback when that answer is empty or unavailable, so the card
+/// still works on a bad connection.
 Future<void> showSearchOverlay(
   BuildContext context, {
   required AnimetsuService animetsu,
   required AnilistSearch anilistSearch,
   required ValueChanged<Anime> onOpenAnime,
+  VoidCallback? onOpenBrowse,
 }) {
+  final VoidCallback browse =
+      onOpenBrowse ??
+      () {
+        // Close the card, then land on the Browse tab (which also
+        // leaves whatever page is under it).
+        Navigator.of(context).pop();
+        AppChrome.instance.selectTab(1);
+      };
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -39,6 +51,7 @@ Future<void> showSearchOverlay(
             animetsu: animetsu,
             anilistSearch: anilistSearch,
             onOpenAnime: onOpenAnime,
+            onOpenBrowse: browse,
           );
         },
     transitionBuilder:
@@ -59,27 +72,93 @@ Future<void> showSearchOverlay(
   );
 }
 
-/// The AniList answer, passed as a plain function so the sheet does not
+/// The AniList answer, passed as a plain function so the card does not
 /// depend on the whole service.
 typedef AnilistSearch = Future<List<Anime>> Function(String query);
 
-class SearchOverlay extends StatefulWidget {
+/// The pop-up when it is a dialog of its own (the title pages): the same
+/// card, with an X above it, over the blurred page.
+class SearchOverlay extends StatelessWidget {
   const SearchOverlay({
     super.key,
     required this.animetsu,
     required this.anilistSearch,
     required this.onOpenAnime,
+    required this.onOpenBrowse,
+  });
+
+  final AnimetsuService animetsu;
+  final AnilistSearch anilistSearch;
+  final ValueChanged<Anime> onOpenAnime;
+  final VoidCallback onOpenBrowse;
+
+  @override
+  Widget build(BuildContext context) {
+    final double keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 6, top: 4),
+              child: IconButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                tooltip: 'Close search',
+                icon: const Icon(
+                  Icons.close_rounded,
+                  color: Colors.white,
+                  size: 26,
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(10, 2, 10, keyboard > 0 ? 8 : 0),
+            child: SearchPanel(
+              animetsu: animetsu,
+              anilistSearch: anilistSearch,
+              onOpenAnime: onOpenAnime,
+              onOpenBrowse: onOpenBrowse,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The search card itself: field, hairline, then the answer.
+///
+/// The card is as tall as its content — one line when nothing is typed,
+/// a short capped list when there is an answer — so it reads like
+/// animetsu's small pop-up and never like a full page.
+class SearchPanel extends StatefulWidget {
+  const SearchPanel({
+    super.key,
+    required this.animetsu,
+    required this.anilistSearch,
+    required this.onOpenAnime,
+    required this.onOpenBrowse,
+    this.autofocus = true,
   });
 
   final AnimetsuService animetsu;
   final AnilistSearch anilistSearch;
   final ValueChanged<Anime> onOpenAnime;
 
+  /// Tapping the little bar under the field goes to Browse and closes
+  /// the search, the way animetsu does it.
+  final VoidCallback onOpenBrowse;
+
+  final bool autofocus;
+
   @override
-  State<SearchOverlay> createState() => _SearchOverlayState();
+  State<SearchPanel> createState() => _SearchPanelState();
 }
 
-class _SearchOverlayState extends State<SearchOverlay> {
+class _SearchPanelState extends State<SearchPanel> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focus = FocusNode();
   Timer? _debounce;
@@ -94,10 +173,12 @@ class _SearchOverlayState extends State<SearchOverlay> {
   @override
   void initState() {
     super.initState();
-    // The field is ready to type into the moment the sheet appears.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
-    });
+    // The field is ready to type into the moment the card appears.
+    if (widget.autofocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
   }
 
   @override
@@ -134,7 +215,7 @@ class _SearchOverlayState extends State<SearchOverlay> {
       }
       if (!mounted || request != _request) return;
       if (hits.isEmpty) {
-        // AniList keeps the sheet useful when animetsu has no answer.
+        // AniList keeps the card useful when animetsu has no answer.
         try {
           final List<Anime> fallback = await widget.anilistSearch(q);
           if (!mounted || request != _request) return;
@@ -164,58 +245,35 @@ class _SearchOverlayState extends State<SearchOverlay> {
   }
 
   void _open(Anime anime) {
-    final NavigatorState nav = Navigator.of(context);
-    nav.pop();
     widget.onOpenAnime(anime);
   }
 
   @override
   Widget build(BuildContext context) {
-    final double keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(10, 44, 10, keyboard > 0 ? 8 : 18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                tooltip: 'Close search',
-                icon: const Icon(
-                  Icons.close_rounded,
-                  color: Colors.white,
-                  size: 26,
-                ),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Expanded(
-              child: Material(
-                color: _sheet,
-                borderRadius: BorderRadius.circular(18),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: <Widget>[
-                    _searchField(),
-                    const Divider(height: 1, color: Color(0x1FFFFFFF)),
-                    Expanded(child: _body()),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+    // animetsu's card: full width inside a small margin, rounded, flat
+    // near-black surface, and never taller than half the screen.
+    final double maxList = (MediaQuery.sizeOf(context).height * 0.46)
+        .clamp(180.0, 420.0);
+    return Material(
+      color: _sheet,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _searchField(),
+          _browseStrip(),
+          Flexible(child: _body(maxList)),
+        ],
       ),
     );
   }
 
   Widget _searchField() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
       child: Container(
-        height: 46,
+        height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: _field,
@@ -223,22 +281,26 @@ class _SearchOverlayState extends State<SearchOverlay> {
         ),
         child: Row(
           children: <Widget>[
-            const Icon(Icons.search_rounded, size: 21, color: Colors.white70),
+            const Icon(Icons.search_rounded, size: 20, color: Colors.white70),
             const SizedBox(width: 10),
             Expanded(
               child: TextField(
                 controller: _controller,
                 focusNode: _focus,
                 onChanged: _onChanged,
+                onSubmitted: (String v) {
+                  final String q = v.trim();
+                  if (q.length >= 2) _focus.unfocus();
+                },
                 textInputAction: TextInputAction.search,
                 autocorrect: false,
-                style: const TextStyle(color: Colors.white, fontSize: 16),
+                style: const TextStyle(color: Colors.white, fontSize: 15.5),
                 cursorColor: Colors.white,
                 decoration: const InputDecoration(
                   isDense: true,
                   border: InputBorder.none,
-                  hintText: 'Search anime',
-                  hintStyle: TextStyle(color: Colors.white38, fontSize: 16),
+                  hintText: 'Start searching...',
+                  hintStyle: TextStyle(color: Colors.white38, fontSize: 15.5),
                 ),
               ),
             ),
@@ -260,33 +322,90 @@ class _SearchOverlayState extends State<SearchOverlay> {
     );
   }
 
-  Widget _body() {
+  /// The little bar under the field: tap it to leave search and land on
+  /// Browse, like the site.
+  Widget _browseStrip() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onOpenBrowse,
+      child: Column(
+        children: <Widget>[
+          const Divider(height: 1, thickness: 1, color: Color(0x1FFFFFFF)),
+          SizedBox(
+            height: 24,
+            child: Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(double maxList) {
     if (_query.length < 2) {
-      return const _Hint(
-        text: 'Type a name to search',
-        icon: Icons.search_rounded,
-      );
+      return _Line(text: 'What do you wanna watch today?', height: 96);
     }
     if (_hits.isEmpty && _loading) {
-      return const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white54),
-        ),
-      );
+      return const _Line(height: 96, spinner: true);
     }
     if (_hits.isEmpty) {
-      return _Hint(text: 'No results for "$_query"', icon: Icons.search_off_rounded);
+      return _Line(text: 'No results for "$_query"', height: 96);
     }
-    return ListView.builder(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: _hits.length,
-      itemBuilder: (BuildContext context, int index) {
-        final AnimetsuSearchHit hit = _hits[index];
-        return _ResultRow(hit: hit, onTap: () => _open(hit.anime));
-      },
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxList),
+      child: ListView.builder(
+        shrinkWrap: true,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.only(bottom: 6),
+        itemCount: _hits.length,
+        itemBuilder: (BuildContext context, int index) {
+          final AnimetsuSearchHit hit = _hits[index];
+          return _ResultRow(hit: hit, onTap: () => _open(hit.anime));
+        },
+      ),
+    );
+  }
+}
+
+/// One centred line — animetsu's empty state, spinner or "no results".
+class _Line extends StatelessWidget {
+  const _Line({required this.height, this.text, this.spinner = false});
+
+  final double height;
+  final String? text;
+  final bool spinner;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      child: Center(
+        child: spinner
+            ? const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white54,
+                ),
+              )
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: Text(
+                  text ?? '',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white54, fontSize: 14),
+                ),
+              ),
+      ),
     );
   }
 }
@@ -302,15 +421,15 @@ class _ResultRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: SizedBox(
-                width: 56,
-                height: 78,
+                width: 52,
+                height: 72,
                 child: PosterArt(anime: hit.anime, showTitle: false),
               ),
             ),
@@ -333,7 +452,7 @@ class _ResultRow extends StatelessWidget {
                       ),
                     ),
                     if (hit.meta.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 7),
+                      const SizedBox(height: 6),
                       Text(
                         hit.meta,
                         maxLines: 1,
@@ -345,7 +464,7 @@ class _ResultRow extends StatelessWidget {
                       ),
                     ],
                     if (hit.seasonLine.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 2),
                       Text(
                         hit.seasonLine,
                         maxLines: 1,
@@ -367,29 +486,21 @@ class _ResultRow extends StatelessWidget {
   }
 }
 
-class _Hint extends StatelessWidget {
-  const _Hint({required this.text, required this.icon});
+/// animetsu's blurred backdrop: the page stays readable but out of the
+/// way while the card is open.
+class SearchBackdrop extends StatelessWidget {
+  const SearchBackdrop({super.key, required this.onTap});
 
-  final String text;
-  final IconData icon;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(icon, size: 30, color: Colors.white24),
-            const SizedBox(height: 10),
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white54, fontSize: 14),
-            ),
-          ],
-        ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: const ColoredBox(color: Color(0x99000000)),
       ),
     );
   }

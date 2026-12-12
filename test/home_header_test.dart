@@ -77,12 +77,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    testWidgets('no search button, bell stays, wordmark stays',
+    testWidgets('search button opens the pop-up, bell and wordmark stay',
         (tester) async {
       await pumpHome(tester);
-      expect(find.byTooltip('Search'), findsNothing);
-      expect(find.byIcon(Icons.search), findsNothing);
-      expect(find.byIcon(Icons.search_rounded), findsNothing);
+      // 0.2.13: the magnifier is back in the header and opens the card.
+      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pump();
+      // The card appears with its own X in the header.
+      expect(find.byTooltip('Close search'), findsOneWidget);
+      expect(find.text('What do you wanna watch today?'), findsOneWidget);
       // Wordmark (a Text.rich — find.text does not match spans)
       // + bell are still there.
       // The hero carries a type chip ("Anime", "TV Show"…) over the
@@ -133,16 +138,16 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('Search tab present and opens the Search screen',
+    testWidgets('Browse tab present and opens the Browse screen',
         (tester) async {
       await pumpShell(tester);
       expect(find.byType(GlassNavBar), findsOneWidget);
-      // Home header: no search button even in the full shell.
-      expect(find.byTooltip('Search'), findsNothing);
+      // 0.2.13: the header now carries the search pop-up button.
+      expect(find.byTooltip('Search'), findsOneWidget);
       expect(find.byTooltip('Notifications'), findsOneWidget);
-      // The Search tab is still there and works.
-      expect(find.text('Search'), findsOneWidget);
-      await tester.tap(find.text('Search'));
+      // The Browse tab is still there and works.
+      expect(find.text('Browse'), findsOneWidget);
+      await tester.tap(find.text('Browse'));
       await tester.pump();
       expect(find.byType(TextField), findsOneWidget);
     });

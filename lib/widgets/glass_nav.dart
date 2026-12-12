@@ -77,7 +77,9 @@ class GlassNavBar extends StatelessWidget {
   // Material icons on the nav pill.
   static final List<_NavItem> _items = <_NavItem>[
     _NavItem(Reicon.outline.home, 'Home'),
-    _NavItem(Reicon.outline.search, 'Search'),
+    // 0.2.13: the site's second destination is Browse, not Search —
+    // search itself is the pop-up on Home and on a title page.
+    _NavItem(Reicon.outline.grid, 'Browse'),
     _NavItem(Reicon.outline.bookmark, 'Collection'),
     _NavItem(Reicon.outline.download, 'Downloads'),
     _NavItem(Reicon.outline.settings, 'You'),

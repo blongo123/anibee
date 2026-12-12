@@ -30,6 +30,21 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.13 changed
+
+Search is now the small animetsu card, and the bottom bar says Browse.
+
+- **The card is small.** It sits near the top of the page, is only as tall
+  as its answer needs, and the page behind it is blurred. With nothing
+  typed it is one line: "What do you wanna watch today?".
+- **The magnifier becomes an X.** While the card is open on Home, the
+  top-bar magnifier turns into an X. Tap the X to close the card and the
+  magnifier comes back.
+- **The little bar under the field goes to Browse.** Tap the short line
+  under the search field: the card closes and the app lands on Browse.
+- **The bottom bar now reads Browse** (grid icon) where it used to read
+  Search. The page it opens is the same catalogue page as before.
+
 ## What 0.2.12 changed
 
 One request: search should open as a pop-up, like animetsu.
