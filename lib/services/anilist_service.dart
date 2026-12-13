@@ -1102,6 +1102,56 @@ class AniListService {
     return media == null ? null : MediaDetails.fromMedia(media);
   }
 
+  /// 0.2.20: THE ANIME PAGE IN ONE REQUEST.
+  ///
+  /// The page used to ask AniList five separate times — the media entry,
+  /// the overview facts, the stats, the characters / staff and "more like
+  /// this" — behind a two-request queue. On a phone that was six waits in
+  /// a row, which is why the banner, trailer, cast and related blocks sat
+  /// grey until the user left the page and came back (the answers were
+  /// only cached by then).
+  ///
+  /// One GraphQL query now carries every one of those fields. A single
+  /// round trip, cached on disk like the rest, so the page paints whole.
+  /// Null on failure — the caller falls back to the separate requests.
+  Future<MediaBundle?> detailBundle(int anilistId) async {
+    final String q =
+        '{Media(id:$anilistId,type:ANIME){'
+        'id idMal title{romaji english native} coverImage{large extraLarge}'
+        ' bannerImage description status episodes format genres seasonYear'
+        ' averageScore nextAiringEpisode{episode airingAt}'
+        ' source duration favourites popularity meanScore hashtag'
+        ' countryOfOrigin synonyms season'
+        ' startDate{year month day} endDate{year month day}'
+        ' trailer{id site} studios(isMain:true){nodes{name}}'
+        ' stats{scoreDistribution{score amount}'
+        ' statusDistribution{status amount}}'
+        ' characters(sort:[ROLE,RELEVANCE],perPage:14){edges{role'
+        ' node{name{full} image{large}}'
+        ' voiceActors(language:JAPANESE){name{full} image{large} languageV2}'
+        ' voiceActorsEnglish: voiceActors(language:ENGLISH)'
+        ' {name{full} image{large}}}}'
+        ' staff(perPage:14){edges{role node{name{full} image{large}}}}'
+        ' recommendations(sort:RATING_DESC,perPage:12){nodes{rating'
+        ' mediaRecommendation{id idMal title{romaji english native}'
+        ' coverImage{large extraLarge} bannerImage description status'
+        ' episodes seasonYear format averageScore genres'
+        ' nextAiringEpisode{episode airingAt}}}}}}';
+    final Map<String, dynamic>? data = await _postSafe(
+      q,
+      const <String, Object?>{},
+    );
+    final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    if (media == null) return null;
+    return MediaBundle(
+      anime: animeFromMedia(media),
+      details: MediaDetails.fromMedia(media),
+      stats: AnimeStats.fromMedia(media),
+      people: MediaPeople.fromMedia(media),
+      similar: recommendationsFromMedia(media, excludeId: anilistId),
+    );
+  }
+
   /// Characters and staff for the overview tab (0.2.37). A separate
   /// request from [mediaDetails] on purpose: the people connection is
   /// the one part of the AniList schema that changes shape between
@@ -1165,11 +1215,29 @@ class AniListService {
       },
     );
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
+    return media == null
+        ? <Anime>[]
+        : recommendationsFromMedia(
+            media,
+            excludeId: anilistId,
+            limit: limit,
+          );
+  }
+
+  /// The `recommendations` connection of one media node, mapped to
+  /// [Anime]. Shared by [recommendationsFor] and [detailBundle] (0.2.20)
+  /// so both read the same rules: downvoted entries are skipped, the
+  /// title itself never appears, and no title is listed twice.
+  static List<Anime> recommendationsFromMedia(
+    Map<String, dynamic> media, {
+    int excludeId = 0,
+    int limit = 12,
+  }) {
     final List<dynamic> nodes =
-        ((media?['recommendations'] as Map<String, dynamic>?)?['nodes']
+        ((media['recommendations'] as Map<String, dynamic>?)?['nodes']
                 as List<dynamic>?) ??
             <dynamic>[];
-    final Set<int> seen = <int>{anilistId};
+    final Set<int> seen = <int>{excludeId};
     final List<Anime> out = <Anime>[];
     for (final dynamic raw in nodes) {
       if (raw is! Map<String, dynamic>) continue;
@@ -1719,10 +1787,12 @@ class AniListService {
   /// opening a title twice costs one request, not two.
   static const Duration _minGap = Duration(milliseconds: 90);
 
-  /// 0.2.50: two requests may be in flight. One lane made a detail page
-  /// wait ~7 s for its six blocks; the shared cooldown (below) still
-  /// prevents a burst from turning into a 429 storm.
-  static const int _maxConcurrent = 2;
+  /// 0.2.50: more than one request may be in flight. One lane made a
+  /// detail page wait ~7 s for its six blocks; the shared cooldown
+  /// (below) still prevents a burst from turning into a 429 storm.
+  /// 0.2.20: four lanes — the anime page asks once (see
+  /// [detailBundle]), so the extra lanes serve the rows beside it.
+  static const int _maxConcurrent = 4;
   int _active = 0;
   DateTime? _cooldownUntil;
   final Map<String, Future<Map<String, dynamic>?>> _inFlight =
@@ -2210,6 +2280,24 @@ class StaffEntry {
 
 /// Characters + staff for one entry. Empty on failure — the overview
 /// tab then simply shows its other blocks.
+/// Everything the anime page shows about one title, from ONE request
+/// (0.2.20) — see [AniListService.detailBundle].
+class MediaBundle {
+  const MediaBundle({
+    this.anime,
+    this.details,
+    this.stats,
+    this.people,
+    this.similar = const <Anime>[],
+  });
+
+  final Anime? anime;
+  final MediaDetails? details;
+  final AnimeStats? stats;
+  final MediaPeople? people;
+  final List<Anime> similar;
+}
+
 class MediaPeople {
   const MediaPeople({
     this.characters = const <CharacterEntry>[],

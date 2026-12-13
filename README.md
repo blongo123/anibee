@@ -11,6 +11,30 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.20 changed
+
+Three speed reports: My List slow, the anime page grey until you leave and
+come back, and episode stills showing the cover until the same trip.
+
+- **The anime page is ONE request.** It used to ask AniList five separate
+  times (media, overview facts, stats, characters/staff, more like this)
+  through a queue of two. One query (`detailBundle`) now carries every
+  field, so the banner, trailer, cast, related and more-like-this blocks
+  land together instead of one by one.
+- **The page starts loading on the tap.** `_openAnime` fires the bundle
+  and the episode-still request while the page animates in.
+- **Pictures are pulled ahead.** The banner, cast photos and
+  recommendations from that answer are fetched into the disk cache at
+  once; parallel downloads went from 6 to 10, the per-image timeout from
+  20 s to 10 s, and a failed picture is retried after 4 s instead of a
+  minute — that was most of the "everything grey, then fine later".
+- **My List is not held behind the filter fill-in.** `enrichLibrary` (a
+  second round trip for Format / Status / Country) runs in the
+  background, and a failed pull now retries once by itself instead of
+  waiting out the 15 minute window.
+- AniList lanes went from 2 to 4, so the requests beside the page (the
+  season chain, the rows) do not queue behind it.
+
 ## What 0.2.19 changed
 
 Three reports: the logo moved with the page, Home opened on the old

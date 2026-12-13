@@ -9,6 +9,7 @@ import '../app_chrome.dart';
 import '../models.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
+import '../services/image_cache.dart';
 import '../services/animetsu_service.dart';
 import '../services/app_services.dart';
 import '../services/kitsu_episodes.dart';
@@ -162,7 +163,9 @@ class _DetailScreenState extends State<DetailScreen> {
     unawaited(_viewer.load());
     unawaited(_loadDetails());
     _seasonsFuture = _loadSeasons();
-    unawaited(_loadExtras());
+    // 0.2.20: one request paints the banner, trailer, cast, stats and
+    // "more like this" together — the page is whole when it lands.
+    unawaited(_loadBundle());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
     if (widget.autoPlay) {
@@ -391,6 +394,77 @@ class _DetailScreenState extends State<DetailScreen> {
     return resolved;
   }
 
+  /// 0.2.20: THE WHOLE PAGE FROM ONE REQUEST.
+  ///
+  /// The page used to ask AniList separately for the overview facts, the
+  /// stats, the characters / staff and "more like this", behind a queue
+  /// of two. Every block then waited its turn, which is why the banner,
+  /// trailer, cast and related sections were still grey on first open and
+  /// only filled in after the user left the page and came back (by then
+  /// the answers were cached).
+  ///
+  /// Now one request answers all of it. The artwork it brings is pulled
+  /// ahead too, so the pictures are on the phone before the blocks draw.
+  /// If that single request fails, the old separate requests run instead
+  /// — the page is never left half empty.
+  Future<void> _loadBundle() async {
+    final int? anilistId = await _anilistId();
+    if (anilistId == null || !mounted) return;
+    setState(() {
+      _statsLoading = true;
+      _similarLoading = true;
+    });
+    final MediaBundle? bundle = await _services.anilist.detailBundle(anilistId);
+    if (!mounted || !_sameEntry(anilistId)) return;
+    if (bundle == null) {
+      unawaited(_loadPeople(anilistId));
+      unawaited(_loadExtras());
+      return;
+    }
+    final Anime? full = bundle.anime;
+    setState(() {
+      _details = bundle.details ?? _details;
+      _stats = bundle.stats ?? _stats;
+      _people = bundle.people ?? _people;
+      if (bundle.similar.isNotEmpty) _similar = bundle.similar;
+      _statsLoading = false;
+      _similarLoading = false;
+      if (full != null) {
+        final bool needsSynopsis =
+            _anime.synopsis.isEmpty && full.synopsis.isNotEmpty;
+        final bool needsEpisodes =
+            _anime.episodeCount == 0 && full.episodeCount > 0;
+        final bool needsAiring =
+            _anime.nextEpisode == null && full.nextEpisode != null;
+        if (needsSynopsis || needsEpisodes || needsAiring) {
+          _anime = _anime.copyWith(
+            synopsis: needsSynopsis ? full.synopsis : null,
+            episodeCount: needsEpisodes ? full.episodeCount : null,
+            nextEpisode: needsAiring ? full.nextEpisode : null,
+            nextEpisodeIn: needsAiring ? full.nextEpisodeIn : null,
+            nextEpisodeAt: needsAiring ? full.nextEpisodeAt : null,
+          );
+          if (needsEpisodes) _episodes = mockEpisodes(_anime);
+        }
+      }
+    });
+    // The pictures the new blocks are about to draw, pulled ahead so the
+    // banner, the cast photos and the recommendations are not grey.
+    final MediaPeople? people = bundle.people;
+    unawaited(
+      ImageDiskCache.instance.prefetch(<String?>[
+        bundle.details?.bannerUrl,
+        if (people != null)
+          for (final CharacterEntry c in people.characters) ...<String?>[
+            c.imageUrl,
+            c.voiceActorImageUrl,
+            c.voiceActorEnglishImageUrl,
+          ],
+        for (final Anime a in bundle.similar) a.posterUrl,
+      ]),
+    );
+  }
+
   /// AniList stats + overview facts + "more like this" (0.2.35).
   ///
   /// The detail page shows what the streaming reference sites show:
@@ -497,7 +571,7 @@ class _DetailScreenState extends State<DetailScreen> {
       _showAllCharacters = false;
       _similar = const <Anime>[];
     });
-    unawaited(_loadExtras());
+    unawaited(_loadBundle());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
     // The full entry (banner, synopsis, rating, status) arrives after
@@ -520,7 +594,7 @@ class _DetailScreenState extends State<DetailScreen> {
       }
     });
     if (full != null) {
-      unawaited(_loadExtras());
+      unawaited(_loadBundle());
       unawaited(_loadEpisodeThumbnails());
       unawaited(_loadEpisodeMetadata());
     }

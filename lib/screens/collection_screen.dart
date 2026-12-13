@@ -97,6 +97,9 @@ enum _SortChoice {
 class _CollectionScreenState extends State<CollectionScreen> {
   int _tab = 0;
   bool _syncing = false;
+
+  /// 0.2.20: the one automatic retry after a failed pull.
+  bool _retried = false;
   _SortChoice _sort = _SortChoice.recent;
 
   /// 0.2.16: the funnel beside "Sort by" opens the site's filter
@@ -136,7 +139,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
       // bundled catalogue lacks format and status). Without it the
       // filter sheet could only offer Genre and Year. Silent and only
       // runs while something is missing.
-      await services.enrichLibrary(store);
+      // 0.2.20: in the background. It is a second round trip after the
+      // two list pulls, and the grid was held behind it — the list is
+      // readable without those three filter values.
+      unawaited(services.enrichLibrary(store));
       // Push half (0.2.32): everything AniBee itself holds — a title
       // added here, a move to Dropped, a finished episode — goes back
       // out to AniList and MAL. Runs in the background so the grid is
@@ -148,6 +154,15 @@ class _CollectionScreenState extends State<CollectionScreen> {
       // cached, best-effort — the cover art stays until it lands.
       unawaited(services.refreshCollectionStills(store: store));
     } catch (_) {
+      // 0.2.20: a pull that failed used to leave the list short until
+      // the 15 minute window expired — the "I had to reopen the app
+      // several times" report. One quiet retry covers a bad moment.
+      if (mounted && !_retried) {
+        _retried = true;
+        Timer(const Duration(seconds: 3), () {
+          if (mounted) unawaited(_pullLists(force: true));
+        });
+      }
       // Best-effort: never surface a sync error on the Collection tab.
     } finally {
       if (mounted) setState(() => _syncing = false);

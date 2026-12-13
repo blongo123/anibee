@@ -38,12 +38,12 @@ class ImageDiskCache {
 
   final http.Client _client = http.Client();
 
-  /// 0.2.11: at most six downloads at a time. A Home page asks for
-  /// forty posters at once; forty parallel TLS handshakes on a phone
-  /// connection made every one of them slow (and the video resolve
-  /// behind them slower still). Six keeps the pipe busy without a
-  /// queue of stalled sockets.
-  static const int _maxDownloads = 6;
+  /// 0.2.11: a cap on parallel downloads — forty at once made each one
+  /// slow, and stalled sockets held the rest. 0.2.20: ten, not six. The
+  /// anime page asks for two dozen pictures at once (banner, cast, the
+  /// recommendations); at six they queued in waves and the blocks sat
+  /// grey for many seconds.
+  static const int _maxDownloads = 10;
   int _activeDownloads = 0;
 
   /// One download per URL even when ten widgets ask for it at once.
@@ -58,10 +58,12 @@ class ImageDiskCache {
 
   /// URLs that just failed, and when. A dead cover (deleted server-side,
   /// blocked CDN, no signal) used to be re-requested by every rebuild of
-  /// every tile showing it. Remembering the failure for a minute turns a
-  /// screenful of retries into one attempt.
-  final Map<String, int> _failedAt = <String, int>{};
-  static const Duration _retryAfter = Duration(minutes: 1);
+  /// every tile showing it. Remembering the failure for a few seconds
+  /// turns a screenful of retries into one attempt — and 0.2.20 made the
+  /// memory short (4 s, was a minute), so a picture that failed on a bad
+  /// moment of the connection appears on the screen that is still open.
+    final Map<String, int> _failedAt = <String, int>{};
+  static const Duration _retryAfter = Duration(seconds: 4);
 
   Future<Directory?>? _dirFuture;
   bool _pruned = false;
@@ -160,7 +162,7 @@ class ImageDiskCache {
             Uri.parse(url),
             headers: const <String, String>{'User-Agent': 'AniBee/0.2.62'},
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 10));
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
       final Directory? dir = await _dirOnce();
       if (dir == null) return null;

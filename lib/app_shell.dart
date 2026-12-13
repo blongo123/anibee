@@ -112,6 +112,15 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _openAnime(Anime anime, {bool autoPlay = false}) {
+    // 0.2.20: the anime page needs ONE AniList request and one animetsu
+    // request for its stills. Both start here, while the page animates
+    // in, so the blocks have their data when the page lands instead of
+    // showing grey placeholders until the user comes back to it.
+    final int? anilistId = anime.anilistId;
+    if (anilistId != null) {
+      unawaited(widget.services.anilist.detailBundle(anilistId));
+      unawaited(widget.services.animetsu.episodeMap(anilistId));
+    }
     Navigator.of(context).push(
       SmoothPageRoute<void>(
         builder: (BuildContext context) => DetailScreen(
