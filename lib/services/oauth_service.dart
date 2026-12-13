@@ -417,9 +417,12 @@ class OAuthService {
   /// caller can refresh the token and retry; every page is decoded
   /// through [parseMalListEntry].
   Future<List<MalListEntry>> malAnimeList(String accessToken) async {
+    // 0.2.17: media_type and status (airing state) ride along so a
+    // MAL-synced title can offer Format and Status in My List's filter
+    // sheet. Country of origin is not in the MAL API; AniList fills it.
     const String fields =
         'id,title,main_picture,num_episodes,mean,start_season,genres,'
-        'synopsis';
+        'synopsis,media_type,status';
     final List<MalListEntry> out = <MalListEntry>[];
     int offset = 0;
     // Cap at 20 pages (20k titles) — a stuck next_offset can never
@@ -496,7 +499,32 @@ class OAuthService {
           .trim(),
       status: list?['status'] as String? ?? '',
       progress: (list?['num_episodes_watched'] as num?)?.toInt() ?? 0,
+      format: malFormat(node?['media_type'] as String?),
+      airingStatus: malAiringStatus(node?['status'] as String?),
     );
+  }
+
+  /// MAL `media_type` → the AniList format word the app already shows
+  /// ('TV' → 'TV Show' on the detail hero and in the filter sheet).
+  static String malFormat(String? type) {
+    return switch (type) {
+      'tv' => 'TV',
+      'movie' => 'MOVIE',
+      'ova' => 'OVA',
+      'ona' => 'ONA',
+      'special' || 'tv_special' => 'SPECIAL',
+      _ => '',
+    };
+  }
+
+  /// MAL's airing status → AniList's, so the sheet's Finished / Airing
+  /// options cover MAL titles too.
+  static String malAiringStatus(String? status) {
+    return switch (status) {
+      'finished_airing' => 'FINISHED',
+      'currently_airing' => 'RELEASING',
+      _ => '',
+    };
   }
 }
 
@@ -513,6 +541,8 @@ typedef MalListEntry = ({
   String synopsis,
   String status,
   int progress,
+  String format,
+  String airingStatus,
 });
 
 class MalTokens {

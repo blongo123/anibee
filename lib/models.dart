@@ -105,6 +105,8 @@ class Anime {
     String? synopsis,
     int? seasonNumber,
     String? country,
+    String? format,
+    String? status,
   }) {
     return Anime(
       id: id,
@@ -117,8 +119,8 @@ class Anime {
       gradient: gradient,
       posterUrl: posterUrl,
       bannerUrl: bannerUrl,
-      format: format,
-      status: status,
+      format: format ?? this.format,
+      status: status ?? this.status,
       country: country ?? this.country,
       anilistId: anilistId ?? this.anilistId,
       malId: malId ?? this.malId,

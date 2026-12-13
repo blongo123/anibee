@@ -30,6 +30,20 @@ One request: the dub did not work on the TV.
   the player's own panel while the TV has the picture sends that choice
   to the television too.
 
+## What 0.2.17 changed
+
+One report: My List's filter sheet only showed Genre and Year.
+
+- **Format, Status and Country now fill in.** Titles that came from
+  MyAnimeList (or the bundled catalogue) had no format, airing status or
+  country stored, so those three blocks had nothing to offer. My List now
+  asks AniList for them once, in batches, and keeps them with the list —
+  the five blocks appear together.
+- **The MAL list carries the format and the airing state.** A MAL title
+  now arrives as TV Show / Movie / ONA / OVA / Special and as Finished or
+  Airing, without waiting for the AniList lookup.
+- Country still comes from AniList only: MAL does not report it.
+
 ## What 0.2.16 changed
 
 One request: the funnel on My List now opens the site's filter sheet.

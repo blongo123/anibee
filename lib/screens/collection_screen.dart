@@ -123,7 +123,6 @@ class _CollectionScreenState extends State<CollectionScreen> {
     final AppServices? services = widget.services;
     final SettingsStore store = widget.store;
     if (services == null || _syncing) return;
-    if (!store.anilistConnected && !store.malConnected) return;
     setState(() => _syncing = true);
     try {
       if (store.anilistConnected) {
@@ -132,6 +131,12 @@ class _CollectionScreenState extends State<CollectionScreen> {
       if (store.malConnected) {
         await services.pullMalList(store: store, force: force);
       }
+      // 0.2.17: Format / Status / Country for titles whose list entry
+      // has them blank (all MAL-synced titles lack the country; the
+      // bundled catalogue lacks format and status). Without it the
+      // filter sheet could only offer Genre and Year. Silent and only
+      // runs while something is missing.
+      await services.enrichLibrary(store);
       // Push half (0.2.32): everything AniBee itself holds — a title
       // added here, a move to Dropped, a finished episode — goes back
       // out to AniList and MAL. Runs in the background so the grid is

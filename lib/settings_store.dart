@@ -1452,6 +1452,27 @@ class SettingsStore extends ChangeNotifier {
     return applied;
   }
 
+  /// Remember several titles at once (0.2.17): the Format / Status /
+  /// Country backfill touches every entry it knows, and one write plus
+  /// one notify keeps that cheap.
+  Future<void> upsertSyncedAnimeAll(Iterable<Anime> anime) async {
+    int changed = 0;
+    for (final Anime a in anime) {
+      syncedAnime[a.id] = a;
+      changed++;
+    }
+    if (changed == 0) return;
+    await _prefs.setString(
+      'synced_anime',
+      jsonEncode(
+        syncedAnime.map(
+          (String k, Anime v) => MapEntry(k, v.toJson()),
+        ),
+      ),
+    );
+    notifyListeners();
+  }
+
   /// Remember one AniList-synced title in the synced library
   /// (0.2.11). Idempotent — re-pulls overwrite with fresh metadata.
   Future<void> upsertSyncedAnime(Anime anime) async {

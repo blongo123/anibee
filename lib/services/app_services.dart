@@ -650,6 +650,9 @@ class AppServices {
   /// A MAL list node as an [Anime] (0.2.32). Id is `mal-<id>` — the
   /// title has no AniList id from this API, so it is keyed by its MAL
   /// id; Collection already merges it like any other synced title.
+  ///
+  /// 0.2.17: the MAL node's media type and airing status become the
+  /// Anime's format and status, so the filter sheet can offer them.
   static Anime animeFromMalEntry(MalListEntry e) {
     return Anime(
       id: 'mal-${e.id}',
@@ -661,8 +664,81 @@ class AppServices {
       genres: e.genres,
       synopsis: e.synopsis,
       posterUrl: e.posterUrl,
+      format: e.format.isEmpty ? null : e.format,
+      status: e.airingStatus.isEmpty ? null : e.airingStatus,
       gradient: const <Color>[Color(0xFF3B2A6B), Color(0xFF120E24)],
     );
+  }
+
+  /// 0.2.17: fill Format / Status / Country for the titles in My List
+  /// whose entry has them blank — that is every MAL-synced title (the
+  /// MAL API has no country of origin, and older entries carry no
+  /// format) and every bundled catalogue title, which stores neither.
+  /// Without this the filter sheet could only offer Genre and Year.
+  ///
+  /// Batched by 50 ids, best-effort and silent: a title AniList does
+  /// not know keeps its blank fields and is simply not offered in the
+  /// filter. Runs only while something is missing, so a filled library
+  /// costs no request at all.
+  Future<int> enrichLibrary(SettingsStore store) async {
+    final List<Anime> library = <Anime>[
+      ...store.syncedAnimeList,
+      ...mockCatalogue(),
+    ].where((Anime a) => store.statusOf(a) != null).toList();
+    final List<Anime> need = library
+        .where(
+          (Anime a) =>
+              a.country.isEmpty ||
+              (a.format ?? '').isEmpty ||
+              (a.status ?? '').isEmpty,
+        )
+        .where((Anime a) => a.anilistId != null || a.malId != null)
+        .toList();
+    if (need.isEmpty) return 0;
+    final List<int> ids = <int>{
+      for (final Anime a in need)
+        if (a.anilistId != null) a.anilistId!,
+    }.toList();
+    final List<int> malIds = <int>{
+      for (final Anime a in need)
+        if (a.malId != null) a.malId!,
+    }.toList();
+    final List<MediaMeta> meta = await anilist.mediaMeta(
+      ids: ids,
+      malIds: malIds,
+    );
+    if (meta.isEmpty) return 0;
+    final Map<int, MediaMeta> byId = <int, MediaMeta>{};
+    final Map<int, MediaMeta> byMalId = <int, MediaMeta>{};
+    for (final MediaMeta m in meta) {
+      if (m.id > 0) byId.putIfAbsent(m.id, () => m);
+      if (m.malId > 0) byMalId.putIfAbsent(m.malId, () => m);
+    }
+    final List<Anime> updated = <Anime>[];
+    for (final Anime a in need) {
+      final MediaMeta? found = byId[a.anilistId] ?? byMalId[a.malId];
+      if (found == null) continue;
+      final Anime next = a.copyWith(
+        format: (a.format ?? '').isEmpty && found.format.isNotEmpty
+            ? found.format
+            : null,
+        status: (a.status ?? '').isEmpty && found.status.isNotEmpty
+            ? found.status
+            : null,
+        country: a.country.isEmpty && found.country.isNotEmpty
+            ? found.country
+            : null,
+      );
+      if (next.country == a.country &&
+          next.format == a.format &&
+          next.status == a.status) {
+        continue;
+      }
+      updated.add(next);
+    }
+    if (updated.isEmpty) return 0;
+    await store.upsertSyncedAnimeAll(updated);
+    return updated.length;
   }
 
   /// Sync, PUSH half (0.2.32): send the titles the user changed INSIDE

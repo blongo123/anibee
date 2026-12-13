@@ -1578,6 +1578,49 @@ class AniListService {
     }
   }
 
+  /// 0.2.17: Format / Status / Country for titles whose list entry came
+  /// without them. MAL reports no country of origin at all, and the
+  /// bundled catalogue carries neither format nor status, so My List's
+  /// filter sheet could only offer Genre and Year. Ids are looked up in
+  /// batches of 50 — one request each — and matched by AniList id or
+  /// MAL id. Best-effort: an empty list on any failure, never throws.
+  Future<List<MediaMeta>> mediaMeta({
+    List<int> ids = const <int>[],
+    List<int> malIds = const <int>[],
+  }) async {
+    final List<MediaMeta> out = <MediaMeta>[];
+    final Map<String, List<int>> byArgument = <String, List<int>>{
+      'id_in': ids,
+      'idMal_in': malIds,
+    };
+    for (final MapEntry<String, List<int>> axis in byArgument.entries) {
+      if (axis.value.isEmpty) continue;
+      for (int i = 0; i < axis.value.length; i += 50) {
+        final int end = i + 50 < axis.value.length ? i + 50 : axis.value.length;
+        final List<int> chunk = axis.value.sublist(i, end);
+        final Map<String, dynamic>? data = await _postSafe(
+          'query(\$ids:[Int]){Page(perPage:50){media(${axis.key}:\$ids,'
+          'type:ANIME){id idMal format status countryOfOrigin}}}',
+          <String, Object?>{'ids': chunk},
+        );
+        final List<dynamic> media =
+            (data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>? ??
+            <dynamic>[];
+        for (final dynamic raw in media) {
+          if (raw is! Map<String, dynamic>) continue;
+          out.add((
+            id: (raw['id'] as num?)?.toInt() ?? 0,
+            malId: (raw['idMal'] as num?)?.toInt() ?? 0,
+            format: (raw['format'] as String?) ?? '',
+            status: (raw['status'] as String?) ?? '',
+            country: (raw['countryOfOrigin'] as String?) ?? '',
+          ));
+        }
+      }
+    }
+    return out;
+  }
+
   /// Run a raw GraphQL query (feature services, e.g. airing).
   /// Returns decoded `data`, or null on any failure — never throws.
   Future<Map<String, dynamic>?> queryGraphQL(
@@ -2502,6 +2545,16 @@ int? seasonNumberFor(int anilistId, List<SeasonInfo> chain) {
   final SeasonInfo info = chain[index];
   return info.tvIndex > 0 ? info.tvIndex : index + 1;
 }
+
+/// 0.2.17: the three list fields a filter needs, for a title whose
+/// own entry did not carry them.
+typedef MediaMeta = ({
+  int id,
+  int malId,
+  String format,
+  String status,
+  String country,
+});
 
 class AniListException implements Exception {
   const AniListException(this.message);
