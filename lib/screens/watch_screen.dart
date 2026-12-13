@@ -38,9 +38,10 @@ import 'full_player_screen.dart';
 ///   server / download  →  comments  →  Episodes · Related · More like
 ///   this  →  the episode rows.
 ///
-/// Full screen is still one tap away (the expand button, or "Watching"):
-/// the SAME player and the same stream are handed to [FullPlayerScreen],
-/// so nothing reloads and nothing restarts from zero.
+/// Full screen is still one tap away (0.2.28: the gear menu on the video,
+/// "Picture → Full screen"): the SAME player and the same stream are
+/// handed to [FullPlayerScreen], so nothing reloads and nothing restarts
+/// from zero.
 class WatchScreen extends StatefulWidget {
   const WatchScreen({
     super.key,
@@ -244,18 +245,15 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // 0.2.22: the decoder setting is written before the stream opens,
     // never over a running one (see TrailerPlayer.applyHwdec).
     unawaited(widget.trailer.applyHwdec(widget.store.hwDecoding));
-    // 0.2.22: this page is upright. A phone left sideways (the player
-    // closed, or the phone turned) showed the 16:9 picture across the
-    // whole screen with the page thin underneath — the page itself read
-    // as "full screen". Tablets keep every orientation.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || isWideScreen(context)) return;
-      unawaited(
-        SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-          DeviceOrientation.portraitUp,
-        ]),
-      );
-    });
+    // 0.2.28: THIS PAGE NO LONGER HOLDS THE PHONE UPRIGHT.
+    //
+    // 0.2.22 asked for portrait here, on entry and on every shape change,
+    // while the full player asked for landscape. The two requests fought:
+    // iOS kept the window in one shape while the picture was laid out for
+    // the other, which is the small picture in a corner and the stripe in
+    // the middle of a black screen. The app follows the phone now, like
+    // every build before 0.2.22, and the video is bound to the window size
+    // (see the picture's ValueKey below).
     // 0.2.25 — THE TAB BAR COMES BACK ON ENTRY, EVERY WAY IN.
     //
     // The resume path (Continue Watching, "Watch Now") hides the bar on
@@ -287,31 +285,6 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     if (!mounted || _fullScreenOpen) return;
     AppChrome.instance.showNav(this);
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-    if (isWideScreen(context)) return;
-    unawaited(
-      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]),
-    );
-  }
-
-  /// 0.2.23 — A SIDEWAYS PHONE CAME BACK TO A SIDEWAYS PAGE.
-  ///
-  /// The full player asks for landscape and, on the way out, hands the
-  /// app every orientation back. A phone still held sideways then kept
-  /// this page in landscape: the 16:9 picture filled the width and the
-  /// page read as a player that had opened by itself. The page asks for
-  /// portrait whenever the shape changes; tablets keep all of them.
-  @override
-  void didChangeMetrics() {
-    // 0.2.26: while the full screen owns the picture it owns the shape
-    // of the window too — see [_restorePageChrome].
-    if (!mounted || _fullScreenOpen || isWideScreen(context)) return;
-    unawaited(
-      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]),
-    );
   }
 
   String get _animeKey =>
@@ -1138,8 +1111,15 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // (a black screen with the sound still playing); the Hero flight
     // carries the still frame across, so the slot can be black here.
     setState(() => _fullScreenOpen = true);
+    // 0.2.28: let the frame that takes this page's picture away run before
+    // the full screen puts its own up. Two `Video` widgets drawing one
+    // player at the same moment is how the texture was lost — a picture
+    // frozen on one frame with the sound still playing.
+    final NavigatorState nav = Navigator.of(context);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
     final PlayerExit exit =
-        await Navigator.of(context).push<PlayerExit>(
+        await nav.push<PlayerExit>(
               // Cross-fade, not a sideways slide: the video's own Hero
               // animation is what the eye follows.
               FadePageRoute<PlayerExit>(
@@ -1721,6 +1701,25 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
                             ),
                         ],
                       ),
+                      // 0.2.28: the full screen lives here now. It used to
+                      // be a button on the picture, where a tap meant for
+                      // something else could expand the episode by itself.
+                      const SizedBox(height: 18),
+                      _sheetLabel('Picture'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _SheetChip(
+                            label: 'Full screen',
+                            selected: false,
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              unawaited(_openFullscreen());
+                            },
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -1789,6 +1788,14 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
               _fullScreenOpen
                   ? const ColoredBox(color: Colors.black)
                   : Video(
+                      // 0.2.28: a turn of the phone gives the picture a NEW
+                      // widget, so the texture is bound to the new box. A
+                      // texture that kept its old box stayed a small stripe
+                      // in a corner and stopped following the phone.
+                      key: ValueKey<String>(
+                        'inline-${MediaQuery.sizeOf(context).width.round()}'
+                        'x${MediaQuery.sizeOf(context).height.round()}',
+                      ),
                       controller: widget.trailer.controller,
                       controls: NoVideoControls,
                       fit: BoxFit.contain,
@@ -1824,7 +1831,6 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
                 InlinePlayerControls(
                   player: widget.trailer.player,
                   onTogglePlay: _togglePlay,
-                  onFullscreen: () => unawaited(_openFullscreen()),
                   onOpenSettings: () => unawaited(_openPlayerSettings()),
                   onBack: () => Navigator.of(context).pop(),
                   badge: _tvConnecting

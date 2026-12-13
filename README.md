@@ -11,6 +11,33 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.28 changed
+
+**An episode no longer expands by itself**
+
+The full-screen button sat on the picture, in the row a thumb lands on,
+so opening an episode could expand it by accident. It is gone from the
+picture. The full screen now lives in the gear menu on the video
+("Picture → Full screen"), so it opens only when you ask for it.
+
+**No part of the app holds the phone upright any more**
+
+The watch page asked for portrait while the full screen asked for
+landscape. The two requests fought over the shape of the window, and the
+video was laid out for one shape while the screen was the other: that is
+the small picture in a corner, the stripe across a black screen and the
+picture that stopped moving. The app follows the phone in every screen
+now, like the builds before 0.2.22. Turn the phone and the picture turns
+with it.
+
+**The picture is re-bound when the window changes size**
+
+A turn of the phone now gives the video a fresh widget bound to the new
+box, so the picture always fills the whole screen. It also waits one
+frame before the full screen puts its picture up, so the two screens
+never draw the same video at the same moment (that is how the picture
+was lost, frozen, with the sound still playing).
+
 ## What 0.2.27 changed
 
 **"Apothecary Diaries season 3 is completely muted" — found and fixed**

@@ -25,7 +25,7 @@ class InlinePlayerControls extends StatefulWidget {
     super.key,
     required this.player,
     required this.onTogglePlay,
-    required this.onFullscreen,
+    this.onFullscreen,
     required this.onOpenSettings,
     required this.onBack,
     this.badge,
@@ -37,7 +37,11 @@ class InlinePlayerControls extends StatefulWidget {
 
   final Player player;
   final VoidCallback onTogglePlay;
-  final VoidCallback onFullscreen;
+  /// 0.2.28: no full-screen button on the picture. It sat in the row the
+  /// thumb lands on, so opening an episode could expand it by accident —
+  /// the report "it goes full screen when I first open an episode". The
+  /// full screen is now reached from the gear menu, on purpose.
+  final VoidCallback? onFullscreen;
   final VoidCallback onOpenSettings;
   final VoidCallback onBack;
 
@@ -279,11 +283,12 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
                     children: <Widget>[
                       Expanded(child: _SeekBar(player: widget.player)),
                       const SizedBox(width: 2),
-                      _RoundButton(
-                        icon: Icons.fullscreen_rounded,
-                        tooltip: 'Full screen',
-                        onTap: widget.onFullscreen,
-                      ),
+                      if (widget.onFullscreen != null)
+                        _RoundButton(
+                          icon: Icons.fullscreen_rounded,
+                          tooltip: 'Full screen',
+                          onTap: widget.onFullscreen!,
+                        ),
                       _RoundButton(
                         icon: Icons.settings_rounded,
                         tooltip: 'Episode settings',

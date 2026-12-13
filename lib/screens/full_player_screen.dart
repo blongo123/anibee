@@ -655,32 +655,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _fallbackResolver = MiruroResolver();
     _fallbackAniSkip = AniSkipService();
 
-    // Landscape + immersive, like a real video player.
+    // Immersive, like a real video player.
     //
-    // 0.2.11: the rotation is asked for AFTER the first frame. Asking
-    // for it inside initState rotates the window while the route is
-    // still animating in — iOS lays the new window out behind the
-    // transition and the first frames of the episode are painted into
-    // a surface the screen has already left, which is one way a full
-    // screen opens black.
-    // 0.2.25 — THE ROTATION WAITS FOR THE ROUTE TO FINISH.
+    // 0.2.28: THE PLAYER NO LONGER TURNS THE PHONE.
     //
-    // A post-frame callback is one frame after the push, so the window was
-    // still rotating WHILE the route faded in: iOS laid the new video
-    // surface out behind a transition, mpv kept decoding into the old
-    // one, and the picture stayed on a single frame with the sound
-    // playing (the freeze). The turn and the immersive switch now happen
-    // after the ~250 ms fade, on a settled window.
+    // 0.2.11–0.2.27 asked for landscape here while the watch page under it
+    // asked for portrait. The two requests fought: iOS kept the window in
+    // one shape while the picture was laid out for the other, so the video
+    // drew small in a corner (or as a stripe across the middle) and
+    // stopped following the phone. The app follows the phone now, in every
+    // screen — turn the phone and the picture turns with it, in the page
+    // and in the full screen.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      Timer(const Duration(milliseconds: 320), () {
-        if (!mounted) return;
-        SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ]);
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-      });
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     });
 
     // Hand the shared player to the full screen, apply Settings. While a
@@ -905,9 +893,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.47: a drag-down hand-off keeps the stream alive for the
     // mini player — only a real close stops it.
     if (!_handedOff) unawaited(widget.trailer.backToInline());
-    SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-      DeviceOrientation.portraitUp,
-    ]);
+    // 0.2.28: no orientation is written here any more — this screen never
+    // took the phone's shape away (see initState), so there is nothing to
+    // hand back.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // 0.2.56: back to the normal chrome once the player is gone (the
     // call at the top of this method already did it; removing again is
@@ -4486,6 +4474,14 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                       // on its last frame while the audio kept playing.
                       // The route's own cross-fade is the transition now.
                       child: Video(
+                          // 0.2.28: a turn of the phone gives the picture a
+                          // NEW widget, so the texture is bound to the new
+                          // box. A texture that kept its old box stayed a
+                          // small sliver in a corner and stopped moving.
+                          key: ValueKey<String>(
+                            'full-${MediaQuery.sizeOf(context).width.round()}'
+                            'x${MediaQuery.sizeOf(context).height.round()}',
+                          ),
                           controller: widget.trailer.controller,
                           fit: _videoFit,
                           // 0.2.7: the built-in subtitle overlay is OFF.
