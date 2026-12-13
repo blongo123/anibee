@@ -31,6 +31,7 @@ import '../widgets/server_sheet.dart';
 import '../widgets/subtitle_overlay.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
+import '../widgets/video_hero.dart';
 
 /// Right-side slide-over panel kind (0.2.4, Zeus style).
 enum _PanelKind { sources, audio, subtitles, quality, sleep }
@@ -655,21 +656,20 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _fallbackResolver = MiruroResolver();
     _fallbackAniSkip = AniSkipService();
 
-    // Immersive, like a real video player.
+    // Landscape + immersive, like YouTube's full screen.
     //
-    // 0.2.28: THE PLAYER NO LONGER TURNS THE PHONE.
-    //
-    // 0.2.11–0.2.27 asked for landscape here while the watch page under it
-    // asked for portrait. The two requests fought: iOS kept the window in
-    // one shape while the picture was laid out for the other, so the video
-    // drew small in a corner (or as a stripe across the middle) and
-    // stopped following the phone. The app follows the phone now, in every
-    // screen — turn the phone and the picture turns with it, in the page
-    // and in the full screen.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    });
+    // 0.2.29: BACK TO THE PROVEN SETUP. 0.2.28 stopped asking for
+    // landscape, and the full screen then opened in portrait with the
+    // picture as a stripe across the middle of a black screen. The
+    // watch page no longer asks for any shape (0.2.28 removed that), so
+    // only this screen owns the orientation now and nothing fights it.
+    unawaited(
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]),
+    );
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
     // Hand the shared player to the full screen, apply Settings. While a
     // TV has the picture the surface is handed over silent — this screen
@@ -679,16 +679,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // the handover writes NOTHING to mpv (no volume, no playlist mode,
     // no play()) — see TrailerPlayer.handOverSurface. Those writes used
     // to land on a healthy stream at the very moment the surface changed.
-    final bool alreadyPlaying =
-        widget.trailer.loaded &&
-        !widget.trailer.isDisposed &&
-        _player.state.playing;
-    if (alreadyPlaying) {
-      widget.trailer.handOverSurface();
-      _nudgePicture();
-    } else {
-      unawaited(widget.trailer.expandToFull(play: !_airplayActive));
-    }
+    // 0.2.29: ONE hand-off — the 0.2.69 one. [expandToFull] sets the
+    // volume, the playlist mode and plays once, so mpv paints its next
+    // frame on the new surface by itself. The 0.2.25 branch replaced that
+    // play() with a 900 ms seek "nudge", and a seek into an HLS stream can
+    // stall the picture while the sound runs on — the frozen full screen.
+    unawaited(widget.trailer.expandToFull(play: !_airplayActive));
     // 0.2.22: this call no longer touches a running stream — the player
     // writes the decoder setting just before the next stream opens
     // (see TrailerPlayer.applyHwdec). Re-applying it here was freezing
@@ -724,24 +720,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.4: real AniSkip data for the first episode (best-effort,
     // silent — no data simply means no Skip button).
     unawaited(_loadSkipTimes(_currentEpisode));
-  }
-
-  /// 0.2.25 — A FROZEN PICTURE WITH SOUND, WITHOUT REBUILDING THE OUTPUT.
-  ///
-  /// When the full screen attaches a new video surface to the same mpv
-  /// player, the picture can stay on one frame until mpv is asked to draw
-  /// another — the audio runs on, the image does not. A seek to the second
-  /// it is already on makes mpv decode and paint one fresh frame. Nothing
-  /// about `vo` / `vid` is written (writing those IS the 0.2.11 freeze),
-  /// the seek is skipped when paused, and it costs one frame.
-  void _nudgePicture() {
-    Timer(const Duration(milliseconds: 900), () {
-      if (!mounted) return;
-      if (!_player.state.playing) return;
-      final Duration at = _player.state.position;
-      if (at <= Duration.zero) return;
-      unawaited(_player.seek(at));
-    });
   }
 
   /// 0.2.60: "invisible failover". A stream that buffers for 12 s with
@@ -893,9 +871,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.47: a drag-down hand-off keeps the stream alive for the
     // mini player — only a real close stops it.
     if (!_handedOff) unawaited(widget.trailer.backToInline());
-    // 0.2.28: no orientation is written here any more — this screen never
-    // took the phone's shape away (see initState), so there is nothing to
-    // hand back.
+    // 0.2.29: this screen turned the phone, so it turns it back upright on
+    // the way out (what 0.2.11–0.2.27 did, and what YouTube does).
+    unawaited(
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ]),
+    );
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // 0.2.56: back to the normal chrome once the player is gone (the
     // call at the top of this method already did it; removing again is
@@ -4467,21 +4449,16 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   builder: (BuildContext context, double scale, Widget? _) {
                     return Transform.scale(
                       scale: scale,
-                      // 0.2.22: ONE video surface — no Hero flight. The
-                      // flight drew this same mpv texture a second time
-                      // (a third `Video` widget while the route moved),
-                      // and after landing the picture could stay frozen
-                      // on its last frame while the audio kept playing.
-                      // The route's own cross-fade is the transition now.
-                      child: Video(
-                          // 0.2.28: a turn of the phone gives the picture a
-                          // NEW widget, so the texture is bound to the new
-                          // box. A texture that kept its old box stayed a
-                          // small sliver in a corner and stopped moving.
-                          key: ValueKey<String>(
-                            'full-${MediaQuery.sizeOf(context).width.round()}'
-                            'x${MediaQuery.sizeOf(context).height.round()}',
-                          ),
+                      // 0.2.29: the same Hero tag as the watch page's
+                      // inline slot. The picture flies out of that box into
+                      // this screen and back, and the flight shuttle draws
+                      // the one texture — no second surface, no stale frame.
+                      child: Hero(
+                        tag: kVideoHeroTag,
+                        flightShuttleBuilder: videoHeroFlightBuilder(
+                          widget.trailer.controller,
+                        ),
+                        child: Video(
                           controller: widget.trailer.controller,
                           fit: _videoFit,
                           // 0.2.7: the built-in subtitle overlay is OFF.
@@ -4505,6 +4482,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                           // built-in controls entirely.
                           controls: NoVideoControls,
                         ),
+                      ),
                     );
                   },
                 ),

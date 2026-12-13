@@ -26,6 +26,7 @@ import '../widgets/inline_player_controls.dart';
 import '../widgets/page_route.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
+import '../widgets/video_hero.dart';
 import '../widgets/ui_kit.dart';
 import 'detail_screen.dart';
 import 'full_player_screen.dart';
@@ -38,10 +39,11 @@ import 'full_player_screen.dart';
 ///   server / download  →  comments  →  Episodes · Related · More like
 ///   this  →  the episode rows.
 ///
-/// Full screen is still one tap away (0.2.28: the gear menu on the video,
-/// "Picture → Full screen"): the SAME player and the same stream are
-/// handed to [FullPlayerScreen], so nothing reloads and nothing restarts
-/// from zero.
+/// Full screen is still one tap away: the button at the end of the
+/// picture's bottom row, next to the gear (0.2.29 — it is also in the
+/// gear menu). The SAME player and the same stream are handed to
+/// [FullPlayerScreen], so nothing reloads and nothing restarts from zero,
+/// and the picture flies between the two screens under [kVideoHeroTag].
 class WatchScreen extends StatefulWidget {
   const WatchScreen({
     super.key,
@@ -264,7 +266,7 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // bar, status bar and portrait, whatever the screen before it did.
     _restorePageChrome();
     // 0.2.26: the full screen arms 1.5 s in — see [_fullscreenArmed].
-    _armTimer = Timer(const Duration(milliseconds: 1500), () {
+    _armTimer = Timer(const Duration(milliseconds: 600), () {
       if (mounted) _fullscreenArmed = true;
     });
     // 0.2.55: expanding the small box reuses the running player.
@@ -1106,17 +1108,14 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     if (_scroll.hasClients && _scroll.offset > 4) _scroll.jumpTo(0);
     // 0.2.67: the full player answers the TV's end-of-episode event while
     // it is up, so this page stays quiet for that stretch.
-    // 0.2.11: this page stops drawing the picture while the full player
-    // owns it. Two `Video` widgets on one controller lost the texture
-    // (a black screen with the sound still playing); the Hero flight
-    // carries the still frame across, so the slot can be black here.
-    setState(() => _fullScreenOpen = true);
-    // 0.2.28: let the frame that takes this page's picture away run before
-    // the full screen puts its own up. Two `Video` widgets drawing one
-    // player at the same moment is how the texture was lost — a picture
-    // frozen on one frame with the sound still playing.
+    // 0.2.29: the picture FLIES, like YouTube's and like this app's own
+    // 0.2.61–0.2.69 builds. Both ends of the trip carry [kVideoHeroTag],
+    // so Flutter draws one texture in the flight overlay and moves its
+    // rectangle from this slot out to the whole screen. The page keeps
+    // its picture (no black box, no rebuild) because the flight needs
+    // both ends on screen.
+    _fullScreenOpen = true;
     final NavigatorState nav = Navigator.of(context);
-    await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
     final PlayerExit exit =
         await nav.push<PlayerExit>(
@@ -1701,9 +1700,8 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
                             ),
                         ],
                       ),
-                      // 0.2.28: the full screen lives here now. It used to
-                      // be a button on the picture, where a tap meant for
-                      // something else could expand the episode by itself.
+                      // 0.2.29: the full-screen button is back on the
+                      // picture; this chip stays as a second way in.
                       const SizedBox(height: 18),
                       _sheetLabel('Picture'),
                       Wrap(
@@ -1779,27 +1777,21 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              // 0.2.22: ONE surface draws this texture. While the full
-              // player is up it owns the surface (0.2.11) — a second
-              // `Video` behind the route blanked or froze the picture.
-              // The Hero flight that used to grow this rect into the
-              // screen is gone for the same reason (see the full
-              // player's build).
-              _fullScreenOpen
-                  ? const ColoredBox(color: Colors.black)
-                  : Video(
-                      // 0.2.28: a turn of the phone gives the picture a NEW
-                      // widget, so the texture is bound to the new box. A
-                      // texture that kept its old box stayed a small stripe
-                      // in a corner and stopped following the phone.
-                      key: ValueKey<String>(
-                        'inline-${MediaQuery.sizeOf(context).width.round()}'
-                        'x${MediaQuery.sizeOf(context).height.round()}',
-                      ),
-                      controller: widget.trailer.controller,
-                      controls: NoVideoControls,
-                      fit: BoxFit.contain,
-                    ),
+              // 0.2.29: the picture that moves, not the page. 0.2.61 added
+              // this Hero and it worked until 0.2.22 took it away; with it
+              // back, the SAME mpv texture is drawn once and its rectangle
+              // grows into the full screen and shrinks back into this slot.
+              Hero(
+                tag: kVideoHeroTag,
+                flightShuttleBuilder: videoHeroFlightBuilder(
+                  widget.trailer.controller,
+                ),
+                child: Video(
+                  controller: widget.trailer.controller,
+                  controls: NoVideoControls,
+                  fit: BoxFit.contain,
+                ),
+              ),
               if (_error != null)
                 ColoredBox(
                   color: Colors.black.withValues(alpha: 0.75),
@@ -1831,6 +1823,11 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
                 InlinePlayerControls(
                   player: widget.trailer.player,
                   onTogglePlay: _togglePlay,
+                  // 0.2.29: the full-screen button is back on the picture,
+                  // at the end of the bottom row next to the gear — the
+                  // same spot YouTube uses. It was moved into the gear
+                  // menu in 0.2.28 and that made full screen hard to find.
+                  onFullscreen: () => unawaited(_openFullscreen()),
                   onOpenSettings: () => unawaited(_openPlayerSettings()),
                   onBack: () => Navigator.of(context).pop(),
                   badge: _tvConnecting

@@ -11,6 +11,33 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.29 changed
+
+**Full screen works the way it did in 0.2.69 (and the way YouTube does)**
+
+The 0.2.22–0.2.28 attempts changed three things at once and none of them
+fixed the freeze. This build puts back the code from the last builds that
+did work together, as three separate pieces:
+
+* **The picture flies.** The watch page's picture and the full screen
+  carry the same Hero tag again (0.2.61–0.2.69, removed in 0.2.22), so
+iOS moves one video texture from the small box out to the whole screen
+and back. Nothing rebinds the picture to a second surface, so it cannot
+stay on one frame with the sound still playing.
+* **Full screen asks for landscape.** Opening the player turns the phone
+sideways and closing it turns the phone upright, like YouTube's full
+screen button. The watch page asks for no shape at all (since 0.2.28), so
+only one screen owns the orientation and nothing fights it — no stripe in
+the middle, no small picture in a corner.
+* **One hand-off, no seek.** The player hands the running stream over with
+the 0.2.69 call. The 900 ms seek "nudge" of 0.2.25 is gone: a seek into an
+HLS stream can stall the picture while the audio keeps going.
+
+**The full-screen button is back on the picture**
+
+It sits at the right end of the bottom row, next to the gear, where
+YouTube puts it. The gear menu still has "Picture → Full screen" as well.
+
 ## What 0.2.28 changed
 
 **An episode no longer expands by itself**
