@@ -1,0 +1,46 @@
+name: apply-223
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          B64: |
+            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
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, os
+          b64 = os.environ['B64']
+          raw = base64.b64decode(''.join(b64.split()))
+          d = hashlib.sha256(raw).hexdigest()
+          print('sha', d, 'bytes', len(raw))
+          assert d == '9559cfd07725b9ed887ea67b83684be74ff1310cb3199f4cd13e329eb7c74cbf'
+          open('/tmp/p.xz', 'wb').write(raw)
+          PY
+          xz -d /tmp/p.xz
+          git fetch origin main
+          git reset -q --hard FETCH_HEAD
+          if grep -q "0.2.23" pubspec.yaml; then echo already-applied; exit 0; fi
+          git apply -p1 /tmp/p
+          grep -q "0.2.23+93" pubspec.yaml
+          ! grep -q "_watchSurface" lib/screens/full_player_screen.dart
+          grep -q "nextAudio," lib/screens/full_player_screen.dart
+          grep -q "didChangeMetrics" lib/screens/watch_screen.dart
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.23: the dub the player drops, the watchdog that froze the picture, portrait after landscape"
+          git push origin HEAD:main
