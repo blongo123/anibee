@@ -1,0 +1,37 @@
+name: apply-229
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.29
+        env:
+          B64: |
+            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
+        run: |
+          set -euo pipefail
+          printf '%s' "$B64" | tr -d ' \n' | base64 -d | gunzip > /tmp/rel229.py
+          echo "f571d3027c507bba78eef5bb37cce59d7e215666950e95ddf4fb720c2784acb7  /tmp/rel229.py" | sha256sum -c
+          git checkout -B main origin/main
+          python3 /tmp/rel229.py
+          grep -q "0.2.29+99" pubspec.yaml
+          grep -q "kVideoHeroTag" lib/screens/watch_screen.dart
+          grep -q "kVideoHeroTag" lib/screens/full_player_screen.dart
+          grep -q "DeviceOrientation.landscapeLeft" lib/screens/full_player_screen.dart
+          grep -q "onFullscreen: () => unawaited(_openFullscreen())" lib/screens/watch_screen.dart
+          if grep -q "_nudgePicture" lib/screens/full_player_screen.dart; then echo "nudge still there"; exit 1; fi
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.29: the picture flies into full screen, asks for landscape, button back"
+          git push origin HEAD:main
