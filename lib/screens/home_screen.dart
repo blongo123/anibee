@@ -331,6 +331,12 @@ class _HomeScreenState extends State<HomeScreen> {
       _home = home;
       if (home.movies.isNotEmpty) _movies = home.movies;
     });
+    // 0.2.21: the first two titles are the ones usually tapped, so their
+    // page data is fetched now — the page is ready when the tap lands.
+    for (final Anime anime in _rowTrending.take(2)) {
+      final int? id = anime.anilistId;
+      if (id != null) unawaited(widget.anilist.detailBundle(id));
+    }
     // The hero starts on the first title again, dots and carousel in
     // step (the dots used to say 1 while the art showed another page).
     if (_page.value != 0) {
@@ -1067,6 +1073,10 @@ class _HeroPage extends StatelessWidget {
                 : FastImage(
                     art,
                     fit: BoxFit.cover,
+                    // 0.2.21: the hero box is about 900 px wide on the
+                    // biggest phone; decoding a 1500 px cover for it cost
+                    // memory and a slow first paint.
+                    cacheWidth: 900,
                     placeholder: const SizedBox.shrink(),
                   ),
           ),

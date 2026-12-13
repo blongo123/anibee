@@ -61,7 +61,7 @@ class NetImage extends StatelessWidget {
     required this.url,
     this.fit = BoxFit.cover,
     this.radius = 0,
-    this.cacheWidth = 700,
+    this.cacheWidth,
   });
 
   final String? url;
@@ -71,8 +71,13 @@ class NetImage extends StatelessWidget {
   /// 0.2.56: decode size for the image. A 1000–1900 px cover art decoded
   /// at full resolution for a 120 pt tile costs several megabytes each —
   /// a grid of them is where the slowdown and the low-memory crashes
-  /// came from. 700 covers the biggest tile this app draws while
-  /// keeping one image around a megabyte.
+  /// came from.
+  ///
+  /// 0.2.21: it now follows the BOX instead of a flat 700. A 54 pt cast
+  /// photo, a 40 pt voice-actor face and a 96 pt thumbnail were all being
+  /// decoded at 700 px — ten times the pixels needed, on dozens of
+  /// pictures per page. That decode is most of the delay before a block
+  /// fills in. Pass a value only to override the box.
   final int? cacheWidth;
 
   @override
@@ -83,12 +88,25 @@ class NetImage extends StatelessWidget {
         ? fallback
         // 0.2.62: disk-backed — a picture seen once is on the phone, so
         // it is there in the same frame next time instead of a skeleton.
-        : FastImage(
-            url!,
-            fit: fit,
-            cacheWidth: cacheWidth,
-            placeholder: fallback,
-            errorWidget: fallback,
+        // 0.2.21: decoded at the size it is drawn at (see [cacheWidth]).
+        : LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final double width =
+                  box.maxWidth.isFinite && box.maxWidth > 0 ? box.maxWidth : 0;
+              final int decode = cacheWidth ??
+                  (width > 0
+                      ? (width * MediaQuery.devicePixelRatioOf(context))
+                          .clamp(120, 900)
+                          .round()
+                      : 700);
+              return FastImage(
+                url!,
+                fit: fit,
+                cacheWidth: decode,
+                placeholder: fallback,
+                errorWidget: fallback,
+              );
+            },
           );
     // 0.2.67: a picture never repaints the card around it — the shield
     // is what keeps a long list scrolling at the frame rate while the

@@ -11,6 +11,24 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.21 changed
+
+Aim: the page should look like animetsu's — full the moment it opens.
+
+- **No grey banner hole.** The banner box paints the poster at once (it
+  is already on the phone, from the card that was tapped) and the wide
+  banner fades in over it.
+- **The trailer card has a picture at once.** It showed the wide banner,
+  so it stayed a dark box with the red play badge. It now uses YouTube's
+  own small still (about 15 KB) for the trailer.
+- **Pictures are decoded at the size they are drawn.** `NetImage` used a
+  flat 700 px for every picture — a 54 pt cast photo, a 40 pt face and a
+  96 pt thumbnail all cost ten times the pixels they needed, dozens per
+  page. The decode now follows the box (120–900 px).
+- **The hero decodes at 900 px**, not at the cover's full size.
+- **The first two trending titles are fetched after Home lands**, so the
+  page is ready when one of them is tapped.
+
 ## What 0.2.20 changed
 
 Three speed reports: My List slow, the anime page grey until you leave and

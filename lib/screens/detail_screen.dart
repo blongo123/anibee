@@ -10,6 +10,7 @@ import '../models.dart';
 import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
 import '../services/image_cache.dart';
+import '../widgets/fast_image.dart';
 import '../services/animetsu_service.dart';
 import '../services/app_services.dart';
 import '../services/kitsu_episodes.dart';
@@ -463,6 +464,16 @@ class _DetailScreenState extends State<DetailScreen> {
         for (final Anime a in bundle.similar) a.posterUrl,
       ]),
     );
+  }
+
+  /// 0.2.21: the trailer card's own picture — YouTube's small still (some
+  /// 15 KB) instead of the wide banner (hundreds of KB). The card used to
+  /// wait for that banner, so it sat as a dark box with only the red play
+  /// badge.
+  String? _trailerThumb(MediaDetails? details) {
+    final String? id = details?.trailerVideoId;
+    if (id == null || id.isEmpty) return null;
+    return 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
   }
 
   /// AniList stats + overview facts + "more like this" (0.2.35).
@@ -1686,7 +1697,25 @@ class _DetailScreenState extends State<DetailScreen> {
             child: SizedBox(
               height: bannerHeight,
               width: double.infinity,
-              child: NetImage(url: banner, radius: 16),
+              // 0.2.21: the poster fills the box at once (it is already on
+              // the cards the user just tapped, so it is already on the
+              // phone), and the wide banner fades in over it. The box used
+              // to be a flat grey hole for as long as the big banner took.
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    NetImage(url: _anime.posterUrl),
+                    FastImage(
+                      banner ?? '',
+                      fit: BoxFit.cover,
+                      placeholder: const SizedBox.shrink(),
+                      errorWidget: const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         Padding(
@@ -2056,8 +2085,8 @@ class _DetailScreenState extends State<DetailScreen> {
             padding: EdgeInsets.fromLTRB(16, 24, 16, 4),
           ),
           TrailerTile(
-            imageUrl: d!.bannerUrl ?? _anime.posterUrl,
-            onTap: () => unawaited(_openUrl(d.trailerUrl!)),
+            imageUrl: _trailerThumb(d) ?? d!.bannerUrl ?? _anime.posterUrl,
+            onTap: () => unawaited(_openUrl(d!.trailerUrl!)),
           ),
         ],
         if (_viewer.options.people &&
