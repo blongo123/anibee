@@ -11,6 +11,23 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.24 changed
+
+- **Home no longer depends on one server.** The hero, Trending Now,
+  Popular This Season, Top Rated, Top Upcoming and Trending Movies all
+  came from a single host (`api.animetsu.site`). When it answers
+  nothing — down, rate limited, or blocked on the phone's network —
+  the whole page stayed on the hero spinner and only "Airing Soon"
+  appeared, because that row is AniList. Home now asks AniList for the
+  same six rows in the same order when the catalogue host does not
+  answer, so the page fills. A real catalogue answer still replaces it
+  as soon as it lands.
+- **The hero says what happened.** If both sources fail, the hero shows
+  "Couldn't load the home feed — Check your connection" and a Try again
+  button instead of spinning for ever.
+- A failed request can no longer end the load in silence: the load is
+  guarded, retried (3 attempts), and the fallback runs behind it.
+
 ## What 0.2.23 changed
 
 0.2.22 did not fix the phone. This time the three reports were traced

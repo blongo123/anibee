@@ -128,6 +128,18 @@ class _HomeScreenState extends State<HomeScreen> {
   /// is a leak, and it breaks widget tests).
   Timer? _retryTimer;
 
+  /// 0.2.24: a real animetsu answer has painted Home, so the AniList
+  /// fallback in [_loadFallbackFeed] stays out of the way.
+  bool _liveFeed = false;
+
+  /// 0.2.24: the fallback has already filled the page once — no second
+  /// set of five AniList questions while this visit lasts.
+  bool _fallbackRan = false;
+
+  /// 0.2.24: BOTH sources failed. The hero says so and offers a retry,
+  /// instead of spinning for ever.
+  bool _feedFailed = false;
+
   /// AniList-connected state at the last airing load — a login /
   /// logout flips the airing source, so reload then.
   bool _wasConnected = false;
@@ -304,20 +316,43 @@ class _HomeScreenState extends State<HomeScreen> {
   /// A failed first answer used to leave Home on the bundled list until
   /// the app was killed and reopened — that is why a restart "fixed"
   /// it. Now it retries by itself.
+  /// 0.2.24: a thrown request must never end the load in silence —
+  /// Home used to stay on the spinner for ever when that happened.
+  Future<AnimetsuHome?> _cachedHomeSafe() async {
+    try {
+      return await _animetsu.cachedHome();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<AnimetsuHome?> _homeSafe() async {
+    try {
+      return await _animetsu.home();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _loadHome({int attempt = 0}) async {
     if (_home == null) {
-      final AnimetsuHome? saved = await _animetsu.cachedHome();
+      final AnimetsuHome? saved = await _cachedHomeSafe();
       if (!mounted) return;
       if (saved != null) {
+        _liveFeed = true;
         setState(() {
           _home = saved;
           if (saved.movies.isNotEmpty) _movies = saved.movies;
         });
       }
     }
-    final AnimetsuHome? home = await _animetsu.home();
+    final AnimetsuHome? home = await _homeSafe();
     if (!mounted) return;
     if (home == null) {
+      // 0.2.24: the catalogue host did not answer. Fill the page from
+      // AniList RIGHT NOW (the same source the Schedule and the airing
+      // row use), and keep retrying animetsu behind it.
+      unawaited(_loadFallbackFeed());
       if (attempt < 2) {
         _retryTimer?.cancel();
         _retryTimer = Timer(const Duration(seconds: 4), () {
@@ -327,8 +362,10 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     _retryTimer?.cancel();
+    _liveFeed = true;
     setState(() {
       _home = home;
+      _feedFailed = false;
       if (home.movies.isNotEmpty) _movies = home.movies;
     });
     // 0.2.21: the first two titles are the ones usually tapped, so their
@@ -343,6 +380,78 @@ class _HomeScreenState extends State<HomeScreen> {
       _page.value = 0;
       if (_pageController.hasClients) _pageController.jumpToPage(0);
     }
+  }
+
+  /// 0.2.24 — Home when animetsu's own API cannot be reached.
+  ///
+  /// WHY: every Home row (hero, Trending, Popular This Season, Top
+  /// Rated, Top Upcoming, Movies) came from ONE host,
+  /// `api.animetsu.site`. When that host answers nothing — down, rate
+  /// limited, or blocked on the user's network — the whole page stayed
+  /// empty except "Airing Soon", which is AniList. Home now asks
+  /// AniList for the same six rows in the same order, so the page still
+  /// fills. A real animetsu answer replaces this the moment it lands.
+  Future<void> _loadFallbackFeed() async {
+    if (_fallbackRan) return;
+    _fallbackRan = true;
+    final DateTime now = DateTime.now();
+    final String season = switch (now.month) {
+      1 || 2 || 3 => 'WINTER',
+      4 || 5 || 6 => 'SPRING',
+      7 || 8 || 9 => 'SUMMER',
+      _ => 'FALL',
+    };
+    final List<List<Anime>> rows;
+    try {
+      rows = await Future.wait(<Future<List<Anime>>>[
+        widget.anilist.fetchRanked(sort: 'TRENDING_DESC', limit: 20),
+        widget.anilist.fetchRanked(
+          sort: 'POPULARITY_DESC',
+          season: season,
+          seasonYear: now.year,
+          limit: 20,
+        ),
+        widget.anilist.fetchRanked(sort: 'SCORE_DESC', limit: 20),
+        widget.anilist.fetchRanked(
+          sort: 'POPULARITY_DESC',
+          status: 'NOT_YET_RELEASED',
+          limit: 20,
+        ),
+        widget.anilist.fetchMovies(),
+      ]);
+    } catch (_) {
+      if (mounted && !_liveFeed) setState(() => _feedFailed = true);
+      return;
+    }
+    if (!mounted) return;
+    final AnimetsuHome fallback = AnimetsuHome(
+      trending: rows[0],
+      seasonal: rows[1],
+      top: rows[2],
+      upcoming: rows[3],
+      movies: rows[4],
+    );
+    if (fallback.isEmpty) {
+      if (!_liveFeed) setState(() => _feedFailed = true);
+      return;
+    }
+    // A real feed that arrived while AniList was answering wins.
+    if (_liveFeed) return;
+    setState(() {
+      _home = fallback;
+      _feedFailed = false;
+      if (rows[4].isNotEmpty) _movies = rows[4];
+    });
+  }
+
+  /// The "Try again" button on the hero: ask both sources once more.
+  void _retryFeed() {
+    setState(() {
+      _feedFailed = false;
+      _fallbackRan = false;
+    });
+    unawaited(_loadHome());
+    unawaited(_loadFallbackFeed());
   }
 
   Future<void> _confirmClearWatchHistory() async {
@@ -663,7 +772,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   // 0.2.19: the feed has not answered yet. A calm
                   // placeholder instead of the bundled catalogue, so
                   // nothing wrong is ever painted first.
-                  ? const _HeroPlaceholder()
+                  // 0.2.24: when neither source answers, it says so and
+                  // offers a retry instead of spinning for ever.
+                  ? _HeroPlaceholder(
+                      failed: _feedFailed,
+                      onRetry: _retryFeed,
+                    )
                   : PageView.builder(
                       controller: _pageController,
                       itemCount: hero.length,
@@ -1016,17 +1130,69 @@ class _HomeScreenState extends State<HomeScreen> {
 /// 0.2.19: what Home's hero shows while the feed is on its way — the
 /// page background with a quiet spinner, no invented titles.
 class _HeroPlaceholder extends StatelessWidget {
-  const _HeroPlaceholder();
+  const _HeroPlaceholder({required this.failed, required this.onRetry});
+
+  /// 0.2.24: both the catalogue host and AniList came back empty.
+  final bool failed;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
+    if (!failed) {
+      return ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: const Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
     return ColoredBox(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 34,
+              color: Colors.white38,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              "Couldn't load the home feed",
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Check your connection',
+              style: TextStyle(color: Colors.white38, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton(
+              onPressed: onRetry,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white24),
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 10,
+                ),
+              ),
+              child: const Text(
+                'Try again',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
         ),
       ),
     );
