@@ -112,7 +112,7 @@ class WatchScreen extends StatefulWidget {
   State<WatchScreen> createState() => _WatchScreenState();
 }
 
-class _WatchScreenState extends State<WatchScreen> {
+class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   final AirPlayService _airplay = AirPlayService();
   StreamSubscription<void>? _airplayStartedSub;
   StreamSubscription<int>? _airplayClosedSub;
@@ -200,9 +200,13 @@ class _WatchScreenState extends State<WatchScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 0.2.22: this is a PAGE, not the player — the tab bar stays where
     // it is, exactly like the reference screenshot. Only the full
     // screen takes the bar away.
+    // 0.2.23: said again here, for every way into this page (an episode
+    // row, Continue Watching, the mini window, a download). A page left
+    // without the bar is a page that looks like the full player.
     _episode = widget.initialEpisode;
     _episodes = widget.episodes;
     _subDub = widget.subDub;
@@ -239,6 +243,23 @@ class _WatchScreenState extends State<WatchScreen> {
     });
     // 0.2.55: expanding the small box reuses the running player.
     if (!widget.alreadyPlaying) unawaited(_openInline(useExisting: true));
+  }
+
+  /// 0.2.23 — A SIDEWAYS PHONE CAME BACK TO A SIDEWAYS PAGE.
+  ///
+  /// The full player asks for landscape and, on the way out, hands the
+  /// app every orientation back. A phone still held sideways then kept
+  /// this page in landscape: the 16:9 picture filled the width and the
+  /// page read as a player that had opened by itself. The page asks for
+  /// portrait whenever the shape changes; tablets keep all of them.
+  @override
+  void didChangeMetrics() {
+    if (!mounted || isWideScreen(context)) return;
+    unawaited(
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ]),
+    );
   }
 
   String get _animeKey =>
@@ -657,6 +678,7 @@ class _WatchScreenState extends State<WatchScreen> {
     // 0.2.68: restore the bar FIRST — a failure later in this clean-up
     // must never leave the user without navigation.
     AppChrome.instance.showNav(this);
+    WidgetsBinding.instance.removeObserver(this);
     _progressSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
@@ -1013,7 +1035,12 @@ class _WatchScreenState extends State<WatchScreen> {
           resolver: widget.services.miruro,
           anilist: widget.services.anilist,
           downloads: widget.services.downloads,
-            onServerChanged: widget.onServerChanged,
+          // 0.2.23: the page follows the player's audio choice, so the
+          // Sub/Dub pill reads right when the full player closes.
+          onServerChanged: (String server, String subDub, String? debrid) async {
+            if (mounted) setState(() => _subDub = subDub);
+            await widget.onServerChanged?.call(server, subDub, debrid);
+          },
           onFailover: _failover,
           // 0.2.7: the last episode of the season ended in full screen
           // and a next season exists — close the player and start it.
@@ -1033,14 +1060,18 @@ class _WatchScreenState extends State<WatchScreen> {
             widget.onEpisodeChanged?.call(episode);
             if (mounted) setState(() => _episode = episode);
           },
-          onResolveEpisode: (Episode episode) => widget.services.resolveEpisode(
-            anime: widget.anime,
-            episode: episode.number,
-            subDub: _subDub,
-            store: widget.store,
-            debrid: _debrid,
-            server: widget.store.preferredServer,
-          ),
+          // 0.2.23: the audio the player picked comes WITH the episode.
+          // It used to resolve with this page's own Sub/Dub, so a Dub tap
+          // in the player reloaded the sub stream.
+          onResolveEpisode: (Episode episode, String subDub) =>
+              widget.services.resolveEpisode(
+                anime: widget.anime,
+                episode: episode.number,
+                subDub: subDub,
+                store: widget.store,
+                debrid: _debrid,
+                server: widget.store.preferredServer,
+              ),
                 ),
               ),
             ) ??

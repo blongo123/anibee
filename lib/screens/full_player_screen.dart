@@ -171,7 +171,8 @@ class FullPlayerScreen extends StatefulWidget {
   final ResolvedStream? stream;
 
   /// Resolve the stream for a newly selected episode (M2).
-  final Future<ResolvedStream?> Function(Episode episode)? onResolveEpisode;
+  final Future<ResolvedStream?> Function(Episode episode, String subDub)?
+  onResolveEpisode;
 
   /// 0.2.60: mid-episode failover. When the stream stalls for too long
   /// the watch page re-resolves the SAME episode from the next provider
@@ -675,7 +676,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // TV has the picture the surface is handed over silent — this screen
     // must not start the same episode on the phone.
     unawaited(widget.trailer.expandToFull(play: !_airplayActive));
-    _watchSurface();
     // 0.2.22: this call no longer touches a running stream — the player
     // writes the decoder setting just before the next stream opens
     // (see TrailerPlayer.applyHwdec). Re-applying it here was freezing
@@ -712,10 +712,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // silent — no data simply means no Skip button).
     unawaited(_loadSkipTimes(_currentEpisode));
   }
-
-  /// 0.2.11: the black-picture watchdog (see [_watchSurface]).
-  Timer? _surfaceTimer;
-  int _surfaceRepairs = 0;
 
   /// 0.2.60: "invisible failover". A stream that buffers for 12 s with
   /// the picture stuck asks the watch page for another provider at the
@@ -778,50 +774,18 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     );
   }
 
-  /// 0.2.11 — THE PICTURE CANNOT STAY BLACK.
-  ///
-  /// mpv feeds one texture, and it can drop its video output while the
-  /// audio keeps playing (a decoder/segment hiccup on HLS does it). The
-  /// app cannot see frames, but it can see what the video output is
-  /// painting: the texture id and the rectangle the native side reports.
-  /// While an episode is playing past its first second, no texture — or
-  /// the 1-pixel placeholder — means the output is dead. The repair is
-  /// mpv's own: switch the video track off and on again, which rebuilds
-  /// the output chain on the same player at the same second.
-  void _watchSurface() {
-    _surfaceTimer?.cancel();
-    _surfaceTimer = Timer.periodic(const Duration(seconds: 3), (Timer _) {
-      if (!mounted || _inPip) return;
-      if (widget.trailer.loadError != null || _airplayActive) return;
-      if (!_player.state.playing) return;
-      if (_player.state.position < const Duration(seconds: 1)) return;
-      // Only a definite signal repairs the output: no texture at all,
-      // or a 1-pixel one. A platform that reports no rectangle must
-      // never be read as "dead" — that would toggle the video track on
-      // a perfectly good picture.
-      final int? id = widget.trailer.controller.id.value;
-      final Rect? rect = widget.trailer.controller.rect.value;
-      final bool textureMissing = id == null || id <= 0;
-      final bool rectDead = rect != null && (rect.width <= 1 || rect.height <= 1);
-      final bool painting = !textureMissing && !rectDead;
-      if (painting) {
-        _surfaceRepairs = 0;
-        return;
-      }
-      if (_surfaceRepairs >= 2) return;
-      _surfaceRepairs++;
-      unawaited(_restartVideoOutput());
-    });
-  }
-
-  Future<void> _restartVideoOutput() async {
-    await _setMpvProperty(_player, 'vid', 'no');
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    if (!mounted) return;
-    await _setMpvProperty(_player, 'vid', 'auto');
-    if (!mounted) return;
-    if (!_player.state.playing) unawaited(_player.play());
-  }
+  // 0.2.23 — THE "WATCHDOG" THAT FROZE THE PICTURE IS GONE.
+  //
+  // 0.2.11 added a timer that, every 3 seconds, read the video texture id
+  // and its reported rectangle and — when iOS had not filled them in yet
+  // (a texture reports 1 x 1 until its first frame lands) — "repaired"
+  // the output by writing mpv's `vid` off and on again. Writing `vid`
+  // tears the video output down and rebuilds it on the frame it sits on:
+  // the picture stays FROZEN while the audio keeps playing. That is
+  // exactly the freeze reported on the phone, and it fired on a healthy
+  // picture as well as a dead one. Nothing in the player writes `vid`
+  // during playback any more; a stream that truly dies is re-resolved by
+  // the failover/Retry path instead.
 
   void _watchForStalls() {
     _stallSub?.cancel();
@@ -849,7 +813,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.68: restore the bar FIRST — a failure later in this clean-up
     // must never leave the user without navigation.
     AppChrome.instance.showNav(this);
-    _surfaceTimer?.cancel();
     _stallTimer?.cancel();
     _stallSub?.cancel();
     // 0.2.9: a TV that has the picture KEEPS it when this screen closes —
@@ -2085,7 +2048,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     try {
       ResolvedStream? stream;
       if (widget.onResolveEpisode != null) {
-        stream = await widget.onResolveEpisode!(_currentEpisode);
+        stream = await widget.onResolveEpisode!(_currentEpisode, _audioLang);
       }
       if (!mounted) return;
       if (stream == null) return;
@@ -2210,7 +2173,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   Future<void> _switchToEpisode(Episode episode, Episode previous) async {
     setState(() => _resolving = true);
-    final ResolvedStream? stream = await widget.onResolveEpisode!(episode);
+    final ResolvedStream? stream = await widget.onResolveEpisode!(
+      episode,
+      _audioLang,
+    );
     if (!mounted) return;
     if (stream == null) {
       setState(() {
@@ -3388,11 +3354,17 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     await widget.onServerChanged?.call(picked.server, nextAudio, picked.debrid);
     if (!mounted || widget.onResolveEpisode == null) return;
     setState(() {
-      _audioLang = nextAudio;
       _resolving = true;
     });
+    // 0.2.23 — THE AUDIO THE USER PICKED TRAVELS WITH THE RESOLVE.
+    //
+    // It did not before. The callback carried the episode only, so it
+    // resolved with the WATCH PAGE's own Sub/Dub — still "Sub" — and the
+    // player then renamed that same sub stream "Dub". A Dub tap in the
+    // Sources panel reloaded Japanese audio and said it was the dub.
     final ResolvedStream? stream = await widget.onResolveEpisode!(
       _currentEpisode,
+      nextAudio,
     );
     if (!mounted) return;
     setState(() => _resolving = false);
@@ -3406,6 +3378,23 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
       return;
     }
     _currentStream = stream;
+    // 0.2.23 — THE LABEL FOLLOWS THE AUDIO THAT REALLY CAME BACK. Every
+    // source tries the dub and falls back to the sub in silence, so a
+    // dub-less episode used to keep a "Dub" pill over Japanese audio.
+    final String actualAudio =
+        stream.audio == 'Sub' || stream.audio == 'Dub'
+        ? stream.audio!
+        : nextAudio;
+    setState(() => _audioLang = actualAudio);
+    if (actualAudio == nextAudio) {
+      unawaited(_store.setAudioPreference(nextAudio.toLowerCase()));
+    } else {
+      _snack(
+        nextAudio == 'Dub'
+            ? 'This episode has no dub — playing with subtitles.'
+            : 'No subtitle track on this source — playing the dub.',
+      );
+    }
     // 0.2.67: the start position travels with the load (a bare seek right
     // after it could be dropped by mpv — the episode restarted at 00:00).
     await _loadStream(stream, startAt: pos);

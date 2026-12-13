@@ -126,7 +126,7 @@ void main() {
           anime: anime,
           episodes: episodes,
           initialEpisode: episodes.first,
-          onResolveEpisode: (Episode episode) async {
+          onResolveEpisode: (Episode episode, String subDub) async {
             resolveCalls++;
             return freshStream();
           },

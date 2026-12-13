@@ -11,6 +11,32 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.23 changed
+
+0.2.22 did not fix the phone. This time the three reports were traced
+back through the earlier builds to the code that really runs.
+
+- **The Dub button in the player could never work.** The player re-asked
+the app for an episode but the request carried the episode only: the
+audio the user picked was dropped, and the resolve used the episode
+page's own choice — still "Sub". The player then renamed that same
+Japanese stream "Dub". The audio now travels with the request, and the
+label follows the audio that really came back; a dub-less episode says
+"This episode has no dub — playing with subtitles".
+- **The freeze was a repair timer, not the decoder.** 0.2.11 added a
+watchdog that read the video texture every 3 seconds and, when iOS had
+not filled it in yet, wrote mpv's `vid` off and on again as a "repair".
+Writing `vid` rebuilds the video output on the frame it sits on: the
+picture stays frozen while the audio plays. That is the freeze, and it
+fired on a healthy picture too. The timer is gone; nothing writes `vid`
+during playback now. (0.2.22's `hwdec` and `Hero` changes stay.)
+- **A landscape phone came back to a landscape page.** The player asks
+for landscape and hands every orientation back when it closes. A phone
+still held sideways kept the episode page in landscape, where the 16:9
+picture fills the width and the page reads as the player. The page now
+asks for portrait again whenever the shape changes, and it states that
+the tab bar is on screen for every way into it.
+
 ## What 0.2.22 changed
 
 Three reports from the phone: it went full screen on its own, the full
