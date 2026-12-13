@@ -11,6 +11,32 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.19 changed
+
+Three reports: the logo moved with the page, Home opened on the old
+anime, and the app felt slow.
+
+- **The wordmark is locked at the top.** It already sat at a fixed spot
+  but had no surface of its own, so the moment the page scrolled the
+  logo was floating over the posters underneath it. It now draws its own
+  page-coloured bar; the rows slide beneath it and it never moves.
+- **Home opens on the real feed.** Every row (and the movies row) used
+  to fall back to the bundled catalogue until the feed answered, so the
+  app showed old titles first and swapped them a second later. That
+  fallback is gone. The feed the last session saved is painted on the
+  first frame (`AnimetsuService.cachedHome`, no network), and the fresh
+  answer replaces it when it lands. While there is nothing to show yet
+  the hero shows a quiet spinner and the rows stay hidden.
+- **A feed that never arrived now retries by itself** (twice, 4 s apart).
+  Before, Home stayed on the bundled list until the app was killed and
+  reopened — that is why a restart "fixed" it.
+- **Faster launch.** Flutter's `IndexedStack` builds every child, so all
+  five tabs used to start their own work at launch. A tab is now built
+  on its first visit and stays alive after that. The hero's 5 s carousel
+  no longer rebuilds the whole page (dots only), the bundled catalogue is
+  no longer rebuilt several times per frame, and Home's extra AniList
+  "trending movies" request at launch is gone.
+
 ## What 0.2.18 changed
 
 Two reports: a "new version" popup on launch, and a login window that

@@ -70,7 +70,12 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final PageController _pageController = PageController();
   Timer? _autoTimer;
-  int _page = 0;
+
+  /// 0.2.19: the hero index lives in a notifier, so a swipe or the auto
+  /// advance repaints the two dots only — not the whole Home page with
+  /// every row and every poster (that rebuild was a large part of the
+  /// "it is slow" report).
+  final ValueNotifier<int> _page = ValueNotifier<int>(0);
 
   /// 0.2.13: the search pop-up is open on this page. The magnifier in
   /// the top bar becomes an X while it is, like animetsu.
@@ -89,10 +94,11 @@ class _HomeScreenState extends State<HomeScreen> {
   AnimetsuService get _animetsu =>
       widget.services?.animetsu ?? _fallbackAnimetsu;
 
-  /// MOVIES row (0.2.9, last section on Home): starts on the bundled
-  /// list so the row is never blank, then swaps in animetsu's `movies`
-  /// row when the feed answers. Fixed bottom section.
-  List<Anime> _movies = mockMovies();
+  /// MOVIES row (0.2.9, last section on Home): animetsu's own `movies`
+  /// row. 0.2.19: it starts EMPTY. The bundled catalogue is no longer
+  /// painted first (that was the "old anime, then the real ones"
+  /// report) — the row appears with the feed.
+  List<Anime> _movies = const <Anime>[];
 
   /// AIRING SOON (0.2.10): upcoming episodes for followed titles
   /// (AniList list when connected, Continue Watching ids, else
@@ -117,6 +123,11 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Ticks the countdown text once a minute while airings show.
   Timer? _countdownTimer;
 
+  /// 0.2.19: the retry after a feed that did not arrive. Kept so it can
+  /// be cancelled with the screen (a pending timer outliving the page
+  /// is a leak, and it breaks widget tests).
+  Timer? _retryTimer;
+
   /// AniList-connected state at the last airing load — a login /
   /// logout flips the airing source, so reload then.
   bool _wasConnected = false;
@@ -132,10 +143,6 @@ class _HomeScreenState extends State<HomeScreen> {
       }),
     );
     unawaited(_loadHome());
-    // The movies row starts its own (cheap, cached) answer at the same
-    // time: a slow or missing feed must never leave that row blank. The
-    // feed's own `movies` list wins when it has one.
-    unawaited(_loadMoviesFallback());
     unawaited(_loadAiring());
     _wasConnected = widget.store.anilistConnected;
     widget.store.addListener(_onStoreChanged);
@@ -147,7 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       final int count = _heroItems.length;
       if (count < 2) return;
-      final int next = (_page + 1) % count;
+      final int next = (_page.value + 1) % count;
       _pageController.animateToPage(
         next,
         duration: const Duration(milliseconds: 450),
@@ -160,8 +167,10 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _autoTimer?.cancel();
     _countdownTimer?.cancel();
+    _retryTimer?.cancel();
     widget.store.removeListener(_onStoreChanged);
     _pageController.dispose();
+    _page.dispose();
     super.dispose();
   }
 
@@ -245,43 +254,26 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  List<Anime> get _catalogue => mockCatalogue();
-
-  /// 0.2.11: Trending Now — animetsu's own trending order, never a
-  /// local re-sort. Falls back to the bundled catalogue when offline so
-  /// the page still has artwork.
-  List<Anime> get _rowTrending => _row(_home?.trending, 1, 13);
+  /// 0.2.19: the four rows are the feed's own lists, nothing else.
+  /// While the feed is still loading a row is EMPTY and its section is
+  /// hidden — the bundled catalogue is never painted on Home, because
+  /// those are the "original anime" the user saw for a second before
+  /// the real ones replaced them.
+  List<Anime> get _rowTrending => _home?.trending ?? const <Anime>[];
 
   /// 0.2.11: "Popular This Season" — animetsu's `seasonal` row, which
   /// is the site's own pick of the shows airing now.
-  List<Anime> get _rowPopular => _row(_home?.seasonal, 13, 25);
-
-  /// A live row, or the bundled catalogue slice when the feed has not
-  /// answered (first frame, offline).
-  List<Anime> _row(List<Anime>? live, int from, int to) {
-    if (live != null && live.isNotEmpty) return live;
-    final List<Anime> fallback = _catalogue;
-    if (fallback.isEmpty) return const <Anime>[];
-    final int end = to > fallback.length ? fallback.length : to;
-    final int start = from >= end ? 0 : from;
-    return fallback.sublist(start, end);
-  }
+  List<Anime> get _rowPopular => _home?.seasonal ?? const <Anime>[];
 
   List<Anime> get _rowTopRated {
     final List<Anime>? live = _home?.top;
     if (live != null && live.isNotEmpty) return live;
-    return List<Anime>.of(_catalogue)
-      ..sort((Anime a, Anime b) => b.rating.compareTo(a.rating));
+    return const <Anime>[];
   }
 
   /// 0.2.11: "Top Upcoming" — animetsu's `upcoming` row: titles that
   /// have not started yet, most anticipated first.
-  List<Anime> get _rowUpcoming {
-    final List<Anime>? live = _home?.upcoming;
-    if (live != null && live.isNotEmpty) return live;
-    return List<Anime>.of(_catalogue)
-      ..sort((Anime a, Anime b) => b.year.compareTo(a.year));
-  }
+  List<Anime> get _rowUpcoming => _home?.upcoming ?? const <Anime>[];
 
   /// The hero shows the first six trending titles, in animetsu's own
   /// order.
@@ -302,29 +294,49 @@ class _HomeScreenState extends State<HomeScreen> {
   /// every row at once, in the site's own order, and the service keeps
   /// it (10 minutes in memory, then on disk), so coming back to Home
   /// costs no network at all.
-  Future<void> _loadHome() async {
+  /// 0.2.19: TWO steps, so the first frame is already the real feed.
+  ///
+  /// 1. The feed the last session saved on disk paints at once — no
+  ///    network, no bundled catalogue, no "old anime for a second".
+  /// 2. The fresh answer (memory / disk inside its 10 minutes / the
+  ///    wire) replaces it when it lands.
+  ///
+  /// A failed first answer used to leave Home on the bundled list until
+  /// the app was killed and reopened — that is why a restart "fixed"
+  /// it. Now it retries by itself.
+  Future<void> _loadHome({int attempt = 0}) async {
+    if (_home == null) {
+      final AnimetsuHome? saved = await _animetsu.cachedHome();
+      if (!mounted) return;
+      if (saved != null) {
+        setState(() {
+          _home = saved;
+          if (saved.movies.isNotEmpty) _movies = saved.movies;
+        });
+      }
+    }
     final AnimetsuHome? home = await _animetsu.home();
-    if (!mounted || home == null) return;
+    if (!mounted) return;
+    if (home == null) {
+      if (attempt < 2) {
+        _retryTimer?.cancel();
+        _retryTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) unawaited(_loadHome(attempt: attempt + 1));
+        });
+      }
+      return;
+    }
+    _retryTimer?.cancel();
     setState(() {
       _home = home;
       if (home.movies.isNotEmpty) _movies = home.movies;
-      _page = 0;
     });
-  }
-
-  /// TRENDING MOVIES (0.2.9): the one row AniList still answers for, so
-  /// the row is never blank while the feed is slow, offline, or has no
-  /// `movies` list. The feed's own `movies` row wins once it lands.
-  Future<void> _loadMoviesFallback() async {
-    final List<Anime> live = await widget.anilist.fetchRanked(
-      sort: 'TRENDING_DESC',
-      format: 'MOVIE',
-      limit: 20,
-    );
-    if (!mounted || live.isEmpty) return;
-    // The feed already filled the row — keep its own pick.
-    if ((_home?.movies ?? const <Anime>[]).isNotEmpty) return;
-    setState(() => _movies = live);
+    // The hero starts on the first title again, dots and carousel in
+    // step (the dots used to say 1 while the art showed another page).
+    if (_page.value != 0) {
+      _page.value = 0;
+      if (_pageController.hasClients) _pageController.jumpToPage(0);
+    }
   }
 
   Future<void> _confirmClearWatchHistory() async {
@@ -415,19 +427,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ------------------------------------------------------------ layout
 
-  /// The wordmark and its two icons, drawn OVER the hero (0.2.69) —
-  /// animetsu keeps its name on the artwork.
+  /// The wordmark and its two icons, LOCKED at the top (0.2.19).
+  ///
+  /// It already sat at a fixed spot, but it had no surface of its own,
+  /// so as soon as the page scrolled the logo was floating over the
+  /// posters below it — it looked glued to the artwork and "kept
+  /// following" the scroll. It now draws its own page-coloured band:
+  /// the rows slide underneath a bar that never moves.
   Widget _topBar(Color accent) {
+    final Color bg = Theme.of(context).scaffoldBackgroundColor;
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 6, 0),
-          child: Row(
-            children: <Widget>[
+      child: ColoredBox(
+        color: bg,
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+            child: Row(
+              children: <Widget>[
               Text.rich(
                 TextSpan(
                   children: <TextSpan>[
@@ -489,7 +509,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: _searchOpen ? 'Close search' : 'Search',
                 onPressed: _searchOpen ? _closeSearch : _openSearch,
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -629,30 +650,38 @@ class _HomeScreenState extends State<HomeScreen> {
         ListView(
           padding: const EdgeInsets.only(bottom: 120),
           children: <Widget>[
-            // Hero carousel — edge to edge, behind the wordmark.
+            // Hero carousel — edge to edge, below the locked wordmark.
             SizedBox(
               height: heroHeight,
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: hero.length,
-                onPageChanged: (int i) => setState(() => _page = i),
-                itemBuilder: (BuildContext context, int index) {
-                  final Anime anime = hero[index];
-                  return _HeroPage(
-                    anime: anime,
-                    accent: accent,
-                    onDetails: () => widget.onOpenAnime(anime),
-                    onWatchNow: () => widget.onWatchNow(anime),
-                    onAdd: () => _addToList(anime),
-                  );
-                },
-              ),
+              child: hero.isEmpty
+                  // 0.2.19: the feed has not answered yet. A calm
+                  // placeholder instead of the bundled catalogue, so
+                  // nothing wrong is ever painted first.
+                  ? const _HeroPlaceholder()
+                  : PageView.builder(
+                      controller: _pageController,
+                      itemCount: hero.length,
+                      onPageChanged: (int i) => _page.value = i,
+                      itemBuilder: (BuildContext context, int index) {
+                        final Anime anime = hero[index];
+                        return _HeroPage(
+                          anime: anime,
+                          accent: accent,
+                          onDetails: () => widget.onOpenAnime(anime),
+                          onWatchNow: () => widget.onWatchNow(anime),
+                          onAdd: () => _addToList(anime),
+                        );
+                      },
+                    ),
             ),
             const SizedBox(height: 14),
-            _HeroDots(
-              count: hero.length,
-              index: _page,
-              isDark: isDark,
+            ValueListenableBuilder<int>(
+              valueListenable: _page,
+              builder: (BuildContext context, int page, Widget? _) => _HeroDots(
+                count: hero.length,
+                index: page,
+                isDark: isDark,
+              ),
             ),
             const SizedBox(height: 22),
               // Continue Watching — driven by REAL persisted progress
@@ -883,44 +912,47 @@ class _HomeScreenState extends State<HomeScreen> {
               // grid — it ignores the genre chips and the tab bar.
               // Horizontal poster row, same PosterCard style as the
               // grid; a tap opens the normal Detail screen and the
-              // movie plays as a single episode.
-              const SizedBox(height: 28),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: <Widget>[
-                    Text(
-                      'Trending Movies',
-                      style: TextStyle(
-                        color: primaryText,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 212,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
+              // movie plays as a single episode. 0.2.19: hidden until
+              // the feed has its own movies row.
+              if (_movies.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 28),
+                Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: _movies.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (BuildContext context, int index) {
-                    final Anime movie = _movies[index];
-                    return SizedBox(
-                      width: 120,
-                      child: _PosterCard(
-                        anime: movie,
-                        onTap: () => widget.onOpenAnime(movie),
+                  child: Row(
+                    children: <Widget>[
+                      Text(
+                        'Trending Movies',
+                        style: TextStyle(
+                          color: primaryText,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                        ),
                       ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 212,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _movies.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (BuildContext context, int index) {
+                      final Anime movie = _movies[index];
+                      return SizedBox(
+                        width: 120,
+                        child: _PosterCard(
+                          anime: movie,
+                          onTap: () => widget.onOpenAnime(movie),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
               // TOP UPCOMING (0.2.6): the site's last poster row —
               // titles that have not aired yet, most anticipated first.
               _section(
@@ -971,6 +1003,26 @@ class _HomeScreenState extends State<HomeScreen> {
         // Wordmark and its two icons, over the hero (animetsu).
         _topBar(accent),
       ],
+    );
+  }
+}
+
+/// 0.2.19: what Home's hero shows while the feed is on its way — the
+/// page background with a quiet spinner, no invented titles.
+class _HeroPlaceholder extends StatelessWidget {
+  const _HeroPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
     );
   }
 }

@@ -125,101 +125,23 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    testWidgets('offline: bundled movies render, row never blank', (
+    // 0.2.19: Home NEVER paints the bundled catalogue. Before, every
+    // row and the movies row fell back to it until the feed answered, so
+    // the app opened on old titles and then swapped them — the "original
+    // anime first, then the AniList ones" report. With no feed and no
+    // saved copy (this test has neither) the rows are simply not there.
+    testWidgets('no feed: no bundled titles are painted', (
       WidgetTester tester,
     ) async {
       final AniListService failing = AniListService(
         client: MockClient((_) async => throw Exception('offline')),
       );
       await pumpHome(tester, failing);
-      expect(find.text('Trending Movies'), findsOneWidget);
-      expect(find.text('Your Name'), findsOneWidget);
-      expect(find.text('Spirited Away'), findsOneWidget);
-      expect(find.text('Demon Slayer: Mugen Train'), findsOneWidget);
-      // A movie card shows "Movie" in its meta line, not an
-      // episode count.
-      expect(find.textContaining('Movie'), findsWidgets);
-    });
-
-    testWidgets('live movies replace the bundled list', (
-      WidgetTester tester,
-    ) async {
-      final AniListService live = AniListService(
-        client: MockClient((http.Request req) async {
-          return moviesPage(<Map<String, dynamic>>[
-            movieJson(id: 21519, title: 'Your Name', episodes: 1),
-            movieJson(id: 99999, title: 'Test Movie Live', episodes: 1),
-          ]);
-        }),
-      );
-      await pumpHome(tester, live);
-      expect(find.text('Trending Movies'), findsOneWidget);
-      // The mock answers every query with the same two movies, so the
-      // title now appears in the ranked rows as well as the Movies row.
-      expect(find.text('Test Movie Live'), findsWidgets);
-      // Bundled-only titles are gone once the live list lands.
+      expect(find.text('Your Name'), findsNothing);
       expect(find.text('Spirited Away'), findsNothing);
-    });
-
-    // 0.2.69: Home is rows now, not a tab bar + grid. Offline (this
-    // mock fails every request) the rows fall back to the bundled
-    // catalogue. 0.2.6: the row set and order are the site's —
-    // Trending Now, Popular This Season, Top Rated, Trending Movies,
-    // Top Upcoming.
-    testWidgets('offline: rows fall back and keep the site order', (
-      WidgetTester tester,
-    ) async {
-      final AniListService failing = AniListService(
-        client: MockClient((_) async => throw Exception('offline')),
-      );
-      await pumpHome(tester, failing);
-      expect(find.text('Trending Now'), findsOneWidget);
-      expect(find.text('Popular This Season'), findsOneWidget);
-      expect(find.text('Top Rated'), findsOneWidget);
-      expect(find.text('Top Upcoming'), findsOneWidget);
-      expect(find.text('Trending Movies'), findsOneWidget);
-      expect(find.text('Your Name'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('Trending Movies')).dy,
-        greaterThan(tester.getTopLeft(find.text('Trending Now')).dy),
-      );
-      // 0.2.6: Top Upcoming sits under Trending Movies, like the site.
-      expect(
-        tester.getTopLeft(find.text('Top Upcoming')).dy,
-        greaterThan(tester.getTopLeft(find.text('Trending Movies')).dy),
-      );
-    });
-
-    testWidgets('tapping a movie opens Detail via onOpenAnime', (
-      WidgetTester tester,
-    ) async {
-      final AniListService failing = AniListService(
-        client: MockClient((_) async => throw Exception('offline')),
-      );
-      Anime? opened;
-      final SettingsStore store = await SettingsStore.load();
-      tester.view.physicalSize = const Size(800, 3000);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: HomeScreen(
-              store: store,
-              anilist: failing,
-              onOpenAnime: (Anime a) => opened = a,
-              onWatchNow: (_) {},
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Your Name').first);
-      await tester.pump();
-      expect(opened, isNotNull);
-      expect(opened!.title, 'Your Name');
-      expect(opened!.episodeCount, 1);
+      expect(find.text('Demon Slayer: Mugen Train'), findsNothing);
+      expect(find.text('Trending Now'), findsNothing);
+      expect(find.text('Trending Movies'), findsNothing);
     });
   });
 }

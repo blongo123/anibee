@@ -42,6 +42,13 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
+  /// 0.2.19: the tabs that have been opened at least once. IndexedStack
+  /// builds EVERY child, so all five tabs used to start their own work at
+  /// launch (schedule, browse, list, settings — each with its own
+  /// fetches). That was a large part of "the app is way too slow to
+  /// open". A tab is now built the first time it is opened, and stays
+  /// alive (state kept) after that.
+  final Set<int> _visited = <int>{0};
 
   @override
   void initState() {
@@ -239,6 +246,7 @@ class _AppShellState extends State<AppShell> {
       listenable: AppChrome.instance,
       builder: (BuildContext context, Widget? _) {
         final int tab = AppChrome.instance.tab;
+        _visited.add(tab);
         final Widget tabs = IndexedStack(
           index: tab,
           children: <Widget>[
@@ -257,39 +265,52 @@ class _AppShellState extends State<AppShell> {
             // 0.2.14: animetsu's order — Schedule, then Browse, then
             // My List. Downloads has no destination on the site; it is
             // still reachable from Settings → Downloads.
-            _TabFade(
-              active: tab == 1,
-              child: ScheduleScreen(
-                anilist: widget.services.anilist,
-                onOpenAnime: _openAnime,
-              ),
-            ),
-            _TabFade(
-              active: tab == 2,
-              child: SearchScreen(
-                onOpenAnime: _openAnime,
-                anilist: widget.services.anilist,
-                store: widget.store,
-              ),
-            ),
-            _TabFade(
-              active: tab == 3,
-              child: CollectionScreen(
-                store: widget.store,
-                services: widget.services,
-                onOpenAnime: _openAnime,
-                onBrowse: () => AppChrome.instance.setTab(2),
-              ),
-            ),
-            _TabFade(
-              active: tab == 4,
-              child: SettingsScreen(
-                store: widget.store,
-                configService: widget.configService,
-                services: widget.services,
-                onPlayDownload: _playOffline,
-              ),
-            ),
+            // 0.2.19: each one is built on its first visit only.
+            if (_visited.contains(1))
+              _TabFade(
+                active: tab == 1,
+                child: ScheduleScreen(
+                  anilist: widget.services.anilist,
+                  onOpenAnime: _openAnime,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visited.contains(2))
+              _TabFade(
+                active: tab == 2,
+                child: SearchScreen(
+                  onOpenAnime: _openAnime,
+                  anilist: widget.services.anilist,
+                  store: widget.store,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visited.contains(3))
+              _TabFade(
+                active: tab == 3,
+                child: CollectionScreen(
+                  store: widget.store,
+                  services: widget.services,
+                  onOpenAnime: _openAnime,
+                  onBrowse: () => AppChrome.instance.setTab(2),
+                ),
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visited.contains(4))
+              _TabFade(
+                active: tab == 4,
+                child: SettingsScreen(
+                  store: widget.store,
+                  configService: widget.configService,
+                  services: widget.services,
+                  onPlayDownload: _playOffline,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
           ],
         );
 

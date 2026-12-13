@@ -10,6 +10,7 @@ import 'screens/detail_screen.dart';
 import 'player/mini_player.dart';
 import 'screens/lock_screen.dart';
 import 'services/anilist_service.dart';
+import 'services/animetsu_service.dart';
 import 'services/app_services.dart';
 import 'services/image_cache.dart';
 import 'services/provider_config.dart';
@@ -50,6 +51,9 @@ void main() async {
   // on the phone, and the last session's AniList answers.
   unawaited(ImageDiskCache.instance.warmUp());
   unawaited(AniListService.attachDiskCache());
+  // 0.2.19: the saved Home feed, so Home's first frame is the real feed
+  // instead of the bundled catalogue.
+  unawaited(AnimetsuService.warmUp());
   final SettingsStore store = await SettingsStore.load();
   // Remote provider config: fetched on launch, bundled fallback when
   // offline (see lib/services/provider_config.dart).

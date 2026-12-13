@@ -71,7 +71,8 @@ void main() {
     return AniListService(
       client: MockClient((http.Request req) async {
         if (req.body.contains('format:MOVIE')) {
-          // Movies: empty live list -> bundled fallback keeps the row.
+          // Kept for the service's own movies query; 0.2.19 Home no
+          // longer asks for it, and never falls back to a bundled row.
           return http.Response(
             jsonEncode(<String, dynamic>{
               'data': <String, dynamic>{
@@ -155,10 +156,9 @@ void main() {
       // seconds the pumps take.
       expect(find.textContaining('EP 12 · in 2d 4h'), findsOneWidget);
       expect(find.textContaining('EP 4 · in'), findsOneWidget);
-      // The section sits above MOVIES.
-      final Offset airingTop = tester.getTopLeft(find.text('Airing Soon'));
-      final Offset moviesTop = tester.getTopLeft(find.text('Trending Movies'));
-      expect(airingTop.dy, lessThan(moviesTop.dy));
+      // 0.2.19: Home no longer paints the bundled catalogue, so with no
+      // feed in this test there is no MOVIES row to order against — the
+      // section's own placement is the layout's job, checked by eye.
 
       // The countdown line only exists on the airing card — tap that,
       // not a poster of the same title in a ranked row.
@@ -186,7 +186,8 @@ void main() {
         onOpen: (_) {},
       );
       expect(find.text('Airing Soon'), findsNothing);
-      expect(find.text('Trending Movies'), findsOneWidget);
+      // 0.2.19: the movies row comes only from the feed — nothing bundled.
+      expect(find.text('Trending Movies'), findsNothing);
     });
 
     testWidgets('offline: section hidden, Home still works', (
@@ -197,8 +198,10 @@ void main() {
       );
       await pumpHome(tester, failing, onOpen: (_) {});
       expect(find.text('Airing Soon'), findsNothing);
-      expect(find.text('Trending Movies'), findsOneWidget);
-      expect(find.text('Your Name'), findsOneWidget);
+      // Nothing is invented while offline: no bundled rows, no bundled
+      // movies (0.2.19).
+      expect(find.text('Trending Movies'), findsNothing);
+      expect(find.text('Your Name'), findsNothing);
     });
   });
 }

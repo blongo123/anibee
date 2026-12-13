@@ -269,9 +269,33 @@ class AnimetsuService {
   /// The Home feed — the same six rows, in the same order, as the site.
   Future<AnimetsuHome?> home() async {
     final dynamic json = await _get('/api/home', homeTtl);
-    if (json is! Map<String, dynamic>) return null;
+    final AnimetsuHome home = _homeFrom(json);
+    return home.isEmpty ? null : home;
+  }
+
+  /// 0.2.19: the Home feed this install already has — memory first, then
+  /// the copy on disk, and NEVER the wire. Any age counts: this is what
+  /// Home paints on its first frame, so a cold launch shows the real feed
+  /// instead of the bundled catalogue. Null when there is none yet.
+  Future<AnimetsuHome?> cachedHome() async {
+    final _Entry? hit = _mem['/api/home'];
+    if (hit != null) {
+      final AnimetsuHome memory = _homeFrom(hit.data);
+      if (!memory.isEmpty) return memory;
+    }
+    final JsonDiskCache? disk = await _ensureDisk();
+    final dynamic saved = disk?.data('/api/home');
+    if (saved == null) return null;
+    final AnimetsuHome home = _homeFrom(saved);
+    return home.isEmpty ? null : home;
+  }
+
+  /// One shape for both paths above: a raw `/api/home` answer mapped to
+  /// the six rows (empty for anything unusable).
+  static AnimetsuHome _homeFrom(dynamic json) {
+    if (json is! Map<String, dynamic>) return AnimetsuHome.empty;
     List<Anime> row(String key) => animetsuAnimeList(json[key]);
-    final AnimetsuHome home = AnimetsuHome(
+    return AnimetsuHome(
       trending: row('trending'),
       seasonal: row('seasonal'),
       popular: row('popular'),
@@ -279,7 +303,6 @@ class AnimetsuService {
       movies: row('movies'),
       upcoming: row('upcoming'),
     );
-    return home.isEmpty ? null : home;
   }
 
   /// Every episode of one AniList id, with its own still.
