@@ -1,0 +1,47 @@
+name: apply-224
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          B64: |
+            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
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, os
+          b64 = os.environ['B64']
+          raw = base64.b64decode(''.join(b64.split()))
+          d = hashlib.sha256(raw).hexdigest()
+          print('sha', d, 'bytes', len(raw))
+          assert d == '076d4e44b8b8edcc475453ef80b3a20f6e562561ae4c2f5589f73e811b26320c'
+          open('/tmp/p.xz', 'wb').write(raw)
+          PY
+          xz -d /tmp/p.xz
+          git fetch origin main
+          git reset -q --hard FETCH_HEAD
+          if grep -q "0.2.24" pubspec.yaml; then echo already-applied; exit 0; fi
+          git apply -p1 /tmp/p
+          grep -q "0.2.24+94" pubspec.yaml
+          grep -q "_loadFallbackFeed" lib/screens/home_screen.dart
+          grep -q "Couldn't load the home feed" lib/screens/home_screen.dart
+          test -f test/home_feed_fallback_test.dart
+          test -f test/home_feed_retry_test.dart
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.24: Home fills from AniList when the catalogue host is down"
+          git push origin HEAD:main
