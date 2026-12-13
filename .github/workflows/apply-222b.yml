@@ -1,0 +1,40 @@
+name: apply-222b
+on: workflow_dispatch
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euxo pipefail
+          git branch -a | head -20
+          curl -sfL https://raw.githubusercontent.com/blongo123/anibee/rel-222/.github/workflows/apply-222.yml -o /tmp/wf.yml
+          python3 - <<'PY'
+          import base64, hashlib
+          text = open('/tmp/wf.yml').read()
+          start = text.index('B64: |') + len('B64: |')
+          end = text.index('        run: |')
+          b64 = ''.join(l.strip() for l in text[start:end].split('\n') if l.strip())
+          raw = base64.b64decode(b64)
+          d = hashlib.sha256(raw).hexdigest()
+          print('sha', d, 'bytes', len(raw))
+          assert d == '543120831dada6c7acb06a62c938530fdd7f0026417548ccdd01c49047d25f9f'
+          open('/tmp/p.xz', 'wb').write(raw)
+          PY
+          xz -d /tmp/p.xz
+          git fetch origin main
+          git reset -q --hard FETCH_HEAD
+          if grep -q "0.2.22" pubspec.yaml; then echo "already applied"; exit 0; fi
+          git apply -p1 /tmp/p
+          grep -q "0.2.22+92" pubspec.yaml
+          grep -q "_switchAudio" lib/screens/watch_screen.dart
+          grep -q "audio: bestAudio" lib/services/miruro_resolver.dart
+          grep -q "_mediaOpen" lib/player/trailer_player.dart
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.22: episode page first, no frozen full screen, audio that really switches"
+          git push origin HEAD:main
