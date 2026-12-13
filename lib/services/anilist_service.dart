@@ -1455,22 +1455,35 @@ class AniListService {
   /// Resolve an AniList id for a catalogue title (titles without a
   /// stored anilistId). Normalized exact match first, then a contains
   /// match, else the first result. Null when nothing matches.
+  /// 0.2.25: a title resolved once is remembered for the whole session,
+  /// so the second visit to a catalogue / Continue Watching title skips
+  /// the search request entirely (it used to be two round trips in a
+  /// row before the page could even start: find the id, then ask).
+  static final Map<String, int> _resolvedIds = <String, int>{};
+
   Future<int?> resolveId(String title) async {
+    final String rememberedKey = normalizeTitle(title);
+    final int? remembered = _resolvedIds[rememberedKey];
+    if (remembered != null) return remembered;
     final List<Anime> results = await searchAnime(title);
     if (results.isEmpty) return null;
     final String norm = normalizeTitle(title);
     for (final Anime a in results) {
       if (normalizeTitle(a.title) == norm && a.anilistId != null) {
+        _resolvedIds[rememberedKey] = a.anilistId!;
         return a.anilistId;
       }
     }
     for (final Anime a in results) {
       final String n = normalizeTitle(a.title);
       if ((n.contains(norm) || norm.contains(n)) && a.anilistId != null) {
+        _resolvedIds[rememberedKey] = a.anilistId!;
         return a.anilistId;
       }
     }
-    return results.first.anilistId;
+    final int? first = results.first.anilistId;
+    if (first != null) _resolvedIds[rememberedKey] = first;
+    return first;
   }
 
   /// Like [resolveId] but honest about WHY it failed (0.2.12): the
@@ -1785,14 +1798,24 @@ class AniListService {
   ///    retries.
   /// Identical queries already in flight are shared ([_inFlight]), so
   /// opening a title twice costs one request, not two.
-  static const Duration _minGap = Duration(milliseconds: 90);
+  /// 0.2.25: 20 ms, not 90. The burst guard still exists (a page never
+  /// fires fifty calls at once), but 90 ms of dead time after EVERY
+  /// answer was paid by every screen: a page that asks six things sat
+  /// ~0.5 s longer than it had to, on top of the network time.
+  static const Duration _minGap = Duration(milliseconds: 20);
 
   /// 0.2.50: more than one request may be in flight. One lane made a
   /// detail page wait ~7 s for its six blocks; the shared cooldown
   /// (below) still prevents a burst from turning into a 429 storm.
   /// 0.2.20: four lanes — the anime page asks once (see
   /// [detailBundle]), so the extra lanes serve the rows beside it.
-  static const int _maxConcurrent = 4;
+  /// 0.2.25: eight, not four. The detail page asks for its bundle, the
+  /// family chain, the next-season check and the episode stills at the
+  /// same moment; at four lanes the last two waited a full round trip
+  /// behind the first two (the grey blocks that filled in one by one).
+  /// A 429 still sets the shared cooldown below, so the extra lanes
+  /// cannot turn into a rate-limit storm.
+  static const int _maxConcurrent = 8;
   int _active = 0;
   DateTime? _cooldownUntil;
   final Map<String, Future<Map<String, dynamic>?>> _inFlight =

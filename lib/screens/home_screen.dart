@@ -11,6 +11,7 @@ import '../services/anilist_service.dart';
 import '../services/animetsu_service.dart';
 import '../services/app_services.dart';
 import '../services/for_you_service.dart';
+import '../services/image_cache.dart';
 import '../services/viewer_store.dart';
 import '../settings_store.dart';
 import '../theme.dart';
@@ -368,12 +369,14 @@ class _HomeScreenState extends State<HomeScreen> {
       _feedFailed = false;
       if (home.movies.isNotEmpty) _movies = home.movies;
     });
-    // 0.2.21: the first two titles are the ones usually tapped, so their
-    // page data is fetched now — the page is ready when the tap lands.
-    for (final Anime anime in _rowTrending.take(2)) {
-      final int? id = anime.anilistId;
-      if (id != null) unawaited(widget.anilist.detailBundle(id));
-    }
+    // 0.2.21: the titles usually tapped have their page data fetched
+    // now, so the page is ready when the tap lands.
+    // 0.2.25: the whole hero (six titles) and the first posters of the
+    // rows beside it, not two. The user's comparison was YouTube, which
+    // loads the page BEFORE the finger lifts: by the time a tap comes,
+    // these answers are in memory and on disk, so the anime page paints
+    // whole instead of filling in block by block.
+    _prefetchForTaps();
     // The hero starts on the first title again, dots and carousel in
     // step (the dots used to say 1 while the art showed another page).
     if (_page.value != 0) {
@@ -452,6 +455,41 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     unawaited(_loadHome());
     unawaited(_loadFallbackFeed());
+  }
+
+  /// 0.2.25 — load what a tap is likely to open, while the user reads
+  /// Home: the anime page data for the hero titles and the posters of
+  /// the first rows. Everything goes through the same caches the real
+  /// screens read, so a tap costs no wait. Best-effort and silent.
+  void _prefetchForTaps() {
+    final List<Anime> hero = _heroItems;
+    for (final Anime anime in hero) {
+      final int? id = anime.anilistId;
+      if (id != null) unawaited(widget.anilist.detailBundle(id));
+    }
+    // The first two titles of the next rows, so tapping a card in them
+    // is instant too.
+    for (final List<Anime> row in <List<Anime>>[
+      _rowPopular,
+      _rowTopRated,
+      _rowUpcoming,
+    ]) {
+      for (final Anime anime in row.take(2)) {
+        final int? id = anime.anilistId;
+        if (id != null) unawaited(widget.anilist.detailBundle(id));
+      }
+    }
+    // Posters of the hero and of the first row, on disk before they are
+    // scrolled to (a picture that is already stored paints at once).
+    final List<String> urls = <String>[
+      for (final Anime anime in hero)
+        if ((anime.posterUrl ?? '').isNotEmpty) anime.posterUrl!,
+      for (final Anime anime in _rowTrending.take(8))
+        if ((anime.posterUrl ?? '').isNotEmpty) anime.posterUrl!,
+    ];
+    for (final String url in urls) {
+      unawaited(ImageDiskCache.instance.resolve(url));
+    }
   }
 
   Future<void> _confirmClearWatchHistory() async {

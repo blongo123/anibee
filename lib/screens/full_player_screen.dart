@@ -663,19 +663,44 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // transition and the first frames of the episode are painted into
     // a surface the screen has already left, which is one way a full
     // screen opens black.
+    // 0.2.25 — THE ROTATION WAITS FOR THE ROUTE TO FINISH.
+    //
+    // A post-frame callback is one frame after the push, so the window was
+    // still rotating WHILE the route faded in: iOS laid the new video
+    // surface out behind a transition, mpv kept decoding into the old
+    // one, and the picture stayed on a single frame with the sound
+    // playing (the freeze). The turn and the immersive switch now happen
+    // after the ~250 ms fade, on a settled window.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      Timer(const Duration(milliseconds: 320), () {
+        if (!mounted) return;
+        SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      });
     });
 
     // Hand the shared player to the full screen, apply Settings. While a
     // TV has the picture the surface is handed over silent — this screen
     // must not start the same episode on the phone.
-    unawaited(widget.trailer.expandToFull(play: !_airplayActive));
+    //
+    // 0.2.25: when the watch page is already playing this exact stream,
+    // the handover writes NOTHING to mpv (no volume, no playlist mode,
+    // no play()) — see TrailerPlayer.handOverSurface. Those writes used
+    // to land on a healthy stream at the very moment the surface changed.
+    final bool alreadyPlaying =
+        widget.trailer.loaded &&
+        !widget.trailer.isDisposed &&
+        _player.state.playing;
+    if (alreadyPlaying) {
+      widget.trailer.handOverSurface();
+      _nudgePicture();
+    } else {
+      unawaited(widget.trailer.expandToFull(play: !_airplayActive));
+    }
     // 0.2.22: this call no longer touches a running stream — the player
     // writes the decoder setting just before the next stream opens
     // (see TrailerPlayer.applyHwdec). Re-applying it here was freezing
@@ -711,6 +736,24 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.4: real AniSkip data for the first episode (best-effort,
     // silent — no data simply means no Skip button).
     unawaited(_loadSkipTimes(_currentEpisode));
+  }
+
+  /// 0.2.25 — A FROZEN PICTURE WITH SOUND, WITHOUT REBUILDING THE OUTPUT.
+  ///
+  /// When the full screen attaches a new video surface to the same mpv
+  /// player, the picture can stay on one frame until mpv is asked to draw
+  /// another — the audio runs on, the image does not. A seek to the second
+  /// it is already on makes mpv decode and paint one fresh frame. Nothing
+  /// about `vo` / `vid` is written (writing those IS the 0.2.11 freeze),
+  /// the seek is skipped when paused, and it costs one frame.
+  void _nudgePicture() {
+    Timer(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
+      if (!_player.state.playing) return;
+      final Duration at = _player.state.position;
+      if (at <= Duration.zero) return;
+      unawaited(_player.seek(at));
+    });
   }
 
   /// 0.2.60: "invisible failover". A stream that buffers for 12 s with

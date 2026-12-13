@@ -11,6 +11,51 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.25 changed
+
+**Faster, in five places**
+
+- The app now loads what a tap is likely to open while you read Home: the
+  whole hero row (six titles), the first two of the rows beside it, and
+  the poster pictures of the hero and Trending. Opening an anime page is
+  then instant instead of filling in block by block.
+- AniList requests run eight at a time instead of four, and the wait
+  after each answer is 20 ms instead of 90 ms. A page that asks for six
+  things no longer pays half a second of queue on top of the network.
+- A title's AniList id is remembered for the session, so the second visit
+  skips the search step (it was two round trips before the page could
+  even start).
+
+**The episode page is a page**
+
+- The tab bar, the status bar and portrait come back on entry, and again
+  after the full player closes and after a Sub/Dub switch. The resume
+  path (Continue Watching / Watch Now) used to leave the bar hidden, so
+  the episode page read as the full-screen player.
+- "Is this a tablet?" now looks at the SHORT side of the screen. A phone
+  held sideways is ~844 pt wide and was treated as an iPad, so the page
+  refused to turn back to portrait and the 16:9 picture filled the screen.
+
+**The full screen**
+
+- The turn to landscape and the immersive switch now wait for the fade to
+  finish (~320 ms). They used to run while the route was still animating,
+  which is how iOS ended up with a stale video surface: frozen picture,
+  sound still playing.
+- Opening the full screen no longer writes the volume, the playlist mode
+  and a play() into a stream that is already playing. It only takes the
+  surface.
+- 900 ms after the handover, one seek to the second already playing makes
+  mpv paint a fresh frame on the new surface. Nothing about `vo` / `vid`
+  is written (that is the 0.2.11 freeze).
+
+**The silence**
+
+- After every load, the player checks its audio: volume not 0, and a real
+  audio track picked. A dub stream whose sound sits in a separate HLS
+  group could open with no track at all and play silently; the player now
+  picks the first real track, or lets mpv choose again.
+
 ## What 0.2.24 changed
 
 - **Home no longer depends on one server.** The hero, Trending Now,

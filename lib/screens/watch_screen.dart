@@ -241,8 +241,32 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
         ]),
       );
     });
+    // 0.2.25 — THE TAB BAR COMES BACK ON ENTRY, EVERY WAY IN.
+    //
+    // The resume path (Continue Watching, "Watch Now") hides the bar on
+    // the anime page before this one replaces it, and nothing here put it
+    // back: the episode page then had no tab bar and a 16:9 picture, so
+    // it read as the full-screen player — the report "the episode starts
+    // in full screen". The page now states its own chrome on entry: tab
+    // bar, status bar and portrait, whatever the screen before it did.
+    _restorePageChrome();
     // 0.2.55: expanding the small box reuses the running player.
     if (!widget.alreadyPlaying) unawaited(_openInline(useExisting: true));
+  }
+
+  /// 0.2.25: the page states its own chrome — tab bar, status bar,
+  /// portrait. Called on entry, when the full player closes, and after an
+  /// audio switch, so no route can leave this page looking like a player.
+  void _restorePageChrome() {
+    if (!mounted) return;
+    AppChrome.instance.showNav(this);
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    if (isWideScreen(context)) return;
+    unawaited(
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ]),
+    );
   }
 
   /// 0.2.23 — A SIDEWAYS PHONE CAME BACK TO A SIDEWAYS PAGE.
@@ -618,6 +642,9 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     await _openInline(useExisting: true, startAt: at);
     if (!mounted) return;
+    // 0.2.25: an audio switch reloads the picture — it must not leave the
+    // page in the player's landscape/immersive state either.
+    _restorePageChrome();
     if (actual != lang) {
       TopNotification.show(
         context,
@@ -1079,6 +1106,9 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // 0.2.67: the full player is gone — this page owns the TV again.
     if (!mounted) return;
     setState(() => _fullScreenOpen = false);
+    // 0.2.25: the player hid the status bar and turned the phone; this
+    // page is a page again (portrait, tab bar, status bar).
+    _restorePageChrome();
     // 0.2.7: the player closed to make room for the next season — this
     // page must not reload the finished episode underneath it.
     if (_seasonChangePending) {

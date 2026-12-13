@@ -514,6 +514,8 @@ class TrailerPlayer extends ChangeNotifier {
       await _player.play();
       _loaded = true;
       _loadError = null;
+      // 0.2.25: an episode with no audio track picked played silently.
+      await _ensureAudible();
       if (_streamSubtitles.isNotEmpty) {
         try {
           final SubtitleTrack? picked = pickSubtitleTrack(
@@ -559,6 +561,48 @@ class TrailerPlayer extends ChangeNotifier {
       // Best-effort; playback continues without it.
     }
     notifyListeners();
+  }
+
+  /// 0.2.25 — hand the picture to the full screen WITHOUT touching mpv.
+  ///
+  /// [expandToFull] writes the volume, the playlist mode and a play()
+  /// every time the full screen opens. When the episode is already
+  /// playing (the normal case: the watch page was playing it), those
+  /// commands land on a healthy stream at the exact moment iOS swaps the
+  /// video surface — the sound keeps going and the new surface can stay
+  /// on one frame (the reported freeze). The surface is handed over here
+  /// and nothing else.
+  void handOverSurface() {
+    if (!_inlineActive) return;
+    _inlineActive = false;
+    notifyListeners();
+  }
+
+  /// 0.2.25 — SOME EPISODES HAD NO SOUND AT ALL.
+  ///
+  /// A stream whose audio lives in a separate HLS group (common on dub
+  /// variants) can open with NO audio track picked: mpv plays the video
+  /// and the phone is silent, while another source of the same episode
+  /// is fine. After every load: make sure the volume is not 0, pick the
+  /// first real audio track when mpv picked none, and as a last resort
+  /// let mpv choose again (`aid=auto`). Silent on failure.
+  Future<void> _ensureAudible() async {
+    try {
+      if (_player.state.volume <= 0) await _player.setVolume(100);
+      final AudioTrack current = _player.state.track.audio;
+      if (current.id != 'no' && current.id != 'auto') return;
+      for (final AudioTrack track in _player.state.tracks.audio) {
+        if (track.id == 'no') continue;
+        await _player.setAudioTrack(track);
+        return;
+      }
+      final PlatformPlayer? platform = _player.platform;
+      if (platform is NativePlayer) {
+        await platform.setProperty('aid', 'auto');
+      }
+    } catch (_) {
+      // Playback continues; the user can pick another server.
+    }
   }
 
   /// Hand the surface to the full player screen.
