@@ -1,0 +1,46 @@
+name: apply-226
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          B64: |
+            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
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, os
+          b64 = os.environ['B64']
+          raw = base64.b64decode(''.join(b64.split()))
+          d = hashlib.sha256(raw).hexdigest()
+          print('sha', d, 'bytes', len(raw))
+          assert d == '33a6a62c0ecfef3920b5664e2ed4f3086dc5a48771b93cba997bec18f57c822c'
+          open('/tmp/p.xz', 'wb').write(raw)
+          PY
+          xz -d /tmp/p.xz
+          git fetch origin main
+          git reset -q --hard FETCH_HEAD
+          if grep -q "0.2.26" pubspec.yaml; then echo already-applied; exit 0; fi
+          git apply -p1 /tmp/p
+          grep -q "0.2.26+96" pubspec.yaml
+          grep -q "_fullscreenArmed" lib/screens/watch_screen.dart
+          grep -q "audio-channels" lib/player/trailer_player.dart
+          grep -q "_watchSilence" lib/screens/watch_screen.dart
+          grep -q "hasAudioTrack" lib/player/trailer_player.dart
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.26: the page stops fighting the player, no accidental full screen, stereo downmix and a no-sound server switch"
+          git push origin HEAD:main
