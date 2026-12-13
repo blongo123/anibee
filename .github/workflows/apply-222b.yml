@@ -1,5 +1,7 @@
 name: apply-222b
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   apply:
     runs-on: ubuntu-latest
@@ -10,7 +12,6 @@ jobs:
       - name: Apply patch
         run: |
           set -euxo pipefail
-          git branch -a | head -20
           curl -sfL https://raw.githubusercontent.com/blongo123/anibee/rel-222/.github/workflows/apply-222.yml -o /tmp/wf.yml
           python3 - <<'PY'
           import base64, hashlib
