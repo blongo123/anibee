@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           printf '%s' "$B64" | tr -d '\n' | base64 -d > /tmp/p217.xz
           xz -t /tmp/p217.xz
-          echo "de686ad91cb7e6c6840b0c0d33b9eb3b17a815e2e65d1c8ceb4fd3b2b3d71480  /tmp/p217.xz" | sha256sum -c -
+          echo "383dc914d7c7e334e5d85990ea0b35fa7fe32f7c9900babd04b66e5e23488def  /tmp/p217.xz" | sha256sum -c -
           xz -dc /tmp/p217.xz > /tmp/p217.patch
           git config user.name "anibee-bot"
           git config user.email "anibee-bot@users.noreply.github.com"
