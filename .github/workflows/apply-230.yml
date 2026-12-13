@@ -1,0 +1,36 @@
+name: apply-230
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply 0.2.30
+        env:
+          B64: |
+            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
+        run: |
+          set -euo pipefail
+          printf '%s' "$B64" | tr -d ' \n' | base64 -d | gunzip > /tmp/rel230.py
+          echo "c9a0df6b91ff253b9edc58a5a5cf9a71be5ddf6364eb12695d325de8c13d7d3c  /tmp/rel230.py" | sha256sum -c
+          git checkout -B main origin/main
+          python3 /tmp/rel230.py
+          grep -q "0.2.30+100" pubspec.yaml
+          grep -q "_turnLandscape()" lib/screens/full_player_screen.dart
+          grep -q "_reprimePicture()" lib/screens/full_player_screen.dart
+          grep -q "DeviceOrientation.landscapeRight" lib/screens/full_player_screen.dart
+          grep -q "What 0.2.30 changed" README.md
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.30: landscape after the fade, one pause/play on the new surface"
+          git push origin HEAD:main
