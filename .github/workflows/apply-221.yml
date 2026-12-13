@@ -1,0 +1,36 @@
+name: apply-221
+on:
+  push:
+    branches: [rel-221]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decode, verify and apply
+        env:
+          B64: |
+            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
+        run: |
+          set -euo pipefail
+          printf '%s' "$B64" | tr -d '\n' | base64 -d > /tmp/p.xz
+          echo "7342d07d1b02acc3cb5cd6cb593a7f29b0190be09785245011a83df65936e4d0  /tmp/p.xz" | sha256sum -c -
+          xz -d -c /tmp/p.xz > /tmp/p.patch
+          git config user.name anibee-bot
+          git config user.email bot@anibee.local
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p.patch
+          grep -q 'version: 0.2.21+91' pubspec.yaml
+          grep -q '_trailerThumb' lib/screens/detail_screen.dart
+          grep -q 'LayoutBuilder' lib/widgets/ui_kit.dart
+          git add -A
+          git commit -m "0.2.21: no grey holes, pictures decoded at their size, prefetch the first taps"
+          git push origin HEAD:main
