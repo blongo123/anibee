@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'models.dart';
 import 'player/mini_player.dart';
 import 'player/trailer_player.dart';
-import 'screens/full_player_screen.dart';
 import 'services/app_services.dart';
 import 'services/miruro_resolver.dart';
 import 'services/provider_config.dart';
@@ -192,58 +191,27 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     final TrailerPlayer trailer = TrailerPlayer();
-    Navigator.of(context)
-        .push(
-          SmoothPageRoute<PlayerExit>(
-            builder: (BuildContext context) => FullPlayerScreen(
-              trailer: trailer,
-              store: widget.store,
-              anime: anime,
-              episodes: episodes,
-              initialEpisode: initial,
-              stream: local,
-              onEpisodeChanged: (Episode ep) =>
-                  widget.store.markProgress(anime, ep.number),
-              resolver: widget.services.miruro,
-              anilist: widget.services.anilist,
-              subDub: 'Sub',
-              onResolveEpisode: (Episode episode) async {
-                final String k = '${anime.id}:${episode.number}';
-                final ResolvedStream? offline = widget.services.downloads
-                    .localStreamFor(k, widget.store);
-                if (offline != null) return offline;
-                return widget.services.resolveEpisode(
-                  anime: anime,
-                  episode: episode.number,
-                  subDub: 'Sub',
-                  store: widget.store,
-                );
-              },
-            ),
-          ),
-        )
-        .then((PlayerExit? exit) {
-          // 0.2.47: dragged down — keep playing in the mini window.
-          // 0.2.55: a downward swipe now returns "inline", and offline
-          // playback has no page underneath, so both land in the box.
-          if (exit == PlayerExit.mini || exit == PlayerExit.inline) {
-            MiniPlayerController.instance.attach(
-              trailer,
-              title: anime.title,
-              subtitle: 'Episode ${initial.number}',
-              owned: true,
-              store: widget.store,
-              anime: anime,
-              episode: initial.number,
-              services: widget.services,
-              episodes: episodes,
-              stream: local,
-              subDub: 'Sub',
-            );
-            return;
-          }
-          trailer.dispose();
-        });
+    // 0.2.22: a download opens the SAME episode page as an online one —
+    // picture inline at the top, the episode and its actions below. It
+    // used to jump straight into the full-screen player, which is the
+    // "it goes full screen immediately" the user reported.
+    Navigator.of(context).push(
+      SmoothPageRoute<void>(
+        builder: (BuildContext context) => WatchScreen(
+          ownsPlayer: true,
+          store: widget.store,
+          services: widget.services,
+          anime: anime,
+          episodes: episodes,
+          initialEpisode: initial,
+          trailer: trailer,
+          stream: local,
+          subDub: 'Sub',
+          onEpisodeChanged: (Episode ep) =>
+              widget.store.markProgress(anime, ep.number),
+        ),
+      ),
+    );
   }
 
   @override

@@ -379,14 +379,39 @@ class TrailerPlayer extends ChangeNotifier {
   /// The URL currently loaded (the PiP software player re-opens this).
   String? get url => _url;
 
+  /// The hardware-decoding setting the viewer wants (Settings → Player).
+  bool _hwdecWanted = true;
+
+  /// The value actually written to mpv (null = never written).
+  bool? _hwdecApplied;
+
+  /// A media file is open in mpv right now.
+  bool _mediaOpen = false;
+
   /// Apply the Hardware decoding setting (mpv hwdec) to this player.
   /// Best-effort: the public Player has no setProperty — the native
   /// platform player does (Zeus pattern).
+  ///
+  /// 0.2.22 — NEVER WHILE A STREAM IS PLAYING. Writing `hwdec` tears the
+  /// running decoder down and builds a new video output. On the phone
+  /// that left the picture FROZEN on its last frame while the audio kept
+  /// playing, which is the freeze reported when the full screen opens
+  /// (that screen re-applied the setting on every entry). The value is
+  /// stored here and written just before the next stream opens.
   Future<void> applyHwdec(bool enabled) async {
+    _hwdecWanted = enabled;
+    if (_mediaOpen) return;
+    await _applyHwdecNow();
+  }
+
+  Future<void> _applyHwdecNow() async {
+    final bool wanted = _hwdecWanted;
+    if (_hwdecApplied == wanted) return;
     final PlatformPlayer? platform = _player.platform;
     if (platform is NativePlayer) {
       try {
-        await platform.setProperty('hwdec', enabled ? 'auto' : 'no');
+        await platform.setProperty('hwdec', wanted ? 'auto' : 'no');
+        _hwdecApplied = wanted;
       } catch (_) {
         // Playback continues with the default decoder.
       }
@@ -445,6 +470,10 @@ class TrailerPlayer extends ChangeNotifier {
     _everPlayed = false;
     notifyListeners();
     try {
+      // 0.2.22: the decoder setting is written BEFORE the stream opens —
+      // the only moment mpv can take it without rebuilding the output.
+      await _applyHwdecNow();
+      _mediaOpen = true;
       // 0.2.27: open PAUSED (`play: false`). media_kit's open()
       // plays by default — so a stale load would start audio the
       // moment open() completed, BEFORE the generation check
@@ -503,6 +532,7 @@ class TrailerPlayer extends ChangeNotifier {
       if (generation != _loadGeneration) return;
       _loadError = e.toString();
       _loaded = false;
+      _mediaOpen = false;
     }
     notifyListeners();
   }
@@ -587,6 +617,7 @@ class TrailerPlayer extends ChangeNotifier {
     _inlineActive = true;
     _clearPendingStart();
     await _player.stop();
+    _mediaOpen = false;
     _loaded = false;
     notifyListeners();
   }
@@ -607,6 +638,7 @@ class TrailerPlayer extends ChangeNotifier {
     _everPlayed = false;
     _clearPendingStart();
     await _player.stop();
+    _mediaOpen = false;
     _loaded = false;
     _url = null;
     _isStream = false;

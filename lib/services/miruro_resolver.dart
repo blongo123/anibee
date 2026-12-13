@@ -21,6 +21,7 @@ class ResolvedStream {
     this.headers = const <String, String>{},
     this.variants = const <StreamVariant>[],
     this.subtitles = const <SubtitleInfo>[],
+    this.audio,
   });
 
   /// Best (highest-quality) playable URL.
@@ -41,6 +42,16 @@ class ResolvedStream {
   final List<StreamVariant> variants;
 
   final List<SubtitleInfo> subtitles;
+
+  /// 0.2.22 — THE AUDIO THIS URL ACTUALLY PLAYS: 'Sub' or 'Dub'.
+  ///
+  /// Every source tries the requested audio and then falls back to the
+  /// other one, so a request for a dub can come back as a sub without
+  /// saying so (the pill kept reading "Dub" while the episode spoke
+  /// Japanese). Sources that know which track they picked fill this in;
+  /// null means "the source did not say" and the UI keeps the choice
+  /// the viewer made.
+  final String? audio;
 }
 
 class StreamVariant {
@@ -398,6 +409,8 @@ class MiruroResolver {
     final List<SubtitleInfo> subtitles = <SubtitleInfo>[];
     String? bestUrl;
     String bestLabel = 'Miruro';
+    // 0.2.22: which audio block really produced the URL ('Sub'/'Dub').
+    String? bestAudio;
 
     // Preferred audio first (sub or dub), then the other.
     final List<String> audios = subDub == 'Dub'
@@ -436,13 +449,17 @@ class MiruroResolver {
             'Miruro ${provider == 'megaplay' ? 'MegaPlay' : 'AnimeGG'}'
             '${quality != null && quality.isNotEmpty ? ' $quality' : ''}';
       }
-      if (bestUrl != null) break;
+      if (bestUrl != null) {
+        bestAudio = audio == 'dub' ? 'Dub' : 'Sub';
+        break;
+      }
     }
     if (bestUrl == null) return null;
     return ResolvedStream(
       url: bestUrl,
       label: bestLabel,
       source: 'Miruro',
+      audio: bestAudio,
       headers: <String, String>{
         'User-Agent': _ua,
         'Referer': referer,
@@ -853,6 +870,8 @@ class MiruroResolver {
             'Origin': _megaHost,
             'Referer': _megaReferer,
           };
+          // 0.2.22: the [tag] is the server type that answered (DUB / SUB).
+          final String audio = tag == 'DUB' ? 'Dub' : 'Sub';
           if (variants.isNotEmpty) {
             return ResolvedStream(
               url: variants.first.url,
@@ -861,6 +880,7 @@ class MiruroResolver {
               headers: headers,
               variants: variants,
               subtitles: subtitles,
+              audio: audio,
             );
           }
           return ResolvedStream(
@@ -869,6 +889,7 @@ class MiruroResolver {
             source: 'Anikoto',
             headers: headers,
             subtitles: subtitles,
+            audio: audio,
           );
         } catch (_) {
           continue;

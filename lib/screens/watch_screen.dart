@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:share_plus/share_plus.dart';
@@ -26,7 +27,6 @@ import '../widgets/page_route.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
-import '../widgets/video_hero.dart';
 import 'detail_screen.dart';
 import 'full_player_screen.dart';
 
@@ -200,9 +200,9 @@ class _WatchScreenState extends State<WatchScreen> {
   @override
   void initState() {
     super.initState();
-    // 0.2.56: the episode page is one of the two places without the
-    // navigation bar (the other is the full-screen player).
-    AppChrome.instance.hideNav(this);
+    // 0.2.22: this is a PAGE, not the player — the tab bar stays where
+    // it is, exactly like the reference screenshot. Only the full
+    // screen takes the bar away.
     _episode = widget.initialEpisode;
     _episodes = widget.episodes;
     _subDub = widget.subDub;
@@ -222,6 +222,21 @@ class _WatchScreenState extends State<WatchScreen> {
       _onCompleted,
     );
     unawaited(_viewer.load());
+    // 0.2.22: the decoder setting is written before the stream opens,
+    // never over a running one (see TrailerPlayer.applyHwdec).
+    unawaited(widget.trailer.applyHwdec(widget.store.hwDecoding));
+    // 0.2.22: this page is upright. A phone left sideways (the player
+    // closed, or the phone turned) showed the 16:9 picture across the
+    // whole screen with the page thin underneath — the page itself read
+    // as "full screen". Tablets keep every orientation.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || isWideScreen(context)) return;
+      unawaited(
+        SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+          DeviceOrientation.portraitUp,
+        ]),
+      );
+    });
     // 0.2.55: expanding the small box reuses the running player.
     if (!widget.alreadyPlaying) unawaited(_openInline(useExisting: true));
   }
@@ -274,6 +289,9 @@ class _WatchScreenState extends State<WatchScreen> {
       stream = fresh;
     }
     _stream = stream;
+    // 0.2.22: the audio pill says what is really playing, never what was
+    // asked for (see [_switchAudio]).
+    _noteActualAudio(stream);
     // 0.2.50: continue where the user stopped. The inline page used to
     // start every episode at 00:00 (only the full player resumed), which
     // is why Continue Watching looked like it "went back to the
@@ -505,6 +523,87 @@ class _WatchScreenState extends State<WatchScreen> {
     await _openInline(startAt: here);
     // 0.2.10: the TV was playing — send the new audio to it.
     if (wasOnTv && !_tvPlaying && mounted) unawaited(_pickTv());
+  }
+
+  /// 0.2.22 — THE AUDIO PILL SAYS WHAT IS PLAYING.
+  ///
+  /// A source that has no dub falls back to its sub track, and it used
+  /// to do that silently: the pill read "Dub" while the episode still
+  /// spoke Japanese. [ResolvedStream.audio] now names the track that
+  /// really came back, and the page follows it.
+  void _noteActualAudio(ResolvedStream stream) {
+    final String? actual = stream.audio;
+    if (actual == null || actual == _subDub || !mounted) return;
+    setState(() => _subDub = actual);
+  }
+
+  /// The audio pill: Sub ↔ Dub for this episode.
+  Future<void> _toggleAudio() async {
+    if (_resolving) return;
+    await _switchAudio(_subDub == 'Dub' ? 'Sub' : 'Dub');
+  }
+
+  /// Switch the episode's audio in place: resolve the same episode in
+  /// [target] on the same source, then carry on from the same second.
+  ///
+  /// 0.2.22 — the switch waits for the answer before it changes the
+  /// label, and it says so when the requested track does not exist
+  /// ("no dub for this episode") instead of leaving a silent sub with a
+  /// "Dub" pill over it. Nothing here opens the full screen.
+  Future<void> _switchAudio(String target) async {
+    final String lang = target == 'Dub' ? 'Dub' : 'Sub';
+    if (lang == _subDub && _stream != null) return;
+    // The second to continue from: the TV's, when it has the picture.
+    final Duration tvAt = await _tvPositionBeforeStop();
+    final Duration at = tvAt > const Duration(seconds: 1)
+        ? tvAt
+        : widget.trailer.player.state.position;
+    if (!mounted) return;
+    setState(() {
+      _resolving = true;
+      _error = null;
+    });
+    final ResolvedStream? stream = await widget.services.resolveEpisode(
+      anime: widget.anime,
+      episode: _episode.number,
+      subDub: lang,
+      store: widget.store,
+      debrid: _debrid,
+      server: _server,
+    );
+    if (!mounted) return;
+    if (stream == null) {
+      // Nothing resolved: keep playing what was playing.
+      setState(() => _resolving = false);
+      TopNotification.show(
+        context,
+        lang == 'Dub'
+            ? 'No dub found for episode ${_episode.number}.'
+            : 'Could not switch the audio — try another server.',
+      );
+      return;
+    }
+    final String actual = stream.audio == 'Dub'
+        ? 'Dub'
+        : stream.audio == 'Sub'
+        ? 'Sub'
+        : lang;
+    setState(() {
+      _subDub = actual;
+      _stream = stream;
+      _resolving = false;
+    });
+    await widget.trailer.stop();
+    if (!mounted) return;
+    await _openInline(useExisting: true, startAt: at);
+    if (!mounted) return;
+    if (actual != lang) {
+      TopNotification.show(
+        context,
+        'This episode has no dub — playing with subtitles.',
+        neutral: true,
+      );
+    }
   }
 
   Future<void> _toggleDownload(Episode episode) async {
@@ -1527,25 +1626,19 @@ class _WatchScreenState extends State<WatchScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              // 0.2.61: the SAME picture the full player shows, under
-              // the same hero tag — tapping full screen grows this
-              // rect into the screen and dragging back shrinks it in.
-              Hero(
-                tag: kVideoHeroTag,
-                flightShuttleBuilder: videoHeroFlightBuilder(
-                  widget.trailer.controller,
-                ),
-                // 0.2.11: while the full player is up it owns the one
-                // `Video` surface for this controller. Drawing a second
-                // one here blanked the picture in full screen.
-                child: _fullScreenOpen
-                    ? const ColoredBox(color: Colors.black)
-                    : Video(
-                        controller: widget.trailer.controller,
-                        controls: NoVideoControls,
-                        fit: BoxFit.contain,
-                      ),
-              ),
+              // 0.2.22: ONE surface draws this texture. While the full
+              // player is up it owns the surface (0.2.11) — a second
+              // `Video` behind the route blanked or froze the picture.
+              // The Hero flight that used to grow this rect into the
+              // screen is gone for the same reason (see the full
+              // player's build).
+              _fullScreenOpen
+                  ? const ColoredBox(color: Colors.black)
+                  : Video(
+                      controller: widget.trailer.controller,
+                      controls: NoVideoControls,
+                      fit: BoxFit.contain,
+                    ),
               if (_error != null)
                 ColoredBox(
                   color: Colors.black.withValues(alpha: 0.75),
@@ -1929,15 +2022,9 @@ class _WatchScreenState extends State<WatchScreen> {
           _Pill(
             icon: Icons.mic_none_rounded,
             label: _subDub,
-            onTap: () async {
-              setState(() {
-                _subDub = _subDub == 'Dub' ? 'Sub' : 'Dub';
-                _stream = null;
-              });
-              await widget.trailer.stop();
-              if (!mounted) return;
-              await _openInline();
-            },
+            // 0.2.22: a real switch — it resolves in the other audio and
+            // only then changes the label (see [_switchAudio]).
+            onTap: () => unawaited(_toggleAudio()),
           ),
           _Pill(
             icon: Icons.desktop_windows_outlined,

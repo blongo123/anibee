@@ -28,7 +28,6 @@ import '../theme.dart';
 import '../widgets/episode_card.dart';
 import '../widgets/poster.dart';
 import '../widgets/server_sheet.dart';
-import '../widgets/video_hero.dart';
 import '../widgets/subtitle_overlay.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
@@ -677,6 +676,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // must not start the same episode on the phone.
     unawaited(widget.trailer.expandToFull(play: !_airplayActive));
     _watchSurface();
+    // 0.2.22: this call no longer touches a running stream — the player
+    // writes the decoder setting just before the next stream opens
+    // (see TrailerPlayer.applyHwdec). Re-applying it here was freezing
+    // the picture on the frame it was on, with the audio still going.
     unawaited(widget.trailer.applyHwdec(_store.hwDecoding));
     _applySubtitlePipeline();
     // 0.2.20: start Cast discovery when the player opens, not at
@@ -813,7 +816,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
   Future<void> _restartVideoOutput() async {
     await _setMpvProperty(_player, 'vid', 'no');
-    await widget.trailer.applyHwdec(_store.hwDecoding);
     await Future<void>.delayed(const Duration(milliseconds: 120));
     if (!mounted) return;
     await _setMpvProperty(_player, 'vid', 'auto');
@@ -4445,17 +4447,13 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                   builder: (BuildContext context, double scale, Widget? _) {
                     return Transform.scale(
                       scale: scale,
-                      // 0.2.61: the same Hero tag the watch page's
-                      // inline slot carries — opening this screen grows
-                      // that picture out to the whole display, and
-                      // leaving it shrinks the picture back into the
-                      // page, instead of cutting between the two.
-                      child: Hero(
-                        tag: kVideoHeroTag,
-                        flightShuttleBuilder: videoHeroFlightBuilder(
-                          widget.trailer.controller,
-                        ),
-                        child: Video(
+                      // 0.2.22: ONE video surface — no Hero flight. The
+                      // flight drew this same mpv texture a second time
+                      // (a third `Video` widget while the route moved),
+                      // and after landing the picture could stay frozen
+                      // on its last frame while the audio kept playing.
+                      // The route's own cross-fade is the transition now.
+                      child: Video(
                           controller: widget.trailer.controller,
                           fit: _videoFit,
                           // 0.2.7: the built-in subtitle overlay is OFF.
@@ -4479,7 +4477,6 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                           // built-in controls entirely.
                           controls: NoVideoControls,
                         ),
-                      ),
                     );
                   },
                 ),

@@ -11,6 +11,36 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.22 changed
+
+Three reports from the phone: it went full screen on its own, the full
+screen froze, and the Dub pill did not switch the audio.
+
+- **A download opens the episode page, not the player.** Tapping a
+  downloaded episode jumped straight into the full-screen player — the
+  only place left that did. It now opens the same page as an online
+  episode: picture inline at the top, the episode and its actions below.
+- **The episode page is a page.** It keeps the tab bar (the reference
+  screenshot has it) and it asks for portrait on a phone, so a sideways
+  phone cannot make the 16:9 picture look like a full screen. Tablets
+  keep every orientation.
+- **The frozen full screen.** Two causes removed. (a) The picture was
+  handed between the page and the player with a `Hero` flight, which
+  draws the same mpv texture a third time while the route moves — the
+  picture could stay on its last frame after landing while the audio
+  went on. The flight is gone; one `Video` widget draws the texture.
+  (b) Opening the player re-wrote mpv's `hwdec` setting over a running
+  stream, which rebuilds the decoder and the video output. The setting
+  is now written just before the next stream opens, never over a
+  playing one.
+- **Dub that says what it does.** Every source tries the dub and then
+  falls back to the sub silently, so the pill could read "Dub" while
+  the episode still spoke Japanese. A stream now carries the audio it
+  really plays (`ResolvedStream.audio`, filled by the Miruro and
+  Anikoto chains), the pill follows it, and a switch to a dub that does
+  not exist says "This episode has no dub — playing with subtitles"
+  instead of pretending.
+
 ## What 0.2.21 changed
 
 Aim: the page should look like animetsu's — full the moment it opens.
