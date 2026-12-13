@@ -65,29 +65,36 @@ Future<OAuthLoginResult> showOAuthLogin({
 }) {
   final String host = domain ?? Uri.parse(authUrl).host;
   final _LastUrlHolder lastUrlHolder = _LastUrlHolder();
-  return showModalBottomSheet<OAuthLoginResult>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: const Color(0xFF17171F),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (BuildContext context) {
-      return _OAuthLoginSheet(
-        title: title,
-        domain: host,
-        subtitle: subtitle ?? 'Sign in to $host to sync what you watch.',
-        authUrl: authUrl,
-        redirectScheme: redirectScheme,
-        pasteLabel: pasteLabel,
-        malState: malState,
-        lastUrlHolder: lastUrlHolder,
+  // 0.2.18: the login is a FULL-SCREEN page now, not a bottom sheet.
+  // Inside a sheet the sheet's own drag took the vertical touch first,
+  // so the provider's page never scrolled and everything below the
+  // first screen — the password box, the Login button — stayed out of
+  // reach. Worst on a tablet, where the sheet was wide and short. A
+  // page has the whole screen and the webview owns every touch, so the
+  // login page scrolls the way it does in Safari.
+  return Navigator.of(context, rootNavigator: true)
+      .push<OAuthLoginResult>(
+        MaterialPageRoute<OAuthLoginResult>(
+          fullscreenDialog: true,
+          builder: (BuildContext context) {
+            return _OAuthLoginSheet(
+              title: title,
+              domain: host,
+              subtitle: subtitle ?? 'Sign in to $host to sync what you watch.',
+              authUrl: authUrl,
+              redirectScheme: redirectScheme,
+              pasteLabel: pasteLabel,
+              malState: malState,
+              lastUrlHolder: lastUrlHolder,
+            );
+          },
+        ),
+      )
+      .then(
+        (OAuthLoginResult? result) =>
+            result ??
+            OAuthLoginResult(redirect: null, lastUrl: lastUrlHolder.url),
       );
-    },
-  ).then(
-    (OAuthLoginResult? result) =>
-        result ?? OAuthLoginResult(redirect: null, lastUrl: lastUrlHolder.url),
-  );
 }
 
 class _OAuthLoginSheet extends StatefulWidget {
@@ -449,170 +456,186 @@ class _OAuthLoginSheetState extends State<_OAuthLoginSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final double height = MediaQuery.of(context).size.height * 0.92;
-    return SafeArea(
-      child: SizedBox(
-        height: height,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const SizedBox(height: 8),
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF3A3A48),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: <Widget>[
-                  const Icon(Icons.lock_rounded, color: Colors.white, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    widget.domain,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Text(
-                widget.subtitle,
-                style: const TextStyle(color: Colors.white70, fontSize: 14),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: Stack(
-                children: <Widget>[
-                  WebViewWidget(controller: _controller),
-                  if (_loading)
-                    const Center(child: CircularProgressIndicator()),
-                  if (_oauthError != null)
-                    Container(
-                      color: const Color(0xFF17171F),
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          const Icon(
-                            Icons.error_outline_rounded,
-                            color: Color(0xFFFFC531),
-                            size: 32,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            _oauthError!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              height: 1.5,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          ElevatedButton(
-                            onPressed: _close,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF2A2A35),
-                              foregroundColor: Colors.white,
-                            ),
-                            child: const Text('Close'),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            // 0.2.8: the last redirect URL, copyable — the MAL code
-            // lives in it when the automatic capture misses.
-            if (_showLastUrl)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Last page: ${_shortUrl(_lastUrl!)}',
-                        style: const TextStyle(
-                          color: Colors.white54,
-                          fontSize: 11,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () {
-                        Clipboard.setData(ClipboardData(text: _lastUrl!));
-                        TopNotification.show(context, 'Link copied');
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.copy_rounded,
-                          size: 16,
-                          color: Colors.white54,
+    // 0.2.18: a full-screen page (Scaffold), not a sheet. The page owns
+    // the whole height and the webview owns every vertical touch, so
+    // the provider's login page scrolls. On a wide screen the column is
+    // capped at 900 pt and centred, so the form stays readable.
+    return Scaffold(
+      backgroundColor: const Color(0xFF17171F),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: <Widget>[
+                      IconButton(
+                        onPressed: _close,
+                        tooltip: 'Close',
+                        icon: const Icon(
+                          Icons.arrow_back_rounded,
+                          color: Colors.white,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  if (widget.pasteLabel != null)
-                    TextButton(
-                      onPressed: _showPasteDialog,
-                      child: Text(
-                        widget.pasteLabel!,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    )
-                  else
-                    const Text(
-                      '•••',
-                      style: TextStyle(
-                        color: Colors.white54,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  TextButton(
-                    onPressed: _close,
-                    child: const Text(
-                      'Close',
-                      style: TextStyle(
+                      const Icon(
+                        Icons.lock_rounded,
                         color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
+                        size: 20,
                       ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.domain,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Text(
+                    widget.subtitle,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 14,
                     ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: Stack(
+                    children: <Widget>[
+                      WebViewWidget(controller: _controller),
+                      if (_loading)
+                        const Center(child: CircularProgressIndicator()),
+                      if (_oauthError != null)
+                        Container(
+                          color: const Color(0xFF17171F),
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                color: Color(0xFFFFC531),
+                                size: 32,
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                _oauthError!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  height: 1.5,
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              ElevatedButton(
+                                onPressed: _close,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF2A2A35),
+                                  foregroundColor: Colors.white,
+                                ),
+                                child: const Text('Close'),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                // 0.2.8: the last redirect URL, copyable — the MAL code
+                // lives in it when the automatic capture misses.
+                if (_showLastUrl)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'Last page: ${_shortUrl(_lastUrl!)}',
+                            style: const TextStyle(
+                              color: Colors.white54,
+                              fontSize: 11,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: _lastUrl!));
+                            TopNotification.show(context, 'Link copied');
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.copy_rounded,
+                              size: 16,
+                              color: Colors.white54,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      if (widget.pasteLabel != null)
+                        TextButton(
+                          onPressed: _showPasteDialog,
+                          child: Text(
+                            widget.pasteLabel!,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      else
+                        const Text(
+                          '•••',
+                          style: TextStyle(
+                            color: Colors.white54,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      TextButton(
+                        onPressed: _close,
+                        child: const Text(
+                          'Close',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

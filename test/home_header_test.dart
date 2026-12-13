@@ -130,7 +130,6 @@ void main() {
             store: store,
             configService: config,
             services: services,
-            checkForUpdate: () async => null,
           ),
         ),
       );

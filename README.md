@@ -11,6 +11,23 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.18 changed
+
+Two reports: a "new version" popup on launch, and a login window that
+would not scroll.
+
+- **The launch popup is gone.** The app checked another project's public
+  GitHub releases on every cold start, so it always offered a build the
+  user does not have. The check and its dialog are removed; AniBee now
+  changes only when a new IPA is installed.
+- **The MyAnimeList / AniList login is a full-screen page.** It used to
+  open in a bottom sheet; on iOS the sheet's own drag held the first
+  vertical touch, so the provider's page never scrolled and the password
+  box and the Login button stayed off screen (worst on a tablet). The
+  login page now fills the screen with a back arrow, the page scrolls
+  normally, and the "paste code" line and Close stay at the bottom.
+- On a wide screen the page is centred in a readable column (max 900).
+
 ## What 0.2.10 changed
 
 One request: the dub did not work on the TV.

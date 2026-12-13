@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'models.dart';
 import 'player/mini_player.dart';
@@ -10,7 +9,6 @@ import 'screens/full_player_screen.dart';
 import 'services/app_services.dart';
 import 'services/miruro_resolver.dart';
 import 'services/provider_config.dart';
-import 'services/update_service.dart';
 import 'settings_store.dart';
 import 'widgets/top_notification.dart';
 import 'screens/collection_screen.dart';
@@ -33,17 +31,11 @@ class AppShell extends StatefulWidget {
     required this.store,
     required this.configService,
     required this.services,
-    this.checkForUpdate,
   });
 
   final SettingsStore store;
   final ProviderConfigService configService;
   final AppServices services;
-
-  /// Update check (0.2.17): override for tests — a function that
-  /// returns the newer release, or null. Production passes nothing
-  /// and the real [UpdateService.checkForUpdate] runs.
-  final Future<UpdateAvailable?> Function()? checkForUpdate;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -57,75 +49,15 @@ class _AppShellState extends State<AppShell> {
     // 0.2.55: tapping the small box brings the watch page back around
     // the very player it is showing, so the episode never restarts.
     MiniPlayerController.instance.onExpand = _expandMini;
-    // 0.2.17: update check on cold start — fire-and-forget after
-    // the first frame, never blocking launch. Any failure is
-    // silent inside the service (offline / private repo).
+    // 0.2.18: the launch "new version" popup is gone for good — it read
+    // another project's public GitHub releases, so it always claimed a
+    // newer build. AniBee changes only when a new IPA is installed, so
+    // nothing runs on launch.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_maybeShowUpdateDialog());
       // 0.2.45: the Settings profile header wants the real avatar and
       // banner — refresh them once per cold start, silently.
       unawaited(widget.services.refreshAccountProfiles(widget.store));
     });
-  }
-
-  /// Show "A new version is available" once per cold start when a newer
-  /// release exists and the user has not dismissed that version
-  /// with "Later". Download opens the release page in the
-  /// browser (iOS cannot install an IPA from inside the app).
-  Future<void> _maybeShowUpdateDialog() async {
-    if (!mounted) return;
-    final UpdateAvailable? update =
-        await (widget.checkForUpdate ?? UpdateService.checkForUpdate)();
-    if (!mounted || update == null) return;
-    if (widget.store.skippedUpdateVersion == update.tag) return;
-    final bool? download = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF17171F),
-          title: Text(
-            'A new version is available — ${update.tag}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          content: const Text(
-            'Download the new AniBee version and install it with eSign.',
-            style: TextStyle(color: Colors.white70),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text(
-                'Later',
-                style: TextStyle(color: Colors.white70),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text(
-                'Download',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-    if (!mounted) return;
-    if (download == true) {
-      await launchUrl(
-        Uri.parse(update.url),
-        mode: LaunchMode.externalApplication,
-      );
-    } else {
-      await widget.store.skipUpdateVersion(update.tag);
-    }
   }
 
   /// 0.2.55: the small box was tapped. Rebuild the watch page around
