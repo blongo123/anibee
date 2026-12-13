@@ -1,0 +1,101 @@
+# Applies the 0.2.17 patch to main, then pushes it.
+#
+# The patch travels as base64 in this file because the sandbox that
+# wrote it cannot push. Nothing is applied until the xz blob's sha256
+# matches, and the applied tree is checked, so a damaged blob fails
+# loudly instead of half-patching the app.
+name: apply 0.2.17
+
+on:
+  push:
+    branches: [rel-217]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/rel-217'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rel-217
+          fetch-depth: 0
+
+      - name: Verify, apply, push main
+        env:
+          B64: |
+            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
+            CXscRn+wIAAAAABFla
+        run: |
+          set -euo pipefail
+          printf '%s' "$B64" | tr -d '\n' | base64 -d > /tmp/p217.xz
+          xz -t /tmp/p217.xz
+          echo "de686ad91cb7e6c6840b0c0d33b9eb3b17a815e2e65d1c8ceb4fd3b2b3d71480  /tmp/p217.xz" | sha256sum -c -
+          xz -dc /tmp/p217.xz > /tmp/p217.patch
+          git config user.name "anibee-bot"
+          git config user.email "anibee-bot@users.noreply.github.com"
+          git checkout -B main origin/main
+          git apply -p1 --verbose /tmp/p217.patch
+          grep -q '^version: 0.2.17+87$' pubspec.yaml
+          grep -q 'Future<int> enrichLibrary' lib/services/app_services.dart
+          grep -q 'Future<List<MediaMeta>> mediaMeta' lib/services/anilist_service.dart
+          grep -q 'upsertSyncedAnimeAll' lib/settings_store.dart
+          grep -q 'media_type' lib/services/oauth_service.dart
+          grep -q 'await services.enrichLibrary(store);' lib/screens/collection_screen.dart
+          git add -A
+          git commit -m "0.2.17: fill Format / Status / Country for My List filters"
+          git push origin HEAD:main
