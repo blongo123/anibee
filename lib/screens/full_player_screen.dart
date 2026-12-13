@@ -658,18 +658,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
 
     // Landscape + immersive, like YouTube's full screen.
     //
-    // 0.2.29: BACK TO THE PROVEN SETUP. 0.2.28 stopped asking for
-    // landscape, and the full screen then opened in portrait with the
-    // picture as a stripe across the middle of a black screen. The
-    // watch page no longer asks for any shape (0.2.28 removed that), so
-    // only this screen owns the orientation now and nothing fights it.
-    unawaited(
-      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]),
-    );
+    // 0.2.30: the landscape request waits for the fade — see
+    // [_turnLandscape]. Asking inside initState (0.2.29) is a request in
+    // the middle of a route transition, and iOS drops it: the player
+    // stayed upright, a black screen with the picture as a stripe.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _turnLandscape();
 
     // Hand the shared player to the full screen, apply Settings. While a
     // TV has the picture the surface is handed over silent — this screen
@@ -685,6 +679,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // play() with a 900 ms seek "nudge", and a seek into an HLS stream can
     // stall the picture while the sound runs on — the frozen full screen.
     unawaited(widget.trailer.expandToFull(play: !_airplayActive));
+    // 0.2.30: one pause/play once the surface is up — see
+    // [_reprimePicture]. It is the only thing that makes mpv paint on the
+    // new surface on the phone.
+    _reprimePicture();
     // 0.2.22: this call no longer touches a running stream — the player
     // writes the decoder setting just before the next stream opens
     // (see TrailerPlayer.applyHwdec). Re-applying it here was freezing
@@ -720,6 +718,59 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // 0.2.4: real AniSkip data for the first episode (best-effort,
     // silent — no data simply means no Skip button).
     unawaited(_loadSkipTimes(_currentEpisode));
+  }
+
+  /// 0.2.30 — THE PLAYER TURNS THE PHONE, WHEN THE FADE IS DONE.
+  ///
+  /// iOS ignores a rotation asked for while a route is still animating,
+  /// and a window that turns while a video surface is being laid out can
+  /// leave the picture on one frame. So the request waits for the fade
+  /// (~320 ms). If the phone is still upright 450 ms later it is asked
+  /// once more, and once again with a single direction — some devices only
+  /// answer on the second ask, after the view controller has settled.
+  void _turnLandscape() {
+    unawaited(_askLandscape());
+  }
+
+  Future<void> _askLandscape() async {
+    await Future<void>.delayed(const Duration(milliseconds: 320));
+    if (!mounted) return;
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (!mounted) return;
+    if (MediaQuery.of(context).orientation != Orientation.portrait) return;
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+      DeviceOrientation.landscapeRight,
+    ]);
+    if (!mounted) return;
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  /// 0.2.30 — A FRESH FRAME ON THE NEW SURFACE.
+  ///
+  /// This screen's video surface is built after initState, and on iOS mpv
+  /// can hand it the frame it was on and then stop painting: the picture
+  /// sits still while the sound runs on. That is the freeze reported on
+  /// the phone through 0.2.22–0.2.29 (a Hero flight, a keyed widget, a
+  /// seek and a silent hand-over all changed nothing). One pause/play, 450
+  /// ms in, makes mpv rebuild its video output and paint again. Nothing is
+  /// reloaded, the position is kept, and the cost is one blink.
+  void _reprimePicture() {
+    Timer(const Duration(milliseconds: 450), () async {
+      if (!mounted) return;
+      if (!widget.trailer.loaded || widget.trailer.isDisposed) return;
+      if (!_player.state.playing) return;
+      await _player.pause();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted) return;
+      await _player.play();
+    });
   }
 
   /// 0.2.60: "invisible failover". A stream that buffers for 12 s with

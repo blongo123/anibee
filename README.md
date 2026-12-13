@@ -11,6 +11,33 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.30 changed
+
+Two things from the phone: the full screen still opened upright, and the
+picture in it was still frozen (the landscape picture now sits in the
+right place, so 0.2.29's layout work held).
+
+**The player asks for landscape when the fade is done**
+
+0.2.29 asked inside `initState`, which is the middle of the route
+animation. iOS drops that request, so the screen stayed upright. The
+request now runs 320 ms after the player opens, and if the phone is still
+upright 450 ms later it is asked again, then once more with a single
+direction (some devices only answer the second ask).
+
+**The picture gets one pause/play on the new surface**
+
+This is the change aimed at the frozen picture. The full screen's video
+surface is built after `initState`; on iOS mpv can hand it the frame it
+was on and then stop painting — sound goes on, picture does not. 450 ms
+in, the player pauses for 120 ms and plays again, which makes mpv rebuild
+its video output and paint a fresh frame. Nothing reloads, the position
+stays, and the cost is one blink.
+
+If the picture is still frozen after this, the answer is not in the
+hand-over at all — the next step is to see whether the page's own picture
+(behind the player) also stops, which the phone can show in one look.
+
 ## What 0.2.29 changed
 
 **Full screen works the way it did in 0.2.69 (and the way YouTube does)**
