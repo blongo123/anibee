@@ -169,6 +169,21 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   Timer? _stallTimer;
   bool _failoverBusy = false;
   int _failoverTries = 0;
+
+  /// 0.2.26: the "this stream has no sound" check (see [_watchSilence]).
+  /// One try per page — a source that is genuinely silent must not make
+  /// the page hop through every provider.
+  Timer? _silenceTimer;
+  bool _silenceBusy = false;
+
+  /// 0.2.26 — THE PAGE OPENS AS A PAGE.
+  ///
+  /// The full screen is only reachable once the page has been open for
+  /// a moment. The tap that opens an episode (or a tap while the page
+  /// is still sliding in) can no longer expand the picture: the report
+  /// was "click an episode and it goes straight to full screen".
+  bool _fullscreenArmed = false;
+  Timer? _armTimer;
   String _server = 'Miruro';
   bool _endCard = false;
 
@@ -250,6 +265,10 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // in full screen". The page now states its own chrome on entry: tab
     // bar, status bar and portrait, whatever the screen before it did.
     _restorePageChrome();
+    // 0.2.26: the full screen arms 1.5 s in — see [_fullscreenArmed].
+    _armTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) _fullscreenArmed = true;
+    });
     // 0.2.55: expanding the small box reuses the running player.
     if (!widget.alreadyPlaying) unawaited(_openInline(useExisting: true));
   }
@@ -257,8 +276,15 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   /// 0.2.25: the page states its own chrome — tab bar, status bar,
   /// portrait. Called on entry, when the full player closes, and after an
   /// audio switch, so no route can leave this page looking like a player.
+  ///
+  /// 0.2.26: NEVER while the full player is open. That screen asks for
+  /// landscape; this page is still alive underneath, and asking for
+  /// portrait from here made the two fight: iOS turned back to portrait
+  /// (the phone would not go landscape at all) and rebuilt the video
+  /// surface on every turn, which is the frozen picture with the sound
+  /// still playing.
   void _restorePageChrome() {
-    if (!mounted) return;
+    if (!mounted || _fullScreenOpen) return;
     AppChrome.instance.showNav(this);
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     if (isWideScreen(context)) return;
@@ -278,7 +304,9 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   /// portrait whenever the shape changes; tablets keep all of them.
   @override
   void didChangeMetrics() {
-    if (!mounted || isWideScreen(context)) return;
+    // 0.2.26: while the full screen owns the picture it owns the shape
+    // of the window too — see [_restorePageChrome].
+    if (!mounted || _fullScreenOpen || isWideScreen(context)) return;
     unawaited(
       SystemChrome.setPreferredOrientations(<DeviceOrientation>[
         DeviceOrientation.portraitUp,
@@ -371,6 +399,67 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
       _resolving = false;
       _error = null;
     });
+    // 0.2.26: a source can answer with a file that has NO sound at all
+    // (a dub variant whose audio never made it into the file). Two
+    // seconds in, the player knows whether it got an audio track; when
+    // it did not, move to the next provider by itself once and say so.
+    _watchSilence();
+  }
+
+  /// 0.2.26 — "SOME ANIME ARE COMPLETELY MUTED".
+  ///
+  /// The stream can open without any audio track: the phone plays the
+  /// picture and stays silent whatever the volume does, because there is
+  /// nothing to play. The player tries the other tracks first (see
+  /// TrailerPlayer._ensureAudible); if it still has none, this page
+  /// switches to the next provider once, at the same second, and tells
+  /// the viewer which server it is trying.
+  void _watchSilence() {
+    _silenceTimer?.cancel();
+    _silenceTimer = Timer(const Duration(seconds: 4), () async {
+      if (!mounted || _silenceBusy || _fullScreenOpen) return;
+      if (widget.trailer.hasAudioTrack) return;
+      if (!widget.trailer.loaded) return;
+      _silenceBusy = true;
+      final Duration at = widget.trailer.player.state.position;
+      final String next = _nextSourceName();
+      if (next.isEmpty || next == _server) return;
+      TopNotification.show(
+        context,
+        'No sound on $_server — trying $next',
+        neutral: true,
+      );
+      final ResolvedStream? stream = await widget.services.resolveEpisode(
+        anime: widget.anime,
+        episode: _episode.number,
+        subDub: _subDub,
+        store: widget.store,
+        debrid: _debrid,
+        server: next,
+      );
+      if (stream == null || !mounted) return;
+      _server = next;
+      _stream = stream;
+      await widget.trailer.loadStream(
+        stream,
+        muted: false,
+        subtitleLanguage: _storeSubtitleLanguage,
+        startAt: at,
+      );
+      if (!mounted) return;
+      setState(() {});
+    });
+  }
+
+  /// The provider after the current one, in the user's own source order.
+  String _nextSourceName() {
+    final List<String> names = defaultSources()
+        .where((ProviderSource s) => s.enabled)
+        .map((ProviderSource s) => s.name)
+        .toList();
+    if (names.isEmpty) return '';
+    final int index = names.indexOf(_server);
+    return names[(index + 1) % names.length];
   }
 
   /// 0.2.50: the watch page records progress too. Before this only the
@@ -710,6 +799,8 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     _completedSub?.cancel();
     _stallSub?.cancel();
     _stallTimer?.cancel();
+    _silenceTimer?.cancel();
+    _armTimer?.cancel();
     _scroll.dispose();
     // Last save: whatever the user was at when they left.
     // 0.2.67: while a TV has the picture the local player is paused at
@@ -1028,6 +1119,8 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openFullscreen() async {
+    // 0.2.26: never expand while the page is still settling in.
+    if (!_fullscreenArmed) return;
     final ResolvedStream? stream = _stream;
     if (stream == null) {
       TopNotification.show(context, 'Still finding sources…', neutral: true);

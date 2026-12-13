@@ -234,11 +234,11 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
                           active: widget.airPlayActive,
                           onTap: widget.onAirPlay!,
                         ),
-                      _RoundButton(
-                        icon: Icons.fullscreen_rounded,
-                        tooltip: 'Full screen',
-                        onTap: widget.onFullscreen,
-                      ),
+                      // 0.2.26: the full-screen button moved to the bottom
+                      // row, next to the gear. At the top-right it sat on
+                      // the spot most taps land on (the top of the picture,
+                      // right under the status bar), so a tap meant for the
+                      // page opened the full player instead.
                     ],
                   ),
                 ),
@@ -279,6 +279,11 @@ class _InlinePlayerControlsState extends State<InlinePlayerControls> {
                     children: <Widget>[
                       Expanded(child: _SeekBar(player: widget.player)),
                       const SizedBox(width: 2),
+                      _RoundButton(
+                        icon: Icons.fullscreen_rounded,
+                        tooltip: 'Full screen',
+                        onTap: widget.onFullscreen,
+                      ),
                       _RoundButton(
                         icon: Icons.settings_rounded,
                         tooltip: 'Episode settings',

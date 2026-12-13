@@ -207,6 +207,42 @@ class TrailerPlayer extends ChangeNotifier {
   /// Mute / unmute without touching the volume the full player wants.
   Future<void> setMuted(bool muted) => _player.setVolume(muted ? 0 : 100);
 
+  /// 0.2.26: does the loaded media have a real audio track at all? A
+  /// source can answer with a file that carries no sound (a dub variant
+  /// whose audio never made it into the file): the phone then plays the
+  /// picture and stays silent whatever the volume does. The watch page
+  /// asks this a few seconds after a load and moves to the next provider
+  /// when the answer is no.
+  bool get hasAudioTrack {
+    if (!_loaded) return true; // Not loaded yet: do not judge.
+    for (final AudioTrack track in _player.state.tracks.audio) {
+      if (track.id != 'no' && track.id != 'auto') return true;
+    }
+    return false;
+  }
+
+  /// 0.2.26 — "SOME ANIME ARE COMPLETELY MUTED".
+  ///
+  /// A release with 5.1 audio (many dubs) can open silently on a phone:
+  /// the audio output cannot open six channels, so mpv has nothing to
+  /// send to the speaker. Asking mpv for a stereo downmix before the
+  /// stream opens fixes that class of silent episodes. Written once, and
+  /// only while nothing is open (mpv takes it cleanly at that moment).
+  bool _downmixAsked = false;
+
+  Future<void> _preferStereoDownmix() async {
+    if (_downmixAsked) return;
+    final PlatformPlayer? platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty('audio-channels', 'stereo');
+        _downmixAsked = true;
+      } catch (_) {
+        // Default channel layout stays; playback is unaffected.
+      }
+    }
+  }
+
   String? _url;
   bool _inlineActive = true;
   bool _loaded = false;
@@ -473,6 +509,8 @@ class TrailerPlayer extends ChangeNotifier {
       // 0.2.22: the decoder setting is written BEFORE the stream opens —
       // the only moment mpv can take it without rebuilding the output.
       await _applyHwdecNow();
+      // 0.2.26: 5.1 audio on a phone plays as silence — ask for stereo.
+      await _preferStereoDownmix();
       _mediaOpen = true;
       // 0.2.27: open PAUSED (`play: false`). media_kit's open()
       // plays by default — so a stale load would start audio the

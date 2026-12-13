@@ -11,6 +11,34 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.26 changed
+
+**The full screen could not turn, and froze**
+
+- The episode page kept asking iOS for portrait while the full screen was
+  open and asking for landscape. The two requests fought: the phone would
+  not stay in landscape in the player, and every turn rebuilt the video
+  surface — a frozen picture with the sound still playing. The page is now
+  silent about the window shape while the player is up.
+
+**The episode page opened as a player**
+
+- The full-screen button moved from the top-right of the picture (right
+  under the status bar, where most taps land) to the bottom row next to
+  the gear.
+- The full screen arms 1.5 s after the page opens, so the tap that opens
+  an episode — or a tap while the page is still sliding in — can no longer
+  expand the picture.
+
+**Still some episodes with no sound**
+
+- The player now asks mpv for a stereo downmix before a stream opens. A
+  release with 5.1 audio (many dubs) can open silently on a phone: the
+  audio output cannot open six channels.
+- A few seconds after a load, the page checks whether the stream has any
+  audio track at all. If it has none, it moves to the next provider once,
+  at the same second, and says so ("No sound on X — trying Y").
+
 ## What 0.2.25 changed
 
 **Faster, in five places**
