@@ -496,12 +496,29 @@ class MiruroResolver {
     }
   }
 
+  /// 0.2.27 — MUTED SHOWS: is the sound in a separate HLS rendition?
+  ///
+  /// A master can carry its audio as its own stream:
+  /// `#EXT-X-MEDIA:TYPE=AUDIO,...,URI="…/audio/ja/index.m3u8"`.
+  /// The variant playlists behind such a master are VIDEO ONLY.
+  /// Expanding the master gave the player a video-only playlist: the
+  /// picture played and there was no sound at all, whatever the volume
+  /// or the server (Apothecary Diaries S3, 2026-12).
+  static bool masterHasSeparateAudio(String body) => RegExp(
+    r'#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI="[^"]+"',
+  ).hasMatch(body);
+
   /// Parse a master playlist body into variants. Pure — unit-tested.
+  ///
+  /// 0.2.27: a master with a separate audio rendition returns NO
+  /// variants on purpose — the caller then plays the master itself, and
+  /// ffmpeg/mpv open it with the audio rendition included.
   static List<StreamVariant> parseMasterPlaylist(
     String body,
     String masterUrl,
   ) {
     if (!body.contains('#EXT-X-STREAM-INF')) return <StreamVariant>[];
+    if (masterHasSeparateAudio(body)) return <StreamVariant>[];
     final List<StreamVariant> variants = <StreamVariant>[];
     final List<String> lines = body.split('\n');
     for (int i = 0; i < lines.length; i++) {

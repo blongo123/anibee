@@ -97,6 +97,29 @@ void main() {
       expect(variants[2].qualityLabel, '360p');
     });
 
+    test('a master with separate audio returns empty (play the master)', () {
+      // 0.2.27 — Apothecary Diaries S3 was completely muted: its master
+      // (core.justanime.to/api/hls/…) keeps the sound in a separate
+      // AUDIO rendition, and the variants behind it are video only.
+      // Expanding it gave the player a silent picture.
+      const String separate =
+          '#EXTM3U\n'
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",'
+          'DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",CHANNELS="2",'
+          'URI="https://cdn.example.com/audio/ja/index.m3u8"\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aac",NAME="1080p"\n'
+          'https://cdn.example.com/index-f1.m3u8\n';
+      expect(
+        MiruroResolver.parseMasterPlaylist(
+          separate,
+          'https://core.justanime.to/api/hls/x.m3u8',
+        ),
+        isEmpty,
+      );
+      expect(MiruroResolver.masterHasSeparateAudio(separate), isTrue);
+      expect(MiruroResolver.masterHasSeparateAudio(master), isFalse);
+    });
+
     test('non-master body returns empty', () {
       expect(
         MiruroResolver.parseMasterPlaylist(

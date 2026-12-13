@@ -11,6 +11,30 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.27 changed
+
+**"Apothecary Diaries season 3 is completely muted" — found and fixed**
+
+A newer source packs its sound into a SEPARATE audio stream, and the
+video stream behind it carries no sound at all. The app expanded the
+source's master playlist and played the video stream directly, so the
+picture played and the phone stayed silent — at any volume, on any
+server. That is why this one show was muted while season 1 and the other
+shows were fine (they carry the sound inside the video stream).
+
+The app now plays the master playlist itself when the sound is separate:
+mpv reads the audio stream with the video, so the show has sound.
+
+**The picture was small, in a corner, or a thin stripe, and did not
+follow the window**
+
+The video was drawn at the size the player's rendering surface reported,
+not at the size of the picture. When the phone turned, that number went
+stale, so the video drew small in a corner of a black screen (or as a
+thin stripe) and never filled the window again. The picture box now uses
+the video's own width and height, so it always has the right shape and
+fills the screen in portrait and in landscape.
+
 ## What 0.2.26 changed
 
 **The full screen could not turn, and froze**

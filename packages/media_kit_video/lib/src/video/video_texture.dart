@@ -417,16 +417,46 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
                                     if (id != null &&
                                         rect != null &&
                                         hasFrame) {
+                                      // 0.2.27: the picture box is the
+                                      // VIDEO's own size, never the native
+                                      // rect. The rect is the size of the
+                                      // render surface and goes stale when
+                                      // the window turns: the screen went
+                                      // black with the picture small in a
+                                      // corner, or as a thin stripe, and it
+                                      // did not follow the phone any more
+                                      // (the "frozen full screen" report).
+                                      // The picture's width & height come
+                                      // from the stream, so the box below is
+                                      // always the right shape and the
+                                      // FittedBox always fills the screen.
+                                      final int? vw = _width;
+                                      final int? vh = _height;
+                                      final bool haveVideo =
+                                          vw != null &&
+                                          vh != null &&
+                                          vw > 0 &&
+                                          vh > 0;
+                                      final double baseW = haveVideo
+                                          ? vw.toDouble()
+                                          : (rect.width > 1
+                                                ? rect.width
+                                                : 16.0);
+                                      final double baseH = haveVideo
+                                          ? vh.toDouble()
+                                          : (rect.height > 1
+                                                ? rect.height
+                                                : 9.0);
                                       return SizedBox(
                                         // Apply aspect ratio if provided.
                                         width:
                                             videoViewParameters.aspectRatio ==
                                                     null
-                                                ? rect.width
-                                                : rect.height *
+                                                ? baseW
+                                                : baseH *
                                                     videoViewParameters
                                                         .aspectRatio!,
-                                        height: rect.height,
+                                        height: baseH,
                                         child: Stack(
                                           children: [
                                             const SizedBox(),
