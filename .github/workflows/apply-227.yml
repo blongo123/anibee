@@ -1,0 +1,43 @@
+name: apply-227
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          B64: |
+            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
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, os
+          b64 = os.environ['B64']
+          raw = base64.b64decode(''.join(b64.split()))
+          d = hashlib.sha256(raw).hexdigest()
+          print('sha', d, 'bytes', len(raw))
+          assert d == 'c99d0312503e59fbc8569793699173f563746a35bd807a58fd4ed1bf2990a6d0'
+          open('/tmp/p.xz', 'wb').write(raw)
+          PY
+          xz -d /tmp/p.xz
+          git fetch origin main
+          git reset -q --hard FETCH_HEAD
+          if grep -q "0.2.27" pubspec.yaml; then echo already-applied; exit 0; fi
+          git apply -p1 /tmp/p
+          grep -q "0.2.27+97" pubspec.yaml
+          grep -q "masterHasSeparateAudio" lib/services/miruro_resolver.dart
+          grep -q "baseH" packages/media_kit_video/lib/src/video/video_texture.dart
+          grep -q "a master with separate audio" test/miruro_resolver_test.dart
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.27: separate-audio HLS keeps its sound, and the picture fills the screen at any rotation"
+          git push origin HEAD:main
