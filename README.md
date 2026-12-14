@@ -11,6 +11,31 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.32 changed
+
+The picture stopped but the sound kept playing when an episode was opened.
+The cause was found by comparing the code with the official public AniBee
+repo (Toji's build, 2.5.0), which plays online episodes without this freeze.
+
+**The app no longer seeks before the stream is ready.** Opening an episode
+sought to the saved resume spot in the same breath as `open()`. A seek into
+an HLS stream before mpv has loaded the playlist is the classic "picture
+stops, sound keeps playing" (this app's own 0.2.29 note). The official app
+never does it: it plays first and seeks later, only once the player reports
+a real duration. This build does the same — the resume spot is remembered
+and applied when mpv reports a duration (or playback is clearly running),
+never within 20 s of the end, then verified once that it stuck.
+
+**mpv gets a real stream buffer.** The official build plays with
+`cache=yes` and `cache-pause=yes` (its own note: without them a gap
+"freezes video while audio runs on"). This app never set them. They are
+now written once before the first stream opens: 90 s readahead, a 96 MiB
+cache, and a gap now pauses to buffer instead of leaving one frame on
+screen with the sound running on.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.31 changed
 
 The picture is not moved any more — it grows.

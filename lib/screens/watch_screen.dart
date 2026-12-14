@@ -201,6 +201,10 @@ class _WatchScreenState extends State<WatchScreen>
   bool _failoverBusy = false;
   int _failoverTries = 0;
 
+  /// 0.2.32: the running first-frame guard — a newer load (or leaving
+  /// the page) cancels the older one. See [_guardPictureStart].
+  int _pictureGuard = 0;
+
   /// 0.2.26: the "this stream has no sound" check (see [_watchSilence]).
   /// One try per page — a source that is genuinely silent must not make
   /// the page hop through every provider.
@@ -396,6 +400,9 @@ class _WatchScreenState extends State<WatchScreen>
     if (AirPlayService.onTv.value) {
       unawaited(widget.trailer.player.pause());
     }
+    // 0.2.32: the sound is playing but the picture never appeared — the
+    // reported freeze. Watch the first frame and recover by itself.
+    _guardPictureStart(stream, resumeFrom);
     // 0.2.65: now that the caption track is picked, register it too —
     // the TV shows the same captions the phone does.
     if (mounted) unawaited(_prepareAirPlay(stream));
@@ -419,6 +426,61 @@ class _WatchScreenState extends State<WatchScreen>
   /// TrailerPlayer._ensureAudible); if it still has none, this page
   /// switches to the next provider once, at the same second, and tells
   /// the viewer which server it is trying.
+  /// 0.2.32 — THE PICTURE NEVER ARRIVES.
+  ///
+  /// The sound played but no picture ever did, and nothing recovered it:
+  /// the failover below waits for `buffering`, and a dead video output
+  /// never reports buffering. Six seconds in, if the player is playing and
+  /// the video track still has not reached the surface, mpv gets one
+  /// pause/play — that rebuilds the video output and paints a fresh frame
+  /// (0.2.30's proven trick). If that does not work, the same episode is
+  /// opened again at the same second with the software decoder, because a
+  /// hardware decoder that never delivers a frame is the other known
+  /// cause. Both steps are silent and both do nothing on a healthy stream.
+  void _guardPictureStart(ResolvedStream stream, Duration at) {
+    final int guard = ++_pictureGuard;
+    unawaited(_runPictureGuard(guard, stream, at));
+  }
+
+  Future<void> _runPictureGuard(
+    int guard,
+    ResolvedStream stream,
+    Duration at,
+  ) async {
+    final Player player = widget.trailer.player;
+    bool painted = await _firstFrameWithin(const Duration(seconds: 6));
+    if (painted || !mounted || guard != _pictureGuard) return;
+    if (!player.state.playing || player.state.buffering) return;
+    await player.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    if (!mounted || guard != _pictureGuard) return;
+    await player.play();
+    painted = await _firstFrameWithin(const Duration(seconds: 4));
+    if (painted || !mounted || guard != _pictureGuard) return;
+    // Software decoder, same episode, same second. applyHwdec stores the
+    // choice; the reload below writes it before the stream opens.
+    await widget.trailer.applyHwdec(false);
+    if (!mounted || guard != _pictureGuard) return;
+    final Duration now = player.state.position;
+    await widget.trailer.loadStream(
+      stream,
+      subtitleLanguage: _storeSubtitleLanguage,
+      startAt: now > const Duration(seconds: 5) ? now : at,
+    );
+  }
+
+  /// True when the video track reached the surface inside [timeout].
+  Future<bool> _firstFrameWithin(Duration timeout) async {
+    try {
+      await widget.trailer.controller.waitUntilFirstFrameRendered.timeout(
+        timeout,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void _watchSilence() {
     _silenceTimer?.cancel();
     _silenceTimer = Timer(const Duration(seconds: 4), () async {

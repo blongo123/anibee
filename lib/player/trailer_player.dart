@@ -140,7 +140,14 @@ class TrailerPlayer extends ChangeNotifier {
     });
     _positionSub = _player.stream.position.listen((Duration position) {
       if (position > Duration.zero) _maybeClearLoadError();
+      _applyPendingStartWhenReady();
       _verifyStartPosition(position);
+    });
+    // 0.2.32: the resume spot is applied when the demuxer knows the
+    // duration — the duration can arrive before the first position tick,
+    // and this is the signal the official AniBee build waits for.
+    _durationSub = _player.stream.duration.listen((Duration duration) {
+      if (duration > Duration.zero) _applyPendingStartWhenReady();
     });
   }
 
@@ -149,6 +156,7 @@ class TrailerPlayer extends ChangeNotifier {
   late final StreamSubscription<dynamic> _errorSub;
   late final StreamSubscription<bool> _playingSub;
   late final StreamSubscription<Duration> _positionSub;
+  late final StreamSubscription<Duration> _durationSub;
 
   /// Grace window before a non-fatal mpv error becomes the
   /// visible "Couldn't load episode" state. A stream that is
@@ -271,6 +279,11 @@ class TrailerPlayer extends ChangeNotifier {
   Duration? _pendingStartAt;
   DateTime? _pendingStartClock;
   bool _pendingStartRetried = false;
+
+  /// 0.2.32: the pending target has been sent to mpv (see
+  /// [_applyPendingStartWhenReady]). Until this is true the target is
+  /// only remembered — never sought.
+  bool _pendingStartApplied = false;
 
   /// Subtitle tracks of the loaded stream (incl. externally fetched
   /// ones added via [addExternalSubtitle]) — the player sheet merges
@@ -400,6 +413,38 @@ class TrailerPlayer extends ChangeNotifier {
     _pendingStartAt = null;
     _pendingStartClock = null;
     _pendingStartRetried = false;
+    _pendingStartApplied = false;
+  }
+
+  /// 0.2.32 — THE START-FREEZE FIX.
+  ///
+  /// [loadStream] used to seek to `startAt` in the same breath as
+  /// `open()`. A seek into an HLS stream before mpv has loaded the
+  /// playlist is the classic "picture stops, sound keeps playing":
+  /// the audio clock starts at once and the video output never gets its
+  /// first frame (this app's own note in the 0.2.29 README, and the
+  /// reason the official AniBee app never seeks there). The official
+  /// build plays first and seeks only once the player reports a real
+  /// duration; this is the same rule. A resume spot is never applied
+  /// within 20 s of the end either — nothing to resume there.
+  void _applyPendingStartWhenReady() {
+    final Duration? target = _pendingStartAt;
+    if (target == null || _pendingStartApplied) return;
+    final Duration position = _player.state.position;
+    final Duration duration = _player.state.duration;
+    if (duration > Duration.zero &&
+        target >= duration - const Duration(seconds: 20)) {
+      _clearPendingStart();
+      return;
+    }
+    final bool ready =
+        duration >= const Duration(seconds: 20) ||
+        position >= const Duration(seconds: 3);
+    if (!ready) return;
+    _pendingStartApplied = true;
+    _pendingStartClock = DateTime.now();
+    _pendingStartRetried = false;
+    unawaited(_seekQuietly(target));
   }
 
   /// A rejected seek only costs the resume spot — never a playback
@@ -438,6 +483,41 @@ class TrailerPlayer extends ChangeNotifier {
     _hwdecWanted = enabled;
     if (_mediaOpen) return;
     await _applyHwdecNow();
+  }
+
+  /// 0.2.32 — mpv's stream buffer, the other half of the start-freeze fix.
+  ///
+  /// The official AniBee build plays its episodes with a real demuxer
+  /// cache and `cache-pause` on (its own note: without them a gap
+  /// "freezes video while audio runs on"). This app never set them, so a
+  /// slow CDN segment could starve the picture while the sound kept
+  /// going. Written once, before the first stream opens — the same place
+  /// `hwdec` is written — and only for a network stream.
+  bool _cacheApplied = false;
+
+  Future<void> _applyStreamCache() async {
+    if (_cacheApplied) return;
+    final PlatformPlayer? platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    for (final (String, String) prop in <(String, String)>[
+      ('cache', 'yes'),
+      // A gap pauses the picture (buffering) instead of leaving one frame
+      // on screen with the sound running on.
+      ('cache-pause', 'yes'),
+      ('cache-pause-wait', '5'),
+      ('cache-secs', '90'),
+      ('demuxer-readahead-secs', '90'),
+      ('demuxer-max-bytes', '${96 * 1024 * 1024}'),
+      ('demuxer-max-back-bytes', '${32 * 1024 * 1024}'),
+      ('demuxer-seekable-cache', 'yes'),
+    ]) {
+      try {
+        await platform.setProperty(prop.$1, prop.$2);
+      } catch (_) {
+        // A rejected property only costs that setting.
+      }
+    }
+    _cacheApplied = true;
   }
 
   Future<void> _applyHwdecNow() async {
@@ -511,6 +591,9 @@ class TrailerPlayer extends ChangeNotifier {
       await _applyHwdecNow();
       // 0.2.26: 5.1 audio on a phone plays as silence — ask for stereo.
       await _preferStereoDownmix();
+      // 0.2.32: a real demuxer cache, so a slow segment buffers instead
+      // of freezing the picture (see _applyStreamCache).
+      if (stream.url.startsWith('http')) await _applyStreamCache();
       _mediaOpen = true;
       // 0.2.27: open PAUSED (`play: false`). media_kit's open()
       // plays by default — so a stale load would start audio the
@@ -539,19 +622,22 @@ class TrailerPlayer extends ChangeNotifier {
       // watch page and Continue Watching used to start at 00:00 because
       // only the full player had resume logic.
       if (startAt > Duration.zero) {
-        // 0.2.67: remember the target — a seek this early is sometimes
-        // dropped by mpv (see _verifyStartPosition).
+        // 0.2.32: only REMEMBER the resume spot here. Seeking now, while
+        // the HLS playlist is still loading, stalls the picture and
+        // leaves the sound running (see _applyPendingStartWhenReady).
         _pendingStartAt = startAt;
-        _pendingStartClock = DateTime.now();
+        _pendingStartClock = null;
         _pendingStartRetried = false;
-        await _player.seek(startAt);
-        if (generation != _loadGeneration) return;
+        _pendingStartApplied = false;
       } else {
         _clearPendingStart();
       }
       await _player.play();
       _loaded = true;
       _loadError = null;
+      // The stream may already report a duration (a local file) — the
+      // resume spot must still land.
+      _applyPendingStartWhenReady();
       // 0.2.25: an episode with no audio track picked played silently.
       await _ensureAudible();
       if (_streamSubtitles.isNotEmpty) {
@@ -769,6 +855,7 @@ class TrailerPlayer extends ChangeNotifier {
     _errorSub.cancel();
     _playingSub.cancel();
     _positionSub.cancel();
+    _durationSub.cancel();
     _player.dispose();
     super.dispose();
   }
