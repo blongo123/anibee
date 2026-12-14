@@ -1,0 +1,31 @@
+name: apply-231
+# Temporary workflow: applies the 0.2.31 patch to main (one picture layer).
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat .github/p231a.txt .github/p231b.txt | tr -d ' \n' | base64 -d | gunzip > /tmp/p
+          echo "8b1246dd83527ebfa9162d77c47901b0987e34c6d6f21f35e0a85ccac49d6cae  /tmp/p" | sha256sum -c
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p
+          grep -q "0.2.31+101" pubspec.yaml
+          grep -q "_buildPictureLayer" lib/screens/watch_screen.dart
+          grep -q "pictureInPage: true" lib/screens/watch_screen.dart
+          grep -q "super.opaque = true" lib/widgets/page_route.dart
+          grep -q "What 0.2.31 changed" README.md
+          git rm -f .github/p231a.txt .github/p231b.txt
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.31: one picture layer, full screen grows the same picture"
+          git push origin HEAD:main
