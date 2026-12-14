@@ -11,7 +11,7 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
-## What 0.2.34 changed
+## What 0.2.70 changed
 
 Turning the phone now picks the view.
 

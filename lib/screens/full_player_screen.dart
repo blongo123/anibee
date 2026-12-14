@@ -681,7 +681,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // the middle of a route transition, and iOS drops it: the player
     // stayed upright, a black screen with the picture as a stripe.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    // 0.2.34 — THE PHONE DECIDES THE SHAPE WHEN THIS IS THE PAGE'S
+    // 0.2.70 — THE PHONE DECIDES THE SHAPE WHEN THIS IS THE PAGE'S
     // PICTURE.
     //
     // Opened from the episode page, the player follows the device: the
@@ -953,7 +953,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     }
     // 0.2.29: this screen turned the phone, so it turns it back upright on
     // the way out (what 0.2.11–0.2.27 did, and what YouTube does).
-    // 0.2.34: not when it opened as the page's picture — the page owns
+    // 0.2.70: not when it opened as the page's picture — the page owns
     // the window shape there, and it hands the choice back to the device.
     if (!widget.pictureInPage) {
       unawaited(
