@@ -11,6 +11,35 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.33 changed
+
+The 0.2.32 changes did not fix the freeze. This build removes the two
+things this app does around playback that the public AniBee repo (Toji's
+build) does not do at all. Both are in the path that runs when an episode
+opens.
+
+**No second media player on the same stream.** The AirPlay helper built an
+`AVPlayer` for the episode in `prepare()` and set/activated the app's audio
+session — and the watch page calls `prepare()` for every episode it opens,
+not only when a TV is used. So the phone ran two media stacks on one HLS
+stream while mpv played it: the AVPlayer fetched the playlist, seeked to the
+resume spot and held a video layer of its own. mpv's sound kept going from
+its own decoder while its picture stopped. `prepare()` now only remembers
+the stream; the player is built when a TV is really used (`showPicker()` and
+`startHandOff()` build it themselves, so the TV button and the route picker
+still work).
+
+**The decoder is `videotoolbox-copy`, not `auto`.** On iOS the zero-copy
+VideoToolbox path is the fragile one: a decoder that never delivers a frame
+leaves the sound running and the picture on one frame. The copy path is what
+this app's own PiP player and the Zeus builds use, and it is the value
+media_kit recommends for iOS. Settings → Player still switches hardware
+decoding off (then mpv decodes in software), and the picture guard still
+falls back to software by itself.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.32 changed
 
 The picture stopped but the sound kept playing when an episode was opened.

@@ -232,15 +232,20 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       audioLanguage: args["audioLanguage"] as? String,
       audioLabel: args["audioLabel"] as? String ?? ""
     )
-    // A playback session that allows AirPlay, so the system route
-    // picker actually offers TVs while the episode is playing.
-    configureAudioSession()
-    // 0.2.8: build the hand-off player NOW, paused and muted, so a TV
-    // picked from the system's Now Playing card has a player that was
-    // already there when the route changed. Rebuilt only when the
-    // stream above really changed.
+    // 0.2.33 — THE FROZEN PICTURE.
+    //
+    // This used to build an AVPlayer on the SAME HLS stream here, plus set
+    // and activate the app's audio session, on every episode the app opens
+    // (the watch page prepares AirPlay for the whole episode, not only when
+    // a TV is used). The phone then ran two media stacks on one stream while
+    // mpv played it: the AVPlayer fetched the playlist, sought to the resume
+    // spot and held a video layer, and the audio session was taken over.
+    // mpv's audio kept going from its own decoder while its picture stopped —
+    // the exact report. The official AniBee app has no such helper.
+    //
+    // The player is built when a TV is really used: `showPicker()` and
+    // `startHandOff()` call `ensureVideoPlayer()` themselves.
     handOffRetried = false
-    _ = ensureVideoPlayer()
     // A TV is already selected (Control Center, the in-app picker, or
     // the next episode): hand the new stream over right away.
     if isAirPlayRouteActive() {
@@ -1030,8 +1035,9 @@ public class AnibeeAirplayPlugin: NSObject, FlutterPlugin {
       result(false)
       return
     }
-    // The stream's player must exist before a TV is picked, so the
-    // route change has something to hand the picture to. (On iOS the
+    // The stream's player is built HERE (0.2.33) — `prepare()` no longer
+    // builds one, see its note. The route change needs a player to hand
+    // the picture to. (On iOS the
     // picker cannot be bound to a player — `AVRoutePickerView.player`
     // is macOS-only; `allowsExternalPlayback` does the hand-off.)
     guard let player = ensureVideoPlayer() else {

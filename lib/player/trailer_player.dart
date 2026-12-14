@@ -526,7 +526,16 @@ class TrailerPlayer extends ChangeNotifier {
     final PlatformPlayer? platform = _player.platform;
     if (platform is NativePlayer) {
       try {
-        await platform.setProperty('hwdec', wanted ? 'auto' : 'no');
+        // 0.2.33: `videotoolbox-copy`, not `auto`. On iOS the zero-copy
+        // VideoToolbox path (`auto`) is the fragile one: a decoder that
+        // never delivers a frame leaves the sound playing and the picture
+        // on one frame. This app's own PiP player and the Zeus builds use
+        // the copy path for the same reason. Software decoding stays
+        // available as `no` (Settings and the picture guard).
+        await platform.setProperty(
+          'hwdec',
+          wanted ? 'videotoolbox-copy' : 'no',
+        );
         _hwdecApplied = wanted;
       } catch (_) {
         // Playback continues with the default decoder.
