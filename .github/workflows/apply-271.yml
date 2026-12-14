@@ -1,0 +1,50 @@
+name: apply-271
+# Temporary workflow: applies the 0.2.71 patch to main and removes itself.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat tools/p271-1.b64 tools/p271-2.b64 tools/p271-3.b64 tools/p271-4.b64 | tr -d ' \n' | base64 -d | gunzip > /tmp/p
+          sha256sum /tmp/p | grep -q c6c15750b2e8c60e15b0090373ce0058264b65044406097183146bc5d32aadbb
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p
+          grep -q "0.2.71+106" pubspec.yaml
+          grep -q "What 0.2.71 changed" README.md
+          grep -q "home_feed.json" pubspec.yaml
+          curl -fsSL --max-time 40 https://api.animetsu.site/api/home -o /tmp/home.json
+          python3 - <<'PY'
+          import json
+          keep = ('anilist_id','mal_id','title','cover_image','banner_image','format','status','episodes','seasonYear','averageScore','genres','nextAiringEpisode')
+          src = json.load(open('/tmp/home.json'))
+          out = {}
+          for row, items in src.items():
+              if not isinstance(items, list):
+                  continue
+              rows = []
+              for it in items:
+                  if not isinstance(it, dict):
+                      continue
+                  t = {k: it[k] for k in keep if k in it}
+                  if isinstance(t.get('cover_image'), dict):
+                      t['cover_image'] = {k: v for k, v in t['cover_image'].items() if k in ('extraLarge','large')}
+                  rows.append(t)
+              out[row] = rows
+          json.dump(out, open('assets/home_feed.json','w'), separators=(',',':'), ensure_ascii=False)
+          PY
+          python3 -c "import json;d=json.load(open('assets/home_feed.json'));assert len(d['trending'])>5 and len(d['movies'])>5, d.keys()"
+          git rm -f .github/workflows/apply-271.yml tools/p271-1.b64 tools/p271-2.b64 tools/p271-3.b64 tools/p271-4.b64
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.71: random anime previews, and Home paints at once"
+          git push origin HEAD:main
