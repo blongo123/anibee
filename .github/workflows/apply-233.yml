@@ -1,0 +1,60 @@
+name: apply-233
+# Temporary workflow: applies the 0.2.33 patch to main and removes itself.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat > /tmp/p.b64 <<'B64'
+          H4sICNtbIGsCA3JhdzIzMy5wYXRjaACtWNtuG8kRfc58RcH7INIkR7xIlEVjYXMdBQ5gW4Sk1QIbJOKQ0xR7NZyeTPeQ0i4W2Kd8QJBvyIf5S3Kqu2c4pGTH
+          zsYPFtnsrqmuOnXq1MRysaBOQZ2cTH/QP7w4G//x/Vm4imndHwy2X4NOp7O34w/9bn/Y6fU7vSPqd0eDo9HxUXjSH/b6w9OTY2p18S9otVp7lnaO9Ua9/uj4
+          NBwcdYeD/ouTgT/2+jV1er32kFr4f3BMr18HdC1yLVVKabGa4SPdKioyUqkgbURGkaGIjFyJNs0eKBd/L4Q2I+qG/fC4bf8M6eNv/w7sx9M2maVI8XkQdnkZ
+          n06r1V7YDbttitKYtMITwoCC1jff0A9LPISPDwY0X0bprYiDVtC6Wgq32vermmIZU6oMLeQ9m6RFLsTPIqSrpdQ0K2QSw8OVWmMr/2w2KmiZpUxv+Tu2RFlG
+          scKvUa4KuJEl0cMsmt/hV7jAR7Jilsg5jVP5nRAwlilqXKmf5IEOWvYBTWeAvYiVjU6ShPSdMksYFSRTZybCd2s0L1JNG75+lJLIpFaxCFoqE6kO+ZbPn39Q
+          pMVcwZ2ViGVknRI54mMt6WjFmchFtAqfPycOyljmE+yhpUgybGS34EYatKbj64k9PKWFyu1x/0T2a5rhOvCx0Zy6HAhzGM2NXEdGxHYzwnOA2BSxRNy00BYX
+          H3/7l93OGzaRmS9xuVtBc9xb79jkR4q1yB+2DzVkL9oOWhwvlSYPPhR0dU3IR6FFHNKlcjFbMuhyhAl587HQBtnRHAv+7e27S/hlYwE7MhG0ytYuXjEeNrJm
+          yhjQQsBZfzPek0ht2ri1uONF+8yglQtdcIAzZewtEdMY7q1lLBT5RCxgGz5s0pCfhwhpC547kRlUC9AFHKpV0PK7KEY2Yxx0LvJqJuemyDmPKsv4yvW4pWrj
+          QgPoCluDDNoy6S8r/2HRo9zsRhHbEhznYFJjqpdqM5HzO5H7RAMXCGNu3uLz+WLBq65UpIX8SosEBdPmmuRHweasMEalVdZRK0bwHWCT4y+ThDYqv2t6ADMm
+          yzvDnakNnlEqman7zlxlD9O2rZdpVBg1ZRSfpyTPL63xn0Wu7Kagdc3nrtw5V0FS+zKPbjmUwMAIty6fZesrZchhKZFrZq+IN6+Q2EREJQ24dKEQU85Veasy
+          Jx5b9lho64u9qZ6/wUMsiWhfHpzhiZyUKSnN/SgKT0EW1o7mEGF/hXWUFPDKovrmDus5LrFaiRTbuXAQDhSCMMaS1cd//JM8il249UYymDUtozzeADhBy0aB
+          L6TQahqWYLkaXHA0F7xWC8N7m+1Hl74tYMfZDloLW8qOB1V1iuke2BXJwqb5+9SA+IEwBoav1aXANuaHVJGc2CW+yiSK+drROpJJNEs8KUrAWqRrmasU1zZs
+          lHbIv1+RPwU2D3tVw7Cs5dOWHyeBY7BHsCAqbakHtRbEe704kbNDl7xDk8NFkd+4r2GMKnFt9fN7tl378/s+0cpPTvuD06Phfiv/Clvb/t4b9odHpye1/n7c
+          H7bxnf/0hrbD87+FTKOEMWWAtpXD1isOn/1O31L5rHLppTsnga1qF5L6IULDEO58k35xm4gMWP+XoOO/UbSJpKmsh+g0kxzpyM1D42C5AUQP2khRynB6RQdM
+          Cwc0ooNUHTRfBq3SyuGhVwWj/8opn2CUmqXH5NJwZ5tfwDI7lp5mHHpEOCU292pvx9Y++Xwly+zYMjvUVQoAqx/QITT0Fjqtr+2KPNAZHvSOmW3ZooamqZpS
+          o+KlJ2mE28AXJH67iagEQX1ti4dHuS7BUdvffBlUJ2+stXGWJRIGvvWWqg2/QquwbGnc1ABrrzop5R/UFy4IZUvg2aW9YiwWUYFO62HwmEYyHIQQ0odRKmdC
+          3EQy52QdSqUP3ySRhn46HNufxu6XSVLcyjQElS88y/wuE1sS+l1mnuSo4fHp6WB4ctTd56j/36O2FNY/HnS7R/URBZdq9zDq8N9+t+IwctL0HZpEASdQpPmt
+          /suzncVnfwVsX9GlyQHY9t65mUj2DmFl5wS9ekXPnrljTcdnwMl4OyiUqthqD/RNtdGlHq8UlH5Ao1w52VTZcPKJILgLq9bQtZk9rq6114k7al2X7BE6AwDo
+          Qt6i5Mbs96VzorH1kHnyxcjrOraEThp3WBl4Avlw/kMbxGA1IlfxCr7F1mNWkbtexlbP1q4CPvoAkTrxhDZn7bCMmPq8dRsN9NzKTpSAcuIHtgGasN15qyR9
+          mw/pQjg1ux0MWJOXNrzQj2aY50qNWx51RFA1CCtCrt6e0Z8uzn88+0CTP7+5+v7irNpWbbcMa4MApeOiBdVQjQx+5rocvz/jYaN0gS+B6CXgXjBaZYzjWA5Q
+          +/NTCZQ229ydivxONxpVxhp785UfECp0VYS+WaqkQoprglX8tq7VBqymU7VOslmd+LkZqz5eVeb+hzFLFbdL48csclNWZe4z09ZWqu6E0Qo6E93BeaAhD+ue
+          VSHfG8joi+cxhk9l0dbhPfJqp//cuOihlORcQkL5NwOcQC4BKF9dIGduFn8KcF8+vEHmPDG8eUOPZjgewGkKCOEiVty4fPBP26kudFS2dMcuBEjOtkhIfu0r
+          7QZfn7ASUEV+ztGypGFYzLlTN96ga+YqoTeQ85w5jpxMOxwax3YAfx7U5Ukq7k0J3ebIuuXXNyXwOL2USwYPxMRDWMlQqX0lXDCJjLnuMD6jo9uXWt1Bt/2C
+          Wvh73D6tdQxGXmIa9r7N7SKyn7pvv1Z8c1XN3Ae6zNmq0HD4HpCmmUAFiipvjilLzq+M1BnOAkSrlbCvoLgWlvsCyqiQGlvtugObfV8q/Lw9uzijhmO+pqW+
+          3dcJlCg8Pa+Meb2I6ravP2wFgDb8tLvjcSpEXOd15/JObXzKddptdPMoZWqaYY60atiorVnr8vjaJtKh/VqKTeh+nVaWcOFVND+/7DC/vYTUt+327B5gwzBT
+          irepeyFXb3qhz7SbchNhygc/iXQSwAZw9EjgFTOdiXn4EK0Sr35qKzX5VVv9uonvkydr72+PTl8Me736+1ue7vg/BnkKdQ9JYxVXAKLT81xmBoQ5omeRYyoO
+          NqgJ+h/sxcnC+soSWEjvZV5gWEpkarEMbnsHqHcytUHHi0MIIfs+VC9vjLISPBUHQWft3hiP/NiOousHrd3FAVciz/G1iX/ESdHx3Yj+Ngh7g/A4+A8QyJKw
+          JhcAAA==
+          B64
+          tr -d ' \n' < /tmp/p.b64 | base64 -d | gunzip > /tmp/p
+          echo "8b624356aa5763299300fbd1f60d799fbf22c8fba641533c13e6d106e6decdba  /tmp/p" | sha256sum -c
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p
+          grep -q "0.2.33+103" pubspec.yaml
+          grep -q "videotoolbox-copy" lib/player/trailer_player.dart
+          grep -q "0.2.33 — THE FROZEN PICTURE" packages/anibee_airplay/ios/Classes/AnibeeAirplayPlugin.swift
+          grep -q "What 0.2.33 changed" README.md
+          git rm -f .github/workflows/apply-233.yml
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.33: no second player on the stream, copy decoder"
+          git push origin HEAD:main
