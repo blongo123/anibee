@@ -30,8 +30,9 @@ import '../widgets/top_notification.dart';
 /// AIRING / year" labels, Watch Now + "+") -> page dots -> Continue
 /// Watching -> Trending Now / Popular This Season / Top Rated /
 /// Top Upcoming rows, each straight from animetsu's own feed with a
-/// "see all" arrow -> For You -> Airing Soon -> Movies -> today's
-/// releases. Offline every row falls back to the bundled catalogue.
+/// "see all" arrow -> For You -> Airing Soon -> Movies -> random
+/// previews. Offline every row falls back to the snapshot kept inside
+/// the app, so Home paints at once.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -1122,9 +1123,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   () => Future<List<Anime>>.value(_rowUpcoming),
                 ),
               ),
-              // RECENT RELEASES (0.2.39): today's episodes only, as an
-              // inline auto-playing feed — scroll to a card and it
+              // RANDOM ANIME (0.2.71): random titles of any format, as
+              // an inline auto-playing feed — scroll to a card and it
               // starts by itself (muted, subbed, never fullscreen).
+              // Different every time AniBee opens.
               RecentReleasesSection(
                 store: widget.store,
                 anilist: widget.anilist,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -634,6 +635,63 @@ class AniListService {
         .map((dynamic e) => animeFromMedia(e as Map<String, dynamic>))
         .whereType<Anime>()
         .toList();
+  }
+
+  /// 0.2.71 — a random help of titles for the Home preview feed.
+  ///
+  /// The bottom of Home used to show only the episodes that came out
+  /// today, and on a quiet day that was four cards with nothing more
+  /// to load. This asks AniList for a RANDOM page of any format (TV,
+  /// movie, OVA, ONA, special), at a random sort order, so every open
+  /// of the app (and every "more" tap) brings different titles.
+  ///
+  /// [exclude] holds the AniList ids already on screen, so one visit
+  /// never shows the same title twice. Best-effort: empty on failure.
+  Future<List<Anime>> fetchRandomBatch({
+    int limit = 30,
+    Set<int> exclude = const <int>{},
+    math.Random? random,
+  }) async {
+    final math.Random rng = random ?? math.Random();
+    const List<String> sorts = <String>[
+      'POPULARITY_DESC',
+      'TRENDING_DESC',
+      'SCORE_DESC',
+      'FAVOURITES_DESC',
+    ];
+    const String q =
+        r'query($p:Int,$n:Int,$sort:[MediaSort]){Page(page:$p,perPage:$n)'
+        r'{media(type:ANIME,isAdult:false,sort:$sort,'
+        r'format_in:[TV,MOVIE,OVA,ONA,SPECIAL])'
+        r'{id idMal title{romaji english}coverImage{large extraLarge}'
+        r' bannerImage format status episodes seasonYear averageScore'
+        r' genres description nextAiringEpisode{episode airingAt}}}}';
+    // Deep pages of a popularity list are still real, well-known shows;
+    // three attempts because a very deep page can come back empty.
+    for (int attempt = 0; attempt < 3; attempt++) {
+      final String sort = sorts[rng.nextInt(sorts.length)];
+      final int page = 1 + rng.nextInt(40);
+      final Map<String, dynamic>? data = await _postSafe(q, <String, Object?>{
+        'p': page,
+        'n': limit,
+        'sort': <String>[sort],
+      });
+      final List<dynamic> media =
+          (data?['Page'] as Map<String, dynamic>?)?['media']
+                  as List<dynamic>? ??
+              <dynamic>[];
+      final List<Anime> out = <Anime>[];
+      for (final dynamic entry in media) {
+        if (entry is! Map<String, dynamic>) continue;
+        final Anime? anime = animeFromMedia(entry);
+        if (anime == null) continue;
+        final int? id = anime.anilistId;
+        if (id == null || exclude.contains(id)) continue;
+        out.add(anime);
+      }
+      if (out.isNotEmpty) return out;
+    }
+    return const <Anime>[];
   }
 
   /// Per-episode thumbnails for one AniList id (0.2.9): the

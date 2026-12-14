@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart' show Color;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart' show DateFormat;
 
@@ -285,9 +286,35 @@ class AnimetsuService {
     }
     final JsonDiskCache? disk = await _ensureDisk();
     final dynamic saved = disk?.data('/api/home');
-    if (saved == null) return null;
-    final AnimetsuHome home = _homeFrom(saved);
-    return home.isEmpty ? null : home;
+    if (saved != null) {
+      final AnimetsuHome home = _homeFrom(saved);
+      if (!home.isEmpty) return home;
+    }
+    // 0.2.71 — the speed fix. On a fresh install there is nothing on
+    // disk yet, so Home used to sit on a spinner until the feed request
+    // came back: the original AniBee paints its rows from a list stored
+    // inside the app and looks instant next to it. This snapshot, taken
+    // from the same feed, is that stored list: the first frame is a
+    // whole page, and the live answer replaces it a moment later.
+    final AnimetsuHome bundled = _homeFrom(await _bundledHome());
+    return bundled.isEmpty ? null : bundled;
+  }
+
+  /// The `assets/home_feed.json` snapshot, parsed once and kept.
+  static Map<String, dynamic>? _bundled;
+  static Future<Map<String, dynamic>?>? _bundledLoading;
+
+  static Future<Map<String, dynamic>?> _bundledHome() {
+    final Map<String, dynamic>? ready = _bundled;
+    if (ready != null) return Future<Map<String, dynamic>?>.value(ready);
+    return _bundledLoading ??= rootBundle
+        .loadString('assets/home_feed.json')
+        .then((String raw) {
+          final dynamic decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) _bundled = decoded;
+          return _bundled;
+        })
+        .catchError((Object _) => null);
   }
 
   /// One shape for both paths above: a raw `/api/home` answer mapped to

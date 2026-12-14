@@ -11,6 +11,31 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.71 changed
+
+Home opens faster, and the preview feed at the bottom is random now.
+
+**Why the original AniBee opened faster.** Its Home page draws a list
+that is stored inside the app, so the page is full on the first frame
+and nothing waits for the internet. AniBee's Home waits for one feed
+request before it draws any row, so on a fresh install the page is a
+spinner until that answer lands. AniBee now keeps a copy of that feed
+inside the app: the first frame is a full page, and the live answer
+replaces it a moment later. Nothing else about the rows changed.
+
+**The preview feed is random anime.** It used to list only the episodes
+that came out today, so on a quiet day it stopped after four cards and
+nothing more would load. It now asks AniList for a random page of titles
+of any format — TV, movie, OVA, ONA, special — so it is different every
+time AniBee opens. Scrolling to the end loads another random batch, and
+a "More random anime" button under the last card always adds more.
+
+Each card still plays by itself when you rest on it: muted, subtitles
+on, never fullscreen, and it stops at the end of the episode.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.70 changed
 
 Turning the phone now picks the view.

@@ -10,17 +10,23 @@ import '../player/trailer_player.dart';
 import '../services/anilist_service.dart';
 import '../services/app_services.dart';
 import '../services/miruro_resolver.dart';
-import '../services/schedule_service.dart';
 import '../settings_store.dart';
 import '../theme.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
 
-/// RECENT RELEASES (0.2.39) — only the episodes that came out TODAY,
-/// in a shuffled order, each one a video that starts playing by
-/// itself when you come to rest on it (YouTube feed style):
+/// RANDOM ANIME (0.2.71) — the preview feed at the bottom of Home.
 ///
-/// * muted, subtitles picked by default — hence "sub by default";
+/// It used to list only the episodes that came out TODAY, so on a quiet
+/// day it stopped after four cards and nothing more would load. It now
+/// asks AniList for a random page of titles of any format — TV, movie,
+/// OVA, ONA, special — so it is different every time the app opens, and
+/// it keeps adding more as you scroll.
+///
+/// Each card is a video that starts by itself when you come to rest on
+/// it (YouTube feed style):
+///
+/// * muted, subtitles picked by default;
 /// * it never goes fullscreen, so you can just keep scrolling past;
 /// * when the episode ends it STOPS — no next episode, no loop;
 /// * once you are far enough in, the title appears in Continue
@@ -34,7 +40,6 @@ class RecentReleasesSection extends StatefulWidget {
     required this.store,
     required this.anilist,
     required this.onOpenAnime,
-    this.service,
     this.resolver,
     this.services,
   });
@@ -44,7 +49,6 @@ class RecentReleasesSection extends StatefulWidget {
   final void Function(Anime anime) onOpenAnime;
 
   /// Injected in tests.
-  final ScheduleService? service;
   final MiruroResolver? resolver;
 
   /// 0.2.41: the app's full resolver cascade (Miruro → AniKoto → ...).
@@ -58,25 +62,32 @@ class RecentReleasesSection extends StatefulWidget {
 }
 
 class _RecentReleasesSectionState extends State<RecentReleasesSection> {
-  /// 0.2.46: the feed no longer renders the whole day at once. Cards
-  /// arrive a handful at a time as you scroll, in the same shuffled
-  /// order, and the loading simply stops when the day's releases run
-  /// out.
+  /// Cards arrive a handful at a time as you scroll, and a new random
+  /// batch is fetched when you reach the end.
   static const int _pageSize = 6;
+  static const int _batch = 30;
+  static const int _maxItems = 150;
   static const double _playFraction = 0.6;
   static const double _stopFraction = 0.3;
 
-  late final ScheduleService _service =
-      widget.service ?? ScheduleService(anilist: widget.anilist);
   late final MiruroResolver _resolver = widget.resolver ?? MiruroResolver();
+  final math.Random _rng = math.Random();
 
-  List<ScheduleEpisode> _items = <ScheduleEpisode>[];
+  List<_PreviewItem> _items = <_PreviewItem>[];
   final List<GlobalKey> _cardKeys = <GlobalKey>[];
 
-  /// How many of [_items] are actually built right now (0.2.46).
+  /// AniList ids already on screen — never shown twice in one visit.
+  final Set<int> _seen = <int>{};
+
+  /// How many of [_items] are actually built right now.
   int _shown = 0;
   bool _loading = true;
   bool _failed = false;
+  bool _loadingMore = false;
+
+  /// The last "more" fetch came back empty — no automatic retry, the
+  /// button below the feed retries by hand.
+  bool _noMore = false;
 
   Timer? _ticker;
   int? _candidate;
@@ -108,45 +119,67 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
       setState(() {
         _loading = true;
         _failed = false;
+        _noMore = false;
       });
     }
-    final DateTime now = DateTime.now();
-    List<ScheduleEpisode> pool = releasedToday(
-      await _service.fetchAiredToday(),
-      now: now,
-    );
-    // 0.2.40: "today" is often nearly empty (early morning, a quiet
-    // release day) — which looked like the feed was broken. Widen to
-    // the last day and a half instead of showing nothing.
-    if (pool.length < 4) {
-      final List<ScheduleEpisode> recent = await _service.fetchRecent();
-      if (!mounted) return;
-      final List<ScheduleEpisode> lastDay = releasedWithin(
-        recent,
-        now: now,
-        window: const Duration(hours: 36),
-      );
-      if (lastDay.length > pool.length) pool = lastDay;
-    }
+    final List<_PreviewItem> first = await _fetchBatch();
     if (!mounted) return;
-    // One card per episode (0.2.46): AniList sometimes lists the same
-    // show twice, which put the same episode in the feed more than
-    // once.
-    final List<ScheduleEpisode> picked = shuffleForDay(
-      uniqueReleases(pool),
-      now,
-    );
     setState(() {
-      _items = picked;
-      _shown = math.min(_pageSize, picked.length);
-      _failed = picked.isEmpty;
-      _cardKeys
-        ..clear()
-        ..addAll(
-          List<GlobalKey>.generate(picked.length, (_) => GlobalKey()),
-        );
+      _items = first;
+      _shown = math.min(_pageSize, first.length);
+      _failed = first.isEmpty;
+      _cardKeys.clear();
+      _syncKeys();
       _loading = false;
     });
+  }
+
+  /// One random batch: any format, any popularity depth, shuffled.
+  Future<List<_PreviewItem>> _fetchBatch() async {
+    final List<Anime> anime = await widget.anilist.fetchRandomBatch(
+      limit: _batch,
+      exclude: _seen,
+    );
+    final List<_PreviewItem> out = <_PreviewItem>[];
+    for (final Anime a in anime) {
+      final int? id = a.anilistId;
+      if (id == null || !_seen.add(id)) continue;
+      if ((a.posterUrl ?? '').isEmpty) continue;
+      out.add(_PreviewItem(anime: a, episode: 1));
+    }
+    out.shuffle(_rng);
+    return out;
+  }
+
+  /// Add another random batch under the cards already shown.
+  Future<void> _loadMore({bool force = false}) async {
+    if (_loadingMore) return;
+    if (_noMore && !force) return;
+    if (_items.length >= _maxItems) return;
+    setState(() {
+      _loadingMore = true;
+      _noMore = false;
+    });
+    final List<_PreviewItem> more = await _fetchBatch();
+    if (!mounted) return;
+    setState(() {
+      _loadingMore = false;
+      if (more.isEmpty) {
+        _noMore = true;
+      } else {
+        _items = <_PreviewItem>[..._items, ...more];
+        _shown = math.min(_items.length, _shown + _pageSize);
+        _syncKeys();
+      }
+    });
+  }
+
+  /// One measuring key per card. Existing keys are kept, so a card that
+  /// is already on screen keeps its state when a batch arrives.
+  void _syncKeys() {
+    while (_cardKeys.length < _items.length) {
+      _cardKeys.add(GlobalKey());
+    }
   }
 
   // ------------------------------------------------------- visibility
@@ -207,19 +240,29 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
     }
   }
 
-  /// 0.2.46: reveal the next handful of cards the moment the last one
-  /// built becomes visible, so scrolling keeps filling the feed in
-  /// instead of dumping the whole day at once.
+  /// Reveal the next handful of cards the moment the last one built
+  /// becomes visible, so scrolling keeps filling the feed in. When the
+  /// last card of the whole list is on screen, a new random batch is
+  /// fetched, so the feed never simply stops (0.2.71).
   void _maybeShowMore() {
-    if (_shown <= 0 || _shown >= _items.length) return;
-    final RenderBox? box =
-        _cardKeys[_shown - 1].currentContext?.findRenderObject()
+    if (_items.isEmpty) return;
+    final double screen = MediaQuery.of(context).size.height;
+    if (_shown < _items.length) {
+      final RenderBox? box =
+          _cardKeys[_shown - 1].currentContext?.findRenderObject()
+              as RenderBox?;
+      if (box == null || !box.attached) return;
+      if (box.localToGlobal(Offset.zero).dy > screen) return;
+      setState(() => _shown = math.min(_shown + _pageSize, _items.length));
+      return;
+    }
+    if (_loadingMore || _noMore || _items.length >= _maxItems) return;
+    final RenderBox? last =
+        _cardKeys[_items.length - 1].currentContext?.findRenderObject()
             as RenderBox?;
-    if (box == null || !box.attached) return;
-    final double top = box.localToGlobal(Offset.zero).dy;
-    // Only once it is at (or just past) the bottom edge of the screen.
-    if (top > MediaQuery.of(context).size.height) return;
-    setState(() => _shown = math.min(_shown + _pageSize, _items.length));
+    if (last == null || !last.attached) return;
+    if (last.localToGlobal(Offset.zero).dy > screen) return;
+    unawaited(_loadMore());
   }
 
   // ---------------------------------------------------------- playback
@@ -238,8 +281,8 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
       return;
     }
     _stop(keepCard: true);
-    final ScheduleEpisode item = _items[index];
-    final Anime anime = item.asAnime();
+    final _PreviewItem item = _items[index];
+    final Anime anime = item.anime;
     setState(() {
       _active = index;
       _activeAnime = anime;
@@ -397,7 +440,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
               ),
               const SizedBox(width: 8),
               Text(
-                'RECENT RELEASES',
+                'RANDOM ANIME',
                 style: TextStyle(
                   color: primary,
                   fontSize: 16,
@@ -408,7 +451,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'out today',
+                  'fresh picks every time',
                   style: TextStyle(color: secondary, fontSize: 12),
                 ),
               ),
@@ -427,7 +470,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
           for (int i = 0; i < _shown && i < _items.length; i++)
             _ReleaseCard(
               key: _cardKeys[i],
-              entry: _items[i],
+              item: _items[i],
               active: _active == i,
               resolving: _active == i && _resolving,
               error: _active == i ? _error : null,
@@ -435,7 +478,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
               muted: _muted,
               player: _active == i ? _player : null,
               onToggleMute: _toggleMute,
-              onOpen: () => widget.onOpenAnime(_items[i].asAnime()),
+              onOpen: () => widget.onOpenAnime(_items[i].anime),
               onTapVideo: () => unawaited(_play(i)),
               onRetry: () {
                 if (_active == i) {
@@ -445,6 +488,25 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
                 }
               },
             ),
+        // 0.2.71: a clear way to get more picks, even when the automatic
+        // scroll-to-the-end fetch has nothing left to give.
+        if (_items.isNotEmpty && _shown >= _items.length)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+            child: OutlinedButton.icon(
+              onPressed: _loadingMore
+                  ? null
+                  : () => unawaited(_loadMore(force: true)),
+              icon: _loadingMore
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.shuffle_rounded, size: 18),
+              label: Text(_loadingMore ? 'Loading more…' : 'More random anime'),
+            ),
+          ),
         // 0.2.46: room under the last card so it can be scrolled clear
         // of the bottom bar. Without it the final card never became
         // visible enough to autoplay, so the episode above it kept
@@ -563,8 +625,8 @@ class _EmptyFeed extends StatelessWidget {
             Expanded(
               child: Text(
                 failed
-                    ? 'Couldn\'t load recent episodes.'
-                    : 'No episodes have aired yet today.',
+                    ? 'Couldn\'t load random anime.'
+                    : 'No random anime came back.',
                 style: TextStyle(color: primary, fontSize: 13),
               ),
             ),
@@ -582,7 +644,7 @@ class _EmptyFeed extends StatelessWidget {
 class _ReleaseCard extends StatelessWidget {
   const _ReleaseCard({
     super.key,
-    required this.entry,
+    required this.item,
     required this.active,
     required this.resolving,
     required this.error,
@@ -595,7 +657,7 @@ class _ReleaseCard extends StatelessWidget {
     required this.onRetry,
   });
 
-  final ScheduleEpisode entry;
+  final _PreviewItem item;
   final bool active;
   final bool resolving;
   final String? error;
@@ -606,14 +668,6 @@ class _ReleaseCard extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback onTapVideo;
   final VoidCallback onRetry;
-
-  String _ago() {
-    final Duration diff = DateTime.now().difference(entry.airingAt);
-    if (diff.inMinutes < 1) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
-    final int hours = diff.inHours;
-    return hours == 1 ? '1 hour ago' : '$hours hours ago';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -643,7 +697,7 @@ class _ReleaseCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: <Widget>[
                     NetImage(
-                      url: entry.bannerUrl ?? entry.coverUrl,
+                      url: item.anime.bannerUrl ?? item.anime.posterUrl,
                       radius: 14,
                     ),
                     if (active && playing != null)
@@ -729,7 +783,7 @@ class _ReleaseCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          'Ep ${entry.episode}',
+                          item.badge,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 12,
@@ -773,7 +827,7 @@ class _ReleaseCard extends StatelessWidget {
                   child: SizedBox(
                     width: 34,
                     height: 34,
-                    child: NetImage(url: entry.coverUrl),
+                    child: NetImage(url: item.anime.posterUrl),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -782,7 +836,9 @@ class _ReleaseCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        'Episode ${entry.episode}',
+                        item.anime.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: primary,
                           fontSize: 14,
@@ -791,18 +847,8 @@ class _ReleaseCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        entry.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        item.meta,
                         style: TextStyle(color: secondary, fontSize: 12.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _ago(),
-                        style: TextStyle(
-                          color: secondary.withValues(alpha: 0.8),
-                          fontSize: 11.5,
-                        ),
                       ),
                     ],
                   ),
@@ -814,4 +860,33 @@ class _ReleaseCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// One card in the random feed (0.2.71): any anime, of any format, and
+/// the episode the preview plays. Movies, OVAs and specials have one
+/// episode, so they always play episode 1.
+class _PreviewItem {
+  const _PreviewItem({required this.anime, required this.episode});
+
+  final Anime anime;
+  final int episode;
+
+  String get _kind => switch (anime.format) {
+    'MOVIE' => 'Movie',
+    'ONA' => 'ONA',
+    'OVA' => 'OVA',
+    'SPECIAL' => 'Special',
+    'TV_SHORT' => 'TV Short',
+    'MUSIC' => 'Music',
+    _ => 'TV',
+  };
+
+  /// The small line under the title: "TV  •  2021  •  Episode 1".
+  String get meta {
+    final String year = anime.year > 0 ? '${anime.year}  •  ' : '';
+    return '$_kind  •  $year Episode $episode';
+  }
+
+  /// The badge over the picture: a movie is not "Ep 1".
+  String get badge => anime.format == 'MOVIE' ? 'Movie' : 'Ep $episode';
 }
