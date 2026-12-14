@@ -26,7 +26,6 @@ import '../widgets/inline_player_controls.dart';
 import '../widgets/page_route.dart';
 import '../widgets/server_sheet.dart';
 import '../widgets/top_notification.dart';
-import '../widgets/video_hero.dart';
 import '../widgets/ui_kit.dart';
 import 'detail_screen.dart';
 import 'full_player_screen.dart';
@@ -115,7 +114,8 @@ class WatchScreen extends StatefulWidget {
   State<WatchScreen> createState() => _WatchScreenState();
 }
 
-class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
+class _WatchScreenState extends State<WatchScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final AirPlayService _airplay = AirPlayService();
   StreamSubscription<void>? _airplayStartedSub;
   StreamSubscription<int>? _airplayClosedSub;
@@ -136,6 +136,34 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   /// 0.2.67: the full player is open over this page. It owns AirPlay
   /// events while it is up (see [_onTvFinished]).
   bool _fullScreenOpen = false;
+
+  // ------------------------------------------------ 0.2.31: ONE PICTURE
+  //
+  // The episode is drawn ONCE, by this page, in a layer over the page
+  // content (see [_buildPictureLayer]). Full screen does not open a page
+  // with a second picture in it: the SAME picture grows to the whole
+  // window, and the player screen draws only its controls.
+
+  /// 0 = the picture sits in its 16:9 slot; 1 = it fills the window.
+  late final AnimationController _expand;
+  static const Duration _expandTime = Duration(milliseconds: 320);
+
+  /// The empty slot the picture starts from, and grows out of.
+  final GlobalKey _slotKey = GlobalKey();
+
+  /// The picture's fit and zoom. The full screen drives both, so its
+  /// aspect button and pinch keep working on the one picture.
+  final ValueNotifier<BoxFit> _pictureFit = ValueNotifier<BoxFit>(
+    BoxFit.contain,
+  );
+  final ValueNotifier<double> _pictureScale = ValueNotifier<double>(1.0);
+
+  /// Bumped when the slot moves (a scroll, a turn) or when this page
+  /// rebuilds, so the layer reads the slot's rectangle again.
+  final ValueNotifier<int> _pictureTick = ValueNotifier<int>(0);
+
+  /// True from the tap on full screen until the player closes.
+  bool _pictureExpanded = false;
 
   /// 0.2.7 — the next season / movie / OVA after this entry (null when
   /// this is the last one). Shown at the bottom of the episode list, and
@@ -219,6 +247,8 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _expand = AnimationController(vsync: this, duration: _expandTime);
+    _scroll.addListener(_syncPicture);
     // 0.2.22: this is a PAGE, not the player — the tab bar stays where
     // it is, exactly like the reference screenshot. Only the full
     // screen takes the bar away.
@@ -776,7 +806,12 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     _stallTimer?.cancel();
     _silenceTimer?.cancel();
     _armTimer?.cancel();
+    _scroll.removeListener(_syncPicture);
     _scroll.dispose();
+    _expand.dispose();
+    _pictureFit.dispose();
+    _pictureScale.dispose();
+    _pictureTick.dispose();
     // Last save: whatever the user was at when they left.
     // 0.2.67: while a TV has the picture the local player is paused at
     // the hand-off point — saving that would pull the resume spot back
@@ -1114,6 +1149,9 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // rectangle from this slot out to the whole screen. The page keeps
     // its picture (no black box, no rebuild) because the flight needs
     // both ends on screen.
+    // 0.2.31: the same picture grows into the window. It does not move to
+    // another page, and the player is not told anything.
+    _expandPicture();
     _fullScreenOpen = true;
     final NavigatorState nav = Navigator.of(context);
     if (!mounted) return;
@@ -1121,14 +1159,21 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
         await nav.push<PlayerExit>(
               // Cross-fade, not a sideways slide: the video's own Hero
               // animation is what the eye follows.
-              FadePageRoute<PlayerExit>(
+                            FadePageRoute<PlayerExit>(
+                // 0.2.31: the route is only the CONTROLS. It must not paint
+                // over the page, because the page below holds the one
+                // picture the player is growing.
+                opaque: false,
                 builder: (BuildContext context) => FullPlayerScreen(
-          trailer: widget.trailer,
-          store: widget.store,
-          anime: widget.anime,
-          episodes: widget.episodes,
-          initialEpisode: _episode,
-          stream: stream,
+                  trailer: widget.trailer,
+                  store: widget.store,
+                  anime: widget.anime,
+                  episodes: widget.episodes,
+                  initialEpisode: _episode,
+                  stream: stream,
+                  pictureInPage: true,
+                  pictureFit: _pictureFit,
+                  pictureScale: _pictureScale,
           subDub: _subDub,
           currentDebrid: _debrid,
           resolver: widget.services.miruro,
@@ -1178,6 +1223,8 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
     // 0.2.67: the full player is gone — this page owns the TV again.
     if (!mounted) return;
     setState(() => _fullScreenOpen = false);
+    // 0.2.31: the picture shrinks back into its slot. It never left.
+    _collapsePicture();
     // 0.2.25: the player hid the status bar and turned the phone; this
     // page is a page again (portrait, tab bar, status bar).
     _restorePageChrome();
@@ -1211,9 +1258,16 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
       });
       return;
     }
-    // Back from full screen: the player may have been stopped there.
-    // Re-open the current episode inline (the same stream when we have
-    // it, a fresh lookup only when the episode changed).
+    // 0.2.31: the picture was never taken away, so closing full screen is
+    // only a collapse — the stream keeps playing and must NOT be reloaded.
+    // A reload at this exact moment is a visible restart, and it was one
+    // of the ways the picture could come back wrong.
+    if (widget.trailer.loaded) {
+      setState(() {});
+      return;
+    }
+    // The stream really did stop in there (an error, a retry): re-open
+    // the current episode inline.
     if (_episode.number == widget.initialEpisode.number) {
       await _openInline(useExisting: true);
     } else {
@@ -1259,7 +1313,10 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
         isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
     return Scaffold(
       backgroundColor: bg,
-      body: SafeArea(
+      // 0.2.31: the body is the page, and ONE picture layer above it.
+      body: Stack(
+        children: <Widget>[
+          SafeArea(
         bottom: false,
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
@@ -1313,6 +1370,10 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
             return wide ? page : ContentFrame(child: page);
           },
         ),
+          ),
+          // 0.2.31: the episode, in one place for the whole session.
+          _buildPictureLayer(),
+        ],
       ),
     );
   }
@@ -1774,76 +1835,185 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
         aspectRatio: 16 / 9,
         child: ColoredBox(
           color: Colors.black,
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              // 0.2.29: the picture that moves, not the page. 0.2.61 added
-              // this Hero and it worked until 0.2.22 took it away; with it
-              // back, the SAME mpv texture is drawn once and its rectangle
-              // grows into the full screen and shrinks back into this slot.
-              Hero(
-                tag: kVideoHeroTag,
-                flightShuttleBuilder: videoHeroFlightBuilder(
-                  widget.trailer.controller,
-                ),
-                child: Video(
-                  controller: widget.trailer.controller,
-                  controls: NoVideoControls,
-                  fit: BoxFit.contain,
-                ),
-              ),
-              if (_error != null)
-                ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.75),
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            _error!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          TextButton(
-                            onPressed: () => unawaited(_openInline()),
-                            child: const Text('Try again'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else
-                InlinePlayerControls(
-                  player: widget.trailer.player,
-                  onTogglePlay: _togglePlay,
-                  // 0.2.29: the full-screen button is back on the picture,
-                  // at the end of the bottom row next to the gear — the
-                  // same spot YouTube uses. It was moved into the gear
-                  // menu in 0.2.28 and that made full screen hard to find.
-                  onFullscreen: () => unawaited(_openFullscreen()),
-                  onOpenSettings: () => unawaited(_openPlayerSettings()),
-                  onBack: () => Navigator.of(context).pop(),
-                  badge: _tvConnecting
-                      ? 'Connecting to TV…'
-                      : _tvPlaying
-                          ? 'On TV'
-                          : 'EP ${_episode.number}',
-                  onAirPlay: () => unawaited(_pickTv()),
-                  airPlayActive: _tvPlaying,
-                  loading: _resolving,
-                ),
-            ],
-          ),
+          // 0.2.31: ONE PICTURE LAYER. The episode is NOT built here any
+          // more. This box is only the hole the picture starts from; the
+          // picture itself is drawn by [_buildPictureLayer], which stays
+          // mounted for the whole session — inline AND full screen. The
+          // key marks the rectangle the picture grows out of.
+          child: SizedBox.expand(key: _slotKey),
         ),
       ),
     );
+  }
+
+  // ------------------------------------------------- 0.2.31: THE PICTURE
+
+  /// 0.2.31 — THE PICTURE, DRAWN ONCE.
+  ///
+  /// This is the whole fix. The episode used to be one texture shown by
+  /// two screens: the page's slot and the full-screen player. Opening
+  /// full screen pushed a second page, flew the picture through an
+  /// overlay, and turned the phone — three changes at the same moment —
+  /// and on the phone libmpv then stopped painting (the sound ran on, the
+  /// picture stayed on one frame).
+  ///
+  /// Now there is one picture widget, in one place, for the whole
+  /// session — exactly like a player in a browser: the episode is drawn
+  /// in this layer and "full screen" only changes the rectangle it
+  /// fills. The picture never changes owner, so there is nothing to
+  /// freeze.
+  Widget _buildPictureLayer() {
+    return Positioned.fill(
+      child: AnimatedBuilder(
+        animation: Listenable.merge(<Listenable>[_expand, _pictureTick]),
+        builder: (BuildContext context, Widget? _) {
+          // This builder's render box is the layer's own stage: its top
+          // left and its size are what the picture is placed in.
+          final RenderBox? self = context.findRenderObject() as RenderBox?;
+          final Size size = self?.size ?? MediaQuery.sizeOf(context);
+          final Offset origin =
+              self?.localToGlobal(Offset.zero) ?? Offset.zero;
+          final Rect full = Offset.zero & size;
+          final Rect slot = _slotRect(origin, full);
+          final double t = Curves.easeOutCubic.transform(
+            _expand.value.clamp(0.0, 1.0),
+          );
+          final Rect rect = Rect.lerp(slot, full, t) ?? full;
+          return Stack(
+            clipBehavior: Clip.hardEdge,
+            children: <Widget>[
+              Positioned.fromRect(
+                rect: rect,
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      _buildPicture(),
+                      if (!_pictureExpanded) _buildInlineChrome(),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// Where the picture sits while it is inline: the slot's rectangle, in
+  /// this layer's own coordinates.
+  Rect _slotRect(Offset origin, Rect full) {
+    final RenderObject? object = _slotKey.currentContext?.findRenderObject();
+    if (object is RenderBox && object.attached && object.hasSize) {
+      return (object.localToGlobal(Offset.zero) - origin) & object.size;
+    }
+    // The slot is not laid out for a moment (a layout switch): a 16:9
+    // strip at the top is the safe shape — never the whole window, which
+    // would read as a stuck full screen.
+    return Rect.fromLTWH(0, 0, full.width, full.width * 9 / 16);
+  }
+
+  /// The episode itself — the ONE video widget of this session.
+  Widget _buildPicture() {
+    return ValueListenableBuilder<double>(
+      valueListenable: _pictureScale,
+      builder: (BuildContext context, double scale, Widget? _) {
+        return ValueListenableBuilder<BoxFit>(
+          valueListenable: _pictureFit,
+          builder: (BuildContext context, BoxFit fit, Widget? _) {
+            return Transform.scale(
+              scale: scale,
+              child: Video(
+                controller: widget.trailer.controller,
+                fit: fit,
+                // This app draws its own subtitles in full screen (styled
+                // from Settings), and the player's built-in ones inline.
+                subtitleViewConfiguration: SubtitleViewConfiguration(
+                  visible: !_pictureExpanded,
+                ),
+                controls: NoVideoControls,
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// What sits on top of the inline picture: the error state, or the
+  /// YouTube-style controls.
+  Widget _buildInlineChrome() {
+    if (_error != null) {
+      return ColoredBox(
+        color: Colors.black.withValues(alpha: 0.75),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+                const SizedBox(height: 10),
+                TextButton(
+                  onPressed: () => unawaited(_openInline()),
+                  child: const Text('Try again'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return InlinePlayerControls(
+      player: widget.trailer.player,
+      onTogglePlay: _togglePlay,
+      // 0.2.29: the full-screen button is back on the picture, at the end
+      // of the bottom row next to the gear — the same spot YouTube uses.
+      onFullscreen: () => unawaited(_openFullscreen()),
+      onOpenSettings: () => unawaited(_openPlayerSettings()),
+      onBack: () => Navigator.of(context).pop(),
+      badge: _tvConnecting
+          ? 'Connecting to TV…'
+          : _tvPlaying
+          ? 'On TV'
+          : 'EP ${_episode.number}',
+      onAirPlay: () => unawaited(_pickTv()),
+      airPlayActive: _tvPlaying,
+      loading: _resolving,
+    );
+  }
+
+  /// The slot moved (scroll) or the page rebuilt: re-read its rectangle.
+  void _syncPicture() {
+    if (!mounted) return;
+    _pictureTick.value++;
+  }
+
+  @override
+  void didChangeMetrics() {
+    // A turn or a new safe area: the picture follows its slot at once.
+    _syncPicture();
+  }
+
+  /// 0.2.31: full screen = the one picture grows. Nothing about the
+  /// player changes, and no second picture is created.
+  void _expandPicture() {
+    _pictureExpanded = true;
+    setState(() {});
+    _expand.forward();
+  }
+
+  void _collapsePicture() {
+    if (!_pictureExpanded) return;
+    _pictureExpanded = false;
+    setState(() {});
+    _expand.reverse();
   }
 
   /// 0.2.52: an episode finished. With autoplay off the page offers

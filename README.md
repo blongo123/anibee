@@ -11,6 +11,39 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.31 changed
+
+The picture is not moved any more — it grows.
+
+Opening an episode and tapping full screen pushed a second page, flew the
+picture through a Hero overlay, and turned the phone at the same moment. On
+the phone libmpv then stopped painting: the sound ran on, the picture stayed
+on one frame. Every build from 0.2.22 tried to wake the old surface up (a
+seek, a `vid` reset, a pause/play, a hardware-decoder switch, the flight
+itself) and none of them could work, because the picture had already changed
+owner.
+
+**One picture layer.** The episode is drawn once, by the watch page, in a
+layer over the page (`_WatchScreenState._buildPictureLayer`). Its rectangle
+is interpolated from the 16:9 slot to the whole window, so full screen is a
+320 ms growth of the SAME widget. The player screen on top
+(`FullPlayerScreen` with `pictureInPage: true`) draws only its controls, its
+subtitles, its panels and its gestures, on a transparent route
+(`FadePageRoute(opaque: false)`).
+
+**Nothing is written to mpv.** `expandToFull` and the 0.2.30 pause/play
+re-prime no longer run when the page owns the picture, and closing full
+screen no longer stops and reloads the stream. The player is never touched,
+so there is nothing for the picture to lose.
+
+**What still works.** Play/pause, seek, speed, audio, quality, subtitles, the
+side panels, the episode carousel, Skip Intro, PiP, Cast, AirPlay, the aspect
+button and pinch zoom (the layer's `fit`/`scale` ARE the player's own
+notifiers). The Hero flight and the flight shuttle are gone.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.30 changed
 
 Two things from the phone: the full screen still opened upright, and the

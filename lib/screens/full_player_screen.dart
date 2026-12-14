@@ -31,7 +31,6 @@ import '../widgets/server_sheet.dart';
 import '../widgets/subtitle_overlay.dart';
 import '../widgets/top_notification.dart';
 import '../widgets/ui_kit.dart';
-import '../widgets/video_hero.dart';
 
 /// Right-side slide-over panel kind (0.2.4, Zeus style).
 enum _PanelKind { sources, audio, subtitles, quality, sleep }
@@ -136,7 +135,21 @@ class FullPlayerScreen extends StatefulWidget {
     this.castRelay,
     this.onFailover,
     this.onSeasonEnd,
+    this.pictureInPage = false,
+    this.pictureFit,
+    this.pictureScale,
   });
+
+  /// 0.2.31: the episode is drawn by the watch page's ONE picture layer,
+  /// and this screen draws only its controls. Nothing is handed over,
+  /// nothing is written to mpv, and no second picture exists — see
+  /// `_WatchScreenState._buildPictureLayer`.
+  final bool pictureInPage;
+
+  /// 0.2.31: the fit and zoom of that one picture. The aspect button and
+  /// the pinch gesture of this screen drive these, so they still work.
+  final ValueNotifier<BoxFit>? pictureFit;
+  final ValueNotifier<double>? pictureScale;
 
   final TrailerPlayer trailer;
   final SettingsStore store;
@@ -276,7 +289,10 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   /// (stays paused if he paused; resumes playing if it was
   /// playing), never silently starts audio he paused.
   bool _wasPlayingBeforeBackground = false;
-  final ValueNotifier<double> _videoScale = ValueNotifier<double>(1.0);
+  /// 0.2.31: with the picture in the page's layer, this IS that layer's
+  /// zoom notifier, so one pinch moves the one picture.
+  late final ValueNotifier<double> _videoScale =
+      widget.pictureScale ?? ValueNotifier<double>(1.0);
 
   /// Animated gesture HUD state (volume / brightness / seek).
   final ValueNotifier<_HudState?> _hud = ValueNotifier<_HudState?>(null);
@@ -452,7 +468,9 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   bool _controlsLocked = false;
 
   /// Video fit, cycled by the aspect-ratio button: Fit → Fill → Stretch.
-  BoxFit _videoFit = BoxFit.contain;
+  /// 0.2.31: when the page owns the picture, this mirrors that layer's
+  /// fit (see [_cycleAspect]).
+  late BoxFit _videoFit = widget.pictureFit?.value ?? BoxFit.contain;
 
   /// Double-tap seek flash: which side + how much, shown briefly.
   /// null side = center play/pause flash.
@@ -665,24 +683,21 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _turnLandscape();
 
-    // Hand the shared player to the full screen, apply Settings. While a
-    // TV has the picture the surface is handed over silent — this screen
-    // must not start the same episode on the phone.
+    // 0.2.31: THE PICTURE DID NOT MOVE, SO NOTHING IS HANDED OVER.
     //
-    // 0.2.25: when the watch page is already playing this exact stream,
-    // the handover writes NOTHING to mpv (no volume, no playlist mode,
-    // no play()) — see TrailerPlayer.handOverSurface. Those writes used
-    // to land on a healthy stream at the very moment the surface changed.
-    // 0.2.29: ONE hand-off — the 0.2.69 one. [expandToFull] sets the
-    // volume, the playlist mode and plays once, so mpv paints its next
-    // frame on the new surface by itself. The 0.2.25 branch replaced that
-    // play() with a 900 ms seek "nudge", and a seek into an HLS stream can
-    // stall the picture while the sound runs on — the frozen full screen.
-    unawaited(widget.trailer.expandToFull(play: !_airplayActive));
-    // 0.2.30: one pause/play once the surface is up — see
-    // [_reprimePicture]. It is the only thing that makes mpv paint on the
-    // new surface on the phone.
-    _reprimePicture();
+    // 0.2.25–0.2.30 handed the picture to this screen: [expandToFull]
+    // wrote the volume, the playlist mode and a play(), and
+    // [_reprimePicture] paused and played it again. Every one of those was
+    // a write to mpv at the exact moment the picture changed size — and on
+    // the phone the picture stopped painting there (the sound ran on).
+    // With the page's one picture layer, this screen owns no picture at
+    // all: mpv is left completely alone and only the controls change.
+    if (!widget.pictureInPage) {
+      unawaited(widget.trailer.expandToFull(play: !_airplayActive));
+      // 0.2.30: one pause/play once the surface is up — see
+      // [_reprimePicture].
+      _reprimePicture();
+    }
     // 0.2.22: this call no longer touches a running stream — the player
     // writes the decoder setting just before the next stream opens
     // (see TrailerPlayer.applyHwdec). Re-applying it here was freezing
@@ -897,7 +912,7 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _sleepTimer?.cancel();
     _seekFlashTimer?.cancel();
     _hudHideTimer?.cancel();
-    _videoScale.dispose();
+    if (widget.pictureScale == null) _videoScale.dispose();
     _brightnessLevel.dispose();
     _hud.dispose();
     // 0.2.19: leaving the player while casting — record the TV's
@@ -921,7 +936,11 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     _teardownPip();
     // 0.2.47: a drag-down hand-off keeps the stream alive for the
     // mini player — only a real close stops it.
-    if (!_handedOff) unawaited(widget.trailer.backToInline());
+    // 0.2.31: the page's picture kept playing the whole time this screen
+    // was open, so there is nothing to hand back and nothing to stop.
+    if (!_handedOff && !widget.pictureInPage) {
+      unawaited(widget.trailer.backToInline());
+    }
     // 0.2.29: this screen turned the phone, so it turns it back upright on
     // the way out (what 0.2.11–0.2.27 did, and what YouTube does).
     unawaited(
@@ -4324,6 +4343,8 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
           ? BoxFit.fill
           : BoxFit.contain;
     });
+    // 0.2.31: the picture lives in the page's layer — set it there too.
+    widget.pictureFit?.value = _videoFit;
     _pokeControls();
   }
 
@@ -4484,7 +4505,12 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
   Widget build(BuildContext context) {
     const Color accent = Colors.white;
     return Scaffold(
-      backgroundColor: Colors.black,
+      // 0.2.31: with the picture in the page's layer, this screen is only
+      // the controls. A transparent background lets the one picture
+      // underneath show through.
+      backgroundColor: widget.pictureInPage
+          ? Colors.transparent
+          : Colors.black,
       body: ListenableBuilder(
         listenable: widget.trailer,
         builder: (BuildContext context, Widget? _) {
@@ -4492,47 +4518,46 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
           return Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              // Poster behind everything: the screen is never blank.
-              PosterArt(anime: widget.anime, showTitle: false),
-              if (!hasError && !_airplayActive)
+              // Poster behind everything: the screen is never blank. When
+              // the page draws the one picture, the poster would paint OVER
+              // it (this route is transparent) — so it stays only for the
+              // error state, which replaces the picture anyway.
+              if (!widget.pictureInPage || hasError)
+                PosterArt(anime: widget.anime, showTitle: false),
+              if (!widget.pictureInPage && !hasError && !_airplayActive)
                 ValueListenableBuilder<double>(
                   valueListenable: _videoScale,
                   builder: (BuildContext context, double scale, Widget? _) {
                     return Transform.scale(
                       scale: scale,
-                      // 0.2.29: the same Hero tag as the watch page's
-                      // inline slot. The picture flies out of that box into
-                      // this screen and back, and the flight shuttle draws
-                      // the one texture — no second surface, no stale frame.
-                      child: Hero(
-                        tag: kVideoHeroTag,
-                        flightShuttleBuilder: videoHeroFlightBuilder(
-                          widget.trailer.controller,
+                      // 0.2.31: the Hero flight is gone. It existed to fly
+                      // the picture between two screens, and that flight
+                      // was the hand-over the phone froze on. The page's
+                      // layer is the picture now.
+                      child: Video(
+                        controller: widget.trailer.controller,
+                        fit: _videoFit,
+                        // 0.2.7: the built-in subtitle overlay is OFF.
+                        // With the default PlayerConfiguration
+                        // (libass: false) mpv never renders subtitles
+                        // and media_kit_video shows its SubtitleView
+                        // overlay with a FIXED default style — no
+                        // sub-* property could ever change it (the
+                        // 0.2.5 + 0.2.6 "nothing works" bug). The app
+                        // renders its own overlay below
+                        // (_buildSubtitleOverlay), styled from the
+                        // settings store.
+                        subtitleViewConfiguration: const SubtitleViewConfiguration(
+                          visible: false,
                         ),
-                        child: Video(
-                          controller: widget.trailer.controller,
-                          fit: _videoFit,
-                          // 0.2.7: the built-in subtitle overlay is OFF.
-                          // With the default PlayerConfiguration
-                          // (libass: false) mpv never renders subtitles
-                          // and media_kit_video shows its SubtitleView
-                          // overlay with a FIXED default style — no
-                          // sub-* property could ever change it (the
-                          // 0.2.5 + 0.2.6 "nothing works" bug). The app
-                          // renders its own overlay below
-                          // (_buildSubtitleOverlay), styled from the
-                          // settings store.
-                          subtitleViewConfiguration:
-                              const SubtitleViewConfiguration(visible: false),
-                          // No built-in controls: the vendored media_kit_video
-                          // defaults to AdaptiveVideoControls, whose bottom
-                          // bar (duplicate time + fullscreen button) renders
-                          // UNDER the custom controls — the extra strip the
-                          // user reported (0.2.1, Chainsaw Man EP 2).
-                          // `NoVideoControls` is `null`, which disables the
-                          // built-in controls entirely.
-                          controls: NoVideoControls,
-                        ),
+                        // No built-in controls: the vendored media_kit_video
+                        // defaults to AdaptiveVideoControls, whose bottom
+                        // bar (duplicate time + fullscreen button) renders
+                        // UNDER the custom controls — the extra strip the
+                        // user reported (0.2.1, Chainsaw Man EP 2).
+                        // `NoVideoControls` is `null`, which disables the
+                        // built-in controls entirely.
+                        controls: NoVideoControls,
                       ),
                     );
                   },

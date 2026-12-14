@@ -24,8 +24,14 @@ class SmoothPageRoute<T> extends CupertinoPageRoute<T> {
 ///    picture itself flying between the inline slot and the whole
 ///    screen (see [kVideoHeroTag]).
 class FadePageRoute<T> extends PageRouteBuilder<T> {
-  FadePageRoute({required WidgetBuilder builder, super.settings})
-    : super(
+  /// 0.2.31: [opaque] false keeps the page below painted. The full-screen
+  /// player uses it so the page's ONE picture shows through a screen that
+  /// draws only the controls.
+  FadePageRoute({
+    required WidgetBuilder builder,
+    super.settings,
+    super.opaque = true,
+  }) : super(
         transitionDuration: const Duration(milliseconds: 260),
         reverseTransitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (
