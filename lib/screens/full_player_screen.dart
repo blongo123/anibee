@@ -681,7 +681,17 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     // the middle of a route transition, and iOS drops it: the player
     // stayed upright, a black screen with the picture as a stripe.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _turnLandscape();
+    // 0.2.34 — THE PHONE DECIDES THE SHAPE WHEN THIS IS THE PAGE'S
+    // PICTURE.
+    //
+    // Opened from the episode page, the player follows the device: the
+    // page opens it when the phone lies sideways and closes it when the
+    // phone is upright again (WatchScreen._followOrientation). Asking
+    // for landscape from here as well was a second request for the same
+    // window, and when iOS dropped it the player stayed upright with the
+    // picture as a stripe. Opened on its own (pictureInPage == false), it
+    // still turns the phone itself, as before.
+    if (!widget.pictureInPage) _turnLandscape();
 
     // 0.2.31: THE PICTURE DID NOT MOVE, SO NOTHING IS HANDED OVER.
     //
@@ -943,11 +953,15 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     }
     // 0.2.29: this screen turned the phone, so it turns it back upright on
     // the way out (what 0.2.11–0.2.27 did, and what YouTube does).
-    unawaited(
-      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]),
-    );
+    // 0.2.34: not when it opened as the page's picture — the page owns
+    // the window shape there, and it hands the choice back to the device.
+    if (!widget.pictureInPage) {
+      unawaited(
+        SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+          DeviceOrientation.portraitUp,
+        ]),
+      );
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // 0.2.56: back to the normal chrome once the player is gone (the
     // call at the top of this method already did it; removing again is

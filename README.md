@@ -11,6 +11,32 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.34 changed
+
+Turning the phone now picks the view.
+
+**Landscape is the landscape view.** Turn the phone on its side while an
+episode is open and the picture fills the screen with the player's
+controls over it — the same as pressing full screen. Turn the phone
+upright again and the picture goes back into the page. A page opened
+while the phone is already sideways starts in the landscape view.
+
+**The picture now fills the screen after a turn.** The rectangle the
+picture is drawn in was read from the window's own box during the
+build, which happens BEFORE the new window is laid out. After a turn it
+therefore used the size the phone had a moment ago: a portrait-sized
+picture centred in a landscape window, of which only a strip was visible
+in the bottom-left of a black screen. It now takes the new window's size
+directly, so it fills the screen at once.
+
+Two smaller fixes come with it: closing the player with the phone still
+sideways keeps the page in that shape (it does not jump back into full
+screen), and a phone on its side no longer takes the iPad's side-rail
+layout — only a real tablet does.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.33 changed
 
 The 0.2.32 changes did not fix the freeze. This build removes the two

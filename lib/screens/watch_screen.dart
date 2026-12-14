@@ -165,6 +165,10 @@ class _WatchScreenState extends State<WatchScreen>
   /// True from the tap on full screen until the player closes.
   bool _pictureExpanded = false;
 
+  /// 0.2.34: the user closed the player while the phone was sideways, so
+  /// a turn must not open it again — see [_followOrientation].
+  bool _landscapeOptOut = false;
+
   /// 0.2.7 — the next season / movie / OVA after this entry (null when
   /// this is the last one). Shown at the bottom of the episode list, and
   /// played when the last episode of this season ends.
@@ -301,7 +305,11 @@ class _WatchScreenState extends State<WatchScreen>
     _restorePageChrome();
     // 0.2.26: the full screen arms 1.5 s in — see [_fullscreenArmed].
     _armTimer = Timer(const Duration(milliseconds: 600), () {
-      if (mounted) _fullscreenArmed = true;
+      if (!mounted) return;
+      _fullscreenArmed = true;
+      // 0.2.34: a page opened while the phone lies sideways opens as the
+      // landscape player, the same as a turn after it opened.
+      _followOrientation();
     });
     // 0.2.55: expanding the small box reuses the running player.
     if (!widget.alreadyPlaying) unawaited(_openInline(useExisting: true));
@@ -321,6 +329,16 @@ class _WatchScreenState extends State<WatchScreen>
     if (!mounted || _fullScreenOpen) return;
     AppChrome.instance.showNav(this);
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    // 0.2.34: a page follows the phone. A player opened on its own locks
+    // the window; this hands the choice back, so the page can turn with
+    // the device (see [_followOrientation]).
+    unawaited(
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]),
+    );
   }
 
   String get _animeKey =>
@@ -1285,6 +1303,13 @@ class _WatchScreenState extends State<WatchScreen>
     // 0.2.67: the full player is gone — this page owns the TV again.
     if (!mounted) return;
     setState(() => _fullScreenOpen = false);
+    // 0.2.34: closed while still sideways — the user wants the page in
+    // this shape, so the window events that follow must not pull the
+    // player back up.
+    if (MediaQuery.sizeOf(context).width >
+        MediaQuery.sizeOf(context).height) {
+      _landscapeOptOut = true;
+    }
     // 0.2.31: the picture shrinks back into its slot. It never left.
     _collapsePicture();
     // 0.2.25: the player hid the status bar and turned the phone; this
@@ -1382,7 +1407,13 @@ class _WatchScreenState extends State<WatchScreen>
         bottom: false,
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            final bool wide = constraints.maxWidth >= _wideBreak;
+            // 0.2.34: a phone on its side is not a tablet. The wide
+            // layout used to open on any 840 pt window, and a phone in
+            // landscape is 844 — so the episode page took the iPad's
+            // side rail while the phone was sideways. Only a real
+            // tablet gets it now.
+            final bool wide =
+                constraints.maxWidth >= _wideBreak && isWideScreen(context);
             final Widget page = ListenableBuilder(
               listenable: _viewer,
               builder: (BuildContext context, Widget? _) => wide
@@ -1926,38 +1957,51 @@ class _WatchScreenState extends State<WatchScreen>
   /// freeze.
   Widget _buildPictureLayer() {
     return Positioned.fill(
-      child: AnimatedBuilder(
-        animation: Listenable.merge(<Listenable>[_expand, _pictureTick]),
-        builder: (BuildContext context, Widget? _) {
-          // This builder's render box is the layer's own stage: its top
-          // left and its size are what the picture is placed in.
-          final RenderBox? self = context.findRenderObject() as RenderBox?;
-          final Size size = self?.size ?? MediaQuery.sizeOf(context);
-          final Offset origin =
-              self?.localToGlobal(Offset.zero) ?? Offset.zero;
-          final Rect full = Offset.zero & size;
-          final Rect slot = _slotRect(origin, full);
-          final double t = Curves.easeOutCubic.transform(
-            _expand.value.clamp(0.0, 1.0),
-          );
-          final Rect rect = Rect.lerp(slot, full, t) ?? full;
-          return Stack(
-            clipBehavior: Clip.hardEdge,
-            children: <Widget>[
-              Positioned.fromRect(
-                rect: rect,
-                child: ColoredBox(
-                  color: Colors.black,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      _buildPicture(),
-                      if (!_pictureExpanded) _buildInlineChrome(),
-                    ],
+      // 0.2.34 — THE WINDOW THAT IS NOW, NOT THE ONE BEFORE THE TURN.
+      //
+      // This read the layer's own render box for the picture's
+      // rectangle. During a turn the builder ran BEFORE the layer was
+      // laid out again, so it took the size the phone had a moment ago:
+      // a portrait-sized picture centred inside a landscape window, of
+      // which only a strip was visible at the bottom-left of a black
+      // screen. The layout's constraints are the new window at build
+      // time, so the picture fills the screen the moment the phone turns.
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          return AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[_expand, _pictureTick]),
+            builder: (BuildContext context, Widget? _) {
+              // The layer's top-left is what the picture is placed in.
+              final RenderBox? self =
+                  context.findRenderObject() as RenderBox?;
+              final Size size = constraints.biggest;
+              final Offset origin =
+                  self?.localToGlobal(Offset.zero) ?? Offset.zero;
+              final Rect full = Offset.zero & size;
+              final Rect slot = _slotRect(origin, full);
+              final double t = Curves.easeOutCubic.transform(
+                _expand.value.clamp(0.0, 1.0),
+              );
+              final Rect rect = Rect.lerp(slot, full, t) ?? full;
+              return Stack(
+                clipBehavior: Clip.hardEdge,
+                children: <Widget>[
+                  Positioned.fromRect(
+                    rect: rect,
+                    child: ColoredBox(
+                      color: Colors.black,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          _buildPicture(),
+                          if (!_pictureExpanded) _buildInlineChrome(),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           );
         },
       ),
@@ -2061,6 +2105,42 @@ class _WatchScreenState extends State<WatchScreen>
   void didChangeMetrics() {
     // A turn or a new safe area: the picture follows its slot at once.
     _syncPicture();
+    // 0.2.34: a turn also picks the layout for the new shape. The check
+    // waits for the frame, so it reads the shape the phone is in now.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _followOrientation());
+  }
+
+  /// 0.2.34 — THE PHONE DECIDES THE SHAPE.
+  ///
+  /// Landscape is the landscape view: the picture fills the screen and
+  /// the player's controls come up, exactly as if the full-screen button
+  /// was pressed. Portrait is the page, with its 16:9 picture. YouTube
+  /// works this way, and it is what the user asked for.
+  ///
+  /// Tablets keep their wide layout: an iPad on its side is not a phone
+  /// on its side, so nothing opens by itself there.
+  ///
+  /// [landscapeOptOut] is set when the user closes the player with the
+  /// phone still sideways. Without it the pop's own window event would
+  /// open the player straight back up — a loop the user cannot escape.
+  void _followOrientation() {
+    if (!mounted || !_fullscreenArmed) return;
+    final Size size = MediaQuery.sizeOf(context);
+    final bool landscape = size.width > size.height;
+    if (isWideScreen(context)) return;
+    if (landscape) {
+      if (_landscapeOptOut) return;
+      if (!_fullScreenOpen && !_pictureExpanded && _stream != null) {
+        unawaited(_openFullscreen());
+      }
+      return;
+    }
+    // Upright again: the player goes away and the page comes back.
+    _landscapeOptOut = false;
+    if (_fullScreenOpen) {
+      final NavigatorState nav = Navigator.of(context);
+      if (nav.canPop()) nav.pop();
+    }
   }
 
   /// 0.2.31: full screen = the one picture grows. Nothing about the
