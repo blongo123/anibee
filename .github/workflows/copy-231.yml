@@ -1,0 +1,42 @@
+# One-shot: copy the 0.2.31 IPA from the old v0.2.31 release to the new
+# v0.2.31-b101 release (the tag v0.2.31 was already taken on 2026-11-29,
+# so its release sits at the bottom of the list). This workflow removes
+# itself at the end with the CI token, which does not start other runs.
+
+name: copy 0.2.31 IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Copy IPA to v0.2.31-b101
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p out
+          gh release download v0.2.31 --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.ipa' --dir out --clobber
+          ls -l out
+          gh release upload v0.2.31-b101 out/*.ipa \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view v0.2.31-b101 --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[] | "\(.name) \(.size)"'
+
+      - name: Remove this workflow
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FILE=.github/workflows/copy-231.yml
+          set -e
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/contents/$FILE" --jq .sha)
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$FILE" \
+            -f message="remove temp copy workflow" -f sha="$SHA"
