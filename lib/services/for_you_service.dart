@@ -77,7 +77,7 @@ class ForYouService {
       if (id == null || disliked.contains(e.key)) continue;
       if (!seedIds.add(id)) continue;
       seeds.add((id: id, genres: e.genres));
-      if (seeds.length >= 4) break;
+      if (seeds.length >= 3) break;
     }
     // A liked title that is not in history still counts — it is the
     // clearest "more like this" the viewer has given.
@@ -85,7 +85,7 @@ class ForYouService {
       final int? id = int.tryParse(key);
       if (id == null || !seedIds.add(id)) continue;
       seeds.insert(0, (id: id, genres: const <String>[]));
-      if (seeds.length >= 5) break;
+      if (seeds.length >= 3) break;
     }
     if (seeds.isEmpty) return <Anime>[];
 
@@ -104,17 +104,16 @@ class ForYouService {
       for (final String key in disliked) ?int.tryParse(key),
     };
 
+    // 0.2.72: three seeds at most, all asked AT THE SAME TIME. This used
+    // to walk up to five seeds one after another, and each seed could
+    // ask AniList twice — ten requests in a row, at every launch, on the
+    // same 30-a-minute allowance the page the user was opening needed.
+    // That is why the rows and the tabs felt like they took a minute.
+    final List<List<Anime>> buckets = await Future.wait<List<Anime>>(
+      <Future<List<Anime>>>[for (final seed in seeds) _bucketFor(seed)],
+    );
     final List<List<Anime>> perSeed = <List<Anime>>[];
-    for (final ({int id, List<String> genres}) seed in seeds) {
-      List<Anime> bucket = await anilist.recommendationsFor(seed.id, limit: 10);
-      if (bucket.length < 4 && seed.genres.isNotEmpty) {
-        final List<Anime> byGenre = await anilist.similarByGenre(
-          seed.genres,
-          excludeId: seed.id,
-          limit: 10,
-        );
-        bucket = <Anime>[...bucket, ...byGenre];
-      }
+    for (final List<Anime> bucket in buckets) {
       if (bucket.isNotEmpty) perSeed.add(bucket);
     }
     if (perSeed.isEmpty) return <Anime>[];
@@ -126,5 +125,20 @@ class ForYouService {
       avoidGenres: avoidGenres,
       limit: limit,
     );
+  }
+
+  /// One seed's candidates: AniList's own recommendations, topped up by
+  /// genre — the genre call only when the first came back thin.
+  Future<List<Anime>> _bucketFor(({int id, List<String> genres}) seed) async {
+    List<Anime> bucket = await anilist.recommendationsFor(seed.id, limit: 10);
+    if (bucket.length < 4 && seed.genres.isNotEmpty) {
+      final List<Anime> byGenre = await anilist.similarByGenre(
+        seed.genres,
+        excludeId: seed.id,
+        limit: 10,
+      );
+      bucket = <Anime>[...bucket, ...byGenre];
+    }
+    return bucket;
   }
 }

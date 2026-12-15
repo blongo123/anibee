@@ -11,6 +11,38 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.72 changed
+
+Everything that comes from AniList loads quickly now, the hero shows the
+whole cover, and the bars behave like YouTube's.
+
+**Why the rest of the page was slow.** AniList allows 30 requests a
+minute. AniBee was spending that allowance before the user asked for
+anything: Home pre-loaded twelve anime pages as a guess, and "For You"
+walked up to ten queries one after another. The request the user was
+waiting for then came back rate-limited, the app waited out a cooldown,
+and the blocks on screen arrived a minute late — which is why leaving
+the page and coming back showed them, by then the answer was cached.
+Three changes fix it: requests are paced to 24 a minute (under the
+limit, so a rate limit should not happen at all), a rate-limited request
+now retries once by itself, and the launch guesses are gone. "For You"
+asks at most three titles, all at the same time. The detail page no
+longer asks AniList twice for the same entry, and the random feed at the
+bottom of Home starts with the page instead of when you scroll to it.
+
+**The hero shows the whole cover.** It used to fill the box and crop the
+top and bottom, and the top of a key visual is where the title logo
+sits — behind the wordmark bar. The cover is now shown whole, under the
+bar, over a blurred copy of the same art that fills the rest of the box.
+
+**The bars work like YouTube.** Scroll down: the AniBee bar (logo,
+bell, search) slides away and the navigation bar goes with it. Scroll up
+even a little, or reach the top: both come back. Opening an anime or
+changing tab always brings them back.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.71 changed
 
 Home opens faster, and the preview feed at the bottom is random now.

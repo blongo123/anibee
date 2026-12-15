@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
@@ -72,6 +73,18 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final PageController _pageController = PageController();
   Timer? _autoTimer;
+
+  /// 0.2.72: YouTube-style chrome. The scroll direction goes to
+  /// [AppChrome.scrollHidden], which slides the wordmark bar and the
+  /// navigation bar away on the way down and back on the way up.
+  final ScrollController _scroll = ScrollController();
+  double _lastScroll = 0;
+
+  /// 0.2.72: the first random batch for the feed at the bottom of Home
+  /// starts on the first frame. It used to start when that section was
+  /// BUILT — that is, when the user reached the bottom — so the cards
+  /// were always one wait behind.
+  Future<List<Anime>>? _randomPrefetch;
 
   /// 0.2.19: the hero index lives in a notifier, so a swipe or the auto
   /// advance repaints the two dots only — not the whole Home page with
@@ -158,6 +171,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     unawaited(_loadHome());
     unawaited(_loadAiring());
+    _scroll.addListener(_onScroll);
+    _randomPrefetch = widget.anilist
+        .fetchRandomBatch(limit: 30)
+        .catchError((Object _) => <Anime>[]);
     _wasConnected = widget.store.anilistConnected;
     widget.store.addListener(_onStoreChanged);
     _countdownTimer = Timer.periodic(const Duration(minutes: 1), (Timer t) {
@@ -185,6 +202,8 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.store.removeListener(_onStoreChanged);
     _pageController.dispose();
     _page.dispose();
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -194,6 +213,35 @@ class _HomeScreenState extends State<HomeScreen> {
       _wasConnected = widget.store.anilistConnected;
       unawaited(_loadAiring());
     }
+  }
+
+  /// 0.2.72 — the YouTube rule for the two bars.
+  ///
+  /// Scroll DOWN and both the wordmark bar and the navigation bar leave
+  /// the screen, so the rows own the whole display. Scroll UP even a
+  /// little and both come back. At the very top they are always on
+  /// screen. A small dead zone (6 px) stops a jittery finger from
+  /// flickering them.
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final double at = _scroll.offset;
+    final double delta = at - _lastScroll;
+    _lastScroll = at;
+    if (at <= 12) {
+      _setChromeHidden(false);
+    } else if (delta > 6 && at > 70) {
+      _setChromeHidden(true);
+    } else if (delta < -6) {
+      _setChromeHidden(false);
+    }
+  }
+
+  void _setChromeHidden(bool hidden) {
+    // The search card needs its magnifier, so it keeps the bar.
+    if (hidden && _searchOpen) return;
+    final AppChrome chrome = AppChrome.instance;
+    if (chrome.scrollHidden.value == hidden) return;
+    chrome.scrollHidden.value = hidden;
   }
 
   /// Upcoming airings for this user (0.2.10): AniList list when
@@ -459,33 +507,23 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// 0.2.25 — load what a tap is likely to open, while the user reads
-  /// Home: the anime page data for the hero titles and the posters of
-  /// the first rows. Everything goes through the same caches the real
-  /// screens read, so a tap costs no wait. Best-effort and silent.
+  /// Home.
+  ///
+  /// 0.2.72: this no longer asks AniList for anything. It used to ask
+  /// for TWELVE detail pages at once (six hero titles, two per row),
+  /// and AniList allows 30 requests a minute: those twelve spent the
+  /// entire allowance before the user had tapped once, so the page they
+  /// then opened queued behind a rate limit — the "it takes ages, then
+  /// it is there when I come back" report. Only the pictures are
+  /// warmed now: that is a CDN, not AniList.
   void _prefetchForTaps() {
     final List<Anime> hero = _heroItems;
-    for (final Anime anime in hero) {
-      final int? id = anime.anilistId;
-      if (id != null) unawaited(widget.anilist.detailBundle(id));
-    }
-    // The first two titles of the next rows, so tapping a card in them
-    // is instant too.
-    for (final List<Anime> row in <List<Anime>>[
-      _rowPopular,
-      _rowTopRated,
-      _rowUpcoming,
-    ]) {
-      for (final Anime anime in row.take(2)) {
-        final int? id = anime.anilistId;
-        if (id != null) unawaited(widget.anilist.detailBundle(id));
-      }
-    }
-    // Posters of the hero and of the first row, on disk before they are
-    // scrolled to (a picture that is already stored paints at once).
+    // Posters of the hero and of the first rows, on disk before they
+    // are scrolled to (a picture that is already stored paints at once).
     final List<String> urls = <String>[
       for (final Anime anime in hero)
         if ((anime.posterUrl ?? '').isNotEmpty) anime.posterUrl!,
-      for (final Anime anime in _rowTrending.take(8))
+      for (final Anime anime in _rowTrending.take(10))
         if ((anime.posterUrl ?? '').isNotEmpty) anime.posterUrl!,
     ];
     for (final String url in urls) {
@@ -581,92 +619,118 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ------------------------------------------------------------ layout
 
-  /// The wordmark and its two icons, LOCKED at the top (0.2.19).
+  /// The wordmark and its two icons, over the hero.
   ///
-  /// It already sat at a fixed spot, but it had no surface of its own,
-  /// so as soon as the page scrolled the logo was floating over the
-  /// posters below it — it looked glued to the artwork and "kept
-  /// following" the scroll. It now draws its own page-coloured band:
-  /// the rows slide underneath a bar that never moves.
+  /// 0.2.19: it draws its own page-coloured band, so the rows slide
+  /// underneath it instead of the logo floating over the posters.
+  /// 0.2.72: it slides up out of the way when the page scrolls down and
+  /// comes back on the smallest scroll up (YouTube's top bar).
   Widget _topBar(Color accent) {
     final Color bg = Theme.of(context).scaffoldBackgroundColor;
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      child: ColoredBox(
-        color: bg,
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
-            child: Row(
-              children: <Widget>[
-              Text.rich(
-                TextSpan(
-                  children: <TextSpan>[
-                    TextSpan(
-                      text: 'Ani',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
-                        shadows: const <Shadow>[
-                          Shadow(color: Color(0x99000000), blurRadius: 10),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: AppChrome.instance.scrollHidden,
+        builder: (BuildContext context, bool hidden, Widget? _) {
+          return IgnorePointer(
+            ignoring: hidden,
+            child: AnimatedSlide(
+              offset: hidden ? const Offset(0, -1.2) : Offset.zero,
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              child: AnimatedOpacity(
+                opacity: hidden ? 0 : 1,
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                child: ColoredBox(
+                  color: bg,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+                      child: Row(
+                        children: <Widget>[
+                          Text.rich(
+                            TextSpan(
+                              children: <TextSpan>[
+                                TextSpan(
+                                  text: 'Ani',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -0.5,
+                                    shadows: const <Shadow>[
+                                      Shadow(
+                                        color: Color(0x99000000),
+                                        blurRadius: 10,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: 'Bee',
+                                  style: TextStyle(
+                                    color: accent,
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -0.5,
+                                    shadows: const <Shadow>[
+                                      Shadow(
+                                        color: Color(0x99000000),
+                                        blurRadius: 10,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            icon: ReiconIcon(
+                              Reicon.outline.bell,
+                              size: 24,
+                              color: Colors.white,
+                            ),
+                            tooltip: 'Notifications',
+                            onPressed: () {
+                              // 0.2.9: an empty state is not a warning.
+                              TopNotification.show(
+                                context,
+                                'No notifications yet',
+                                neutral: true,
+                              );
+                            },
+                          ),
+                          // 0.2.14: the schedule moved to the bottom
+                          // navigation bar (animetsu's own placement) — no
+                          // calendar in this bar.
+                          // 0.2.13: the magnifier opens the small search
+                          // pop-up, and turns into an X while that card is
+                          // open.
+                          IconButton(
+                            icon: Icon(
+                              _searchOpen
+                                  ? Icons.close_rounded
+                                  : Icons.search_rounded,
+                              size: 24,
+                              color: Colors.white,
+                            ),
+                            tooltip: _searchOpen ? 'Close search' : 'Search',
+                            onPressed: _searchOpen ? _closeSearch : _openSearch,
+                          ),
                         ],
                       ),
                     ),
-                    TextSpan(
-                      text: 'Bee',
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
-                        shadows: const <Shadow>[
-                          Shadow(color: Color(0x99000000), blurRadius: 10),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              const Spacer(),
-              IconButton(
-                icon: ReiconIcon(
-                  Reicon.outline.bell,
-                  size: 24,
-                  color: Colors.white,
-                ),
-                tooltip: 'Notifications',
-                onPressed: () {
-                  // 0.2.9: an empty state is not a warning.
-                  TopNotification.show(
-                    context,
-                    'No notifications yet',
-                    neutral: true,
-                  );
-                },
-              ),
-              // 0.2.14: the schedule moved to the bottom navigation bar
-              // (animetsu's own placement) — no calendar in this bar.
-              // 0.2.13: the magnifier opens the small search pop-up, and
-              // turns into an X while that card is open — tap the X to
-              // leave the search area, like the site.
-              IconButton(
-                icon: Icon(
-                  _searchOpen ? Icons.close_rounded : Icons.search_rounded,
-                  size: 24,
-                  color: Colors.white,
-                ),
-                tooltip: _searchOpen ? 'Close search' : 'Search',
-                onPressed: _searchOpen ? _closeSearch : _openSearch,
-              ),
-              ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -785,15 +849,17 @@ class _HomeScreenState extends State<HomeScreen> {
     final Color primaryText = isDark
         ? AppTheme.textPrimaryDark
         : AppTheme.textPrimaryLight;
-        final Color secondaryText = isDark
+    final Color secondaryText = isDark
         ? AppTheme.textSecondaryDark
         : AppTheme.textSecondaryLight;
 
     final List<Anime> hero = _heroItems;
-    // 0.2.14: animetsu's hero is about 0.53 of the phone's height — the
-    // old 0.58 made the crop tighter than the site's.
-    final double heroHeight = (MediaQuery.sizeOf(context).height * 0.53)
-        .clamp(320.0, 520.0);
+    // 0.2.72: taller, because the whole cover now fits inside it —
+    // never cropped — between the wordmark bar and the title block.
+    final double heroHeight = (MediaQuery.sizeOf(context).height * 0.62).clamp(
+      360.0,
+      620.0,
+    );
 
     // 0.2.69: animetsu's page — a full-bleed hero carousel under the
     // wordmark, then rows of artwork. The tab bar and the poster grid
@@ -802,6 +868,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Stack(
       children: <Widget>[
         ListView(
+          controller: _scroll,
           padding: const EdgeInsets.only(bottom: 120),
           children: <Widget>[
             // Hero carousel — edge to edge, below the locked wordmark.
@@ -813,10 +880,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   // nothing wrong is ever painted first.
                   // 0.2.24: when neither source answers, it says so and
                   // offers a retry instead of spinning for ever.
-                  ? _HeroPlaceholder(
-                      failed: _feedFailed,
-                      onRetry: _retryFeed,
-                    )
+                  ? _HeroPlaceholder(failed: _feedFailed, onRetry: _retryFeed)
                   : PageView.builder(
                       controller: _pageController,
                       itemCount: hero.length,
@@ -836,305 +900,303 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 14),
             ValueListenableBuilder<int>(
               valueListenable: _page,
-              builder: (BuildContext context, int page, Widget? _) => _HeroDots(
-                count: hero.length,
-                index: page,
-                isDark: isDark,
-              ),
+              builder: (BuildContext context, int page, Widget? _) =>
+                  _HeroDots(count: hero.length, index: page, isDark: isDark),
             ),
             const SizedBox(height: 22),
-              // Continue Watching — driven by REAL persisted progress
-              // (0.2.3): the mock catalogue's currentEpisode/minutesLeft
-              // no longer feed this row. Hidden when nothing was
-              // watched yet. Tapping a card resumes that episode at
-              // the saved position.
-              ListenableBuilder(
-                listenable: widget.store,
-                builder: (BuildContext context, Widget? _) {
-                  final List<WatchEntry> history = widget.store.watchHistory;
-                  if (history.isEmpty) return const SizedBox.shrink();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          children: <Widget>[
-                            Text(
-                              'Continue Watching',
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.3,
-                              ),
-                            ),
-                            const Spacer(),
-                            TextButton.icon(
-                              onPressed: _confirmClearWatchHistory,
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                size: 18,
-                                color: Colors.redAccent,
-                              ),
-                              label: const Text(
-                                'Clear All',
-                                style: TextStyle(
-                                  color: Colors.redAccent,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 158,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: history.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 12),
-                          itemBuilder: (BuildContext context, int index) {
-                            final WatchEntry entry = history[index];
-                            return _ContinueWatchingCard(
-                              entry: entry,
-                              accent: accent,
-                              onTap: () => widget.onWatchNow(entry.toAnime()),
-                              onLongPress: () => _showListSheet(entry),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-              // 0.2.69: the four rows, each in AniList's own order.
-              _section(
-                title: 'Trending Now',
-                items: _rowTrending,
-                primaryText: primaryText,
-                onMore: () => _openCategory(
-                  'Trending Now',
-                  () => Future<List<Anime>>.value(_rowTrending),
-                ),
-              ),
-              _section(
-                title: 'Popular This Season',
-                items: _rowPopular,
-                primaryText: primaryText,
-                onMore: () => _openCategory(
-                  'Popular This Season',
-                  () => Future<List<Anime>>.value(_rowPopular),
-                ),
-              ),
-              _section(
-                title: 'Top Rated',
-                items: _rowTopRated,
-                primaryText: primaryText,
-                onMore: () => _openCategory(
-                  'Top Rated',
-                  () => Future<List<Anime>>.value(_rowTopRated),
-                ),
-              ),
-
-              // FOR YOU (0.2.39): recommendations from what this viewer
-              // watches, finishes and likes — and never anything that
-              // resembles a dislike.
-              if (_forYou.isNotEmpty) ...<Widget>[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        'For You',
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 212,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: _forYou.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 12),
-                    itemBuilder: (BuildContext context, int index) {
-                      final Anime anime = _forYou[index];
-                      return SizedBox(
-                        width: 120,
-                        child: _PosterCard(
-                          anime: anime,
-                          onTap: () => widget.onOpenAnime(anime),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-              // AIRING SOON (0.2.10): upcoming episodes for followed
-              // titles, soonest first, with a live countdown. Same
-              // header style as MOVIES; the bell asks the iOS
-              // notification permission / schedules the alerts.
-              // Hidden when there is nothing airing. Sits above
-              // MOVIES, below the poster grid.
-              if (_airing.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 28),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        'Airing Soon',
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        icon: ReiconIcon(
-                          Reicon.outline.bell,
-                          size: 20,
-                          color: secondaryText,
-                        ),
-                        tooltip: 'Airing alerts',
-                        onPressed: _onAiringBell,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 212,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: _airing.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 12),
-                    itemBuilder: (BuildContext context, int index) {
-                      final AiringEntry entry = _airing[index];
-                      return SizedBox(
-                        width: 120,
-                        child: _AiringCard(
-                          entry: entry,
-                          // 0.2.13: the airing info travels WITH the
-                          // Anime into Detail — before, episodeCount
-                          // was AniList `episodes` (null while a
-                          // series airs → 0) and the next EP + air
-                          // date were dropped, so Detail showed the
-                          // generic "No episodes available yet" with
-                          // no upcoming episode and no synopsis.
-                          // Aired count = next episode - 1 (EP 9
-                          // airs next → 8 aired; EP 1 next → 0).
-                          onTap: () => widget.onOpenAnime(
-                            Anime(
-                              id: 'anilist-${entry.anilistId}',
-                              anilistId: entry.anilistId,
-                              title: entry.title,
-                              rating: 0,
-                              year: 0,
-                              episodeCount: entry.airedCount,
-                              genres: const <String>[],
-                              synopsis: '',
-                              gradient: const <Color>[
-                                Color(0xFF3B2A6B),
-                                Color(0xFF120E24),
-                              ],
-                              posterUrl: entry.posterUrl,
-                              nextEpisode: entry.episode,
-                              nextEpisodeIn:
-                                  formatAiringCountdown(entry.airingAt),
-                              nextEpisodeAt:
-                                  formatAiringDate(entry.airingAt),
+            // Continue Watching — driven by REAL persisted progress
+            // (0.2.3): the mock catalogue's currentEpisode/minutesLeft
+            // no longer feed this row. Hidden when nothing was
+            // watched yet. Tapping a card resumes that episode at
+            // the saved position.
+            ListenableBuilder(
+              listenable: widget.store,
+              builder: (BuildContext context, Widget? _) {
+                final List<WatchEntry> history = widget.store.watchHistory;
+                if (history.isEmpty) return const SizedBox.shrink();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: <Widget>[
+                          Text(
+                            'Continue Watching',
+                            style: TextStyle(
+                              color: primaryText,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
                             ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-              // MOVIES (0.2.9): fixed last section on Home, below the
-              // grid — it ignores the genre chips and the tab bar.
-              // Horizontal poster row, same PosterCard style as the
-              // grid; a tap opens the normal Detail screen and the
-              // movie plays as a single episode. 0.2.19: hidden until
-              // the feed has its own movies row.
-              if (_movies.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 28),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        'Trending Movies',
-                        style: TextStyle(
-                          color: primaryText,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: _confirmClearWatchHistory,
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                              color: Colors.redAccent,
+                            ),
+                            label: const Text(
+                              'Clear All',
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 212,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: _movies.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 12),
-                    itemBuilder: (BuildContext context, int index) {
-                      final Anime movie = _movies[index];
-                      return SizedBox(
-                        width: 120,
-                        child: _PosterCard(
-                          anime: movie,
-                          onTap: () => widget.onOpenAnime(movie),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-              // TOP UPCOMING (0.2.6): the site's last poster row —
-              // titles that have not aired yet, most anticipated first.
-              _section(
-                title: 'Top Upcoming',
-                items: _rowUpcoming,
-                primaryText: primaryText,
-                onMore: () => _openCategory(
-                  'Top Upcoming',
-                  () => Future<List<Anime>>.value(_rowUpcoming),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 158,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: history.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 12),
+                        itemBuilder: (BuildContext context, int index) {
+                          final WatchEntry entry = history[index];
+                          return _ContinueWatchingCard(
+                            entry: entry,
+                            accent: accent,
+                            onTap: () => widget.onWatchNow(entry.toAnime()),
+                            onLongPress: () => _showListSheet(entry),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            // 0.2.69: the four rows, each in AniList's own order.
+            _section(
+              title: 'Trending Now',
+              items: _rowTrending,
+              primaryText: primaryText,
+              onMore: () => _openCategory(
+                'Trending Now',
+                () => Future<List<Anime>>.value(_rowTrending),
+              ),
+            ),
+            _section(
+              title: 'Popular This Season',
+              items: _rowPopular,
+              primaryText: primaryText,
+              onMore: () => _openCategory(
+                'Popular This Season',
+                () => Future<List<Anime>>.value(_rowPopular),
+              ),
+            ),
+            _section(
+              title: 'Top Rated',
+              items: _rowTopRated,
+              primaryText: primaryText,
+              onMore: () => _openCategory(
+                'Top Rated',
+                () => Future<List<Anime>>.value(_rowTopRated),
+              ),
+            ),
+
+            // FOR YOU (0.2.39): recommendations from what this viewer
+            // watches, finishes and likes — and never anything that
+            // resembles a dislike.
+            if (_forYou.isNotEmpty) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      'For You',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              // RANDOM ANIME (0.2.71): random titles of any format, as
-              // an inline auto-playing feed — scroll to a card and it
-              // starts by itself (muted, subbed, never fullscreen).
-              // Different every time AniBee opens.
-              RecentReleasesSection(
-                store: widget.store,
-                anilist: widget.anilist,
-                services: widget.services,
-                onOpenAnime: widget.onOpenAnime,
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 212,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: _forYou.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (BuildContext context, int index) {
+                    final Anime anime = _forYou[index];
+                    return SizedBox(
+                      width: 120,
+                      child: _PosterCard(
+                        anime: anime,
+                        onTap: () => widget.onOpenAnime(anime),
+                      ),
+                    );
+                  },
+                ),
               ),
             ],
-          ),
+            // AIRING SOON (0.2.10): upcoming episodes for followed
+            // titles, soonest first, with a live countdown. Same
+            // header style as MOVIES; the bell asks the iOS
+            // notification permission / schedules the alerts.
+            // Hidden when there is nothing airing. Sits above
+            // MOVIES, below the poster grid.
+            if (_airing.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 28),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      'Airing Soon',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: ReiconIcon(
+                        Reicon.outline.bell,
+                        size: 20,
+                        color: secondaryText,
+                      ),
+                      tooltip: 'Airing alerts',
+                      onPressed: _onAiringBell,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 212,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: _airing.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (BuildContext context, int index) {
+                    final AiringEntry entry = _airing[index];
+                    return SizedBox(
+                      width: 120,
+                      child: _AiringCard(
+                        entry: entry,
+                        // 0.2.13: the airing info travels WITH the
+                        // Anime into Detail — before, episodeCount
+                        // was AniList `episodes` (null while a
+                        // series airs → 0) and the next EP + air
+                        // date were dropped, so Detail showed the
+                        // generic "No episodes available yet" with
+                        // no upcoming episode and no synopsis.
+                        // Aired count = next episode - 1 (EP 9
+                        // airs next → 8 aired; EP 1 next → 0).
+                        onTap: () => widget.onOpenAnime(
+                          Anime(
+                            id: 'anilist-${entry.anilistId}',
+                            anilistId: entry.anilistId,
+                            title: entry.title,
+                            rating: 0,
+                            year: 0,
+                            episodeCount: entry.airedCount,
+                            genres: const <String>[],
+                            synopsis: '',
+                            gradient: const <Color>[
+                              Color(0xFF3B2A6B),
+                              Color(0xFF120E24),
+                            ],
+                            posterUrl: entry.posterUrl,
+                            nextEpisode: entry.episode,
+                            nextEpisodeIn: formatAiringCountdown(
+                              entry.airingAt,
+                            ),
+                            nextEpisodeAt: formatAiringDate(entry.airingAt),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+            // MOVIES (0.2.9): fixed last section on Home, below the
+            // grid — it ignores the genre chips and the tab bar.
+            // Horizontal poster row, same PosterCard style as the
+            // grid; a tap opens the normal Detail screen and the
+            // movie plays as a single episode. 0.2.19: hidden until
+            // the feed has its own movies row.
+            if (_movies.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 28),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      'Trending Movies',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 212,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: _movies.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (BuildContext context, int index) {
+                    final Anime movie = _movies[index];
+                    return SizedBox(
+                      width: 120,
+                      child: _PosterCard(
+                        anime: movie,
+                        onTap: () => widget.onOpenAnime(movie),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+            // TOP UPCOMING (0.2.6): the site's last poster row —
+            // titles that have not aired yet, most anticipated first.
+            _section(
+              title: 'Top Upcoming',
+              items: _rowUpcoming,
+              primaryText: primaryText,
+              onMore: () => _openCategory(
+                'Top Upcoming',
+                () => Future<List<Anime>>.value(_rowUpcoming),
+              ),
+            ),
+            // RANDOM ANIME (0.2.71): random titles of any format, as
+            // an inline auto-playing feed — scroll to a card and it
+            // starts by itself (muted, subbed, never fullscreen).
+            // Different every time AniBee opens.
+            RecentReleasesSection(
+              prefetched: _randomPrefetch,
+              store: widget.store,
+              anilist: widget.anilist,
+              services: widget.services,
+              onOpenAnime: widget.onOpenAnime,
+            ),
+          ],
+        ),
         // 0.2.13: the search card, its blurred backdrop, and the top bar
         // last so its X stays tappable while the card is open.
         if (_searchOpen) ...<Widget>[
@@ -1254,41 +1316,47 @@ class _HeroPage extends StatelessWidget {
   final VoidCallback onWatchNow;
   final VoidCallback onAdd;
 
+  /// Height of the wordmark bar (SafeArea + its row), so the artwork can
+  /// start UNDER it instead of behind it.
+  static const double _barHeight = 58;
+
   @override
   Widget build(BuildContext context) {
     final Color bg = Theme.of(context).scaffoldBackgroundColor;
-    // 0.2.14: the PORTRAIT cover is the hero art, like animetsu. The wide
-    // banner is only a fallback for a title whose cover is missing — it
-    // is far too small to fill a tall hero, which is why the hero looked
-    // zoomed in and blurry before.
+    // 0.2.72: the cover is shown WHOLE.
+    //
+    // It used to be cropped to the hero box (BoxFit.cover), which cut
+    // the top and the bottom off the key visual — and the top is where
+    // a poster keeps its title logo, right behind the black wordmark
+    // bar. A blurred copy of the same art now fills the box and the
+    // cover itself sits inside it, never cropped, below the bar.
     final String art = (anime.posterUrl ?? '').isNotEmpty
         ? anime.posterUrl!
         : (anime.bannerUrl ?? '');
     final bool airing = anime.status == 'RELEASING';
     final String year = anime.year > 0 ? '${anime.year}' : '';
+    final double topInset = MediaQuery.paddingOf(context).top + _barHeight;
     return GestureDetector(
       onTap: onDetails,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          // The cover art, cropped to the hero box like the site.
-          ColoredBox(
-            color: bg,
-            child: art.isEmpty
-                ? const SizedBox.shrink()
-                : FastImage(
-                    art,
-                    fit: BoxFit.cover,
-                    // 0.2.21: the hero box is about 900 px wide on the
-                    // biggest phone; decoding a 1500 px cover for it cost
-                    // memory and a slow first paint.
-                    cacheWidth: 900,
-                    placeholder: const SizedBox.shrink(),
-                  ),
-          ),
-          // Readability: dark at the top (the wordmark sits there), the
-          // page colour at the bottom, so the artwork melts into the
-          // first row instead of ending on a hard edge.
+          ColoredBox(color: bg),
+          if (art.isNotEmpty)
+            ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                child: FastImage(
+                  art,
+                  fit: BoxFit.cover,
+                  cacheWidth: 500,
+                  placeholder: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          // Readability: the wash is dimmed at the top (under the
+          // wordmark) and melts into the page colour at the bottom, so
+          // the artwork ends on a soft edge over the first row.
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -1296,105 +1364,123 @@ class _HeroPage extends StatelessWidget {
                 end: Alignment.bottomCenter,
                 colors: <Color>[
                   Colors.black.withValues(alpha: 0.55),
-                  Colors.black.withValues(alpha: 0.10),
-                  Colors.black.withValues(alpha: 0.10),
-                  bg.withValues(alpha: 0.92),
+                  Colors.black.withValues(alpha: 0.20),
+                  Colors.black.withValues(alpha: 0.45),
+                  bg.withValues(alpha: 0.94),
                   bg,
                 ],
-                stops: const <double>[0.0, 0.22, 0.42, 0.82, 1.0],
+                stops: const <double>[0.0, 0.25, 0.62, 0.88, 1.0],
               ),
             ),
           ),
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: 20,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  anime.title,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 30,
-                    height: 1.05,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.8,
-                    shadows: <Shadow>[
-                      Shadow(color: Color(0xCC000000), blurRadius: 16),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                // TV Show | AIRING | 2026 — the animetsu hero labels.
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: <Widget>[
-                    _HeroChip(_formatLabel(anime.format)),
-                    if (airing) const _HeroChip('AIRING', highlight: true),
-                    if (year.isNotEmpty) _HeroChip(year),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    ElevatedButton.icon(
-                      onPressed: onWatchNow,
-                      icon: const Icon(
-                        Icons.play_arrow_rounded,
-                        size: 22,
-                        color: Colors.black,
-                      ),
-                      label: const Text(
-                        'Watch Now',
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
+          Column(
+            children: <Widget>[
+              SizedBox(height: topInset),
+              // The whole cover, no crop: the box decides the size, so a
+              // phone and an iPad both show all of it.
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: art.isEmpty
+                      ? const SizedBox.shrink()
+                      : FastImage(
+                          art,
+                          fit: BoxFit.contain,
+                          cacheWidth: 1100,
+                          placeholder: const SizedBox.shrink(),
                         ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
-                        elevation: 0,
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 26,
-                          vertical: 14,
-                        ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      anime.title,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 27,
+                        height: 1.05,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.8,
+                        shadows: <Shadow>[
+                          Shadow(color: Color(0xCC000000), blurRadius: 16),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    // The round "+" — add it to the list (animetsu).
-                    GestureDetector(
-                      onTap: onAdd,
-                      child: Container(
-                        width: 50,
-                        height: 50,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black.withValues(alpha: 0.45),
-                          border: Border.all(
-                            color: accent.withValues(alpha: 0.85),
+                    const SizedBox(height: 14),
+                    // TV Show | AIRING | 2026 — the animetsu hero labels.
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        _HeroChip(_formatLabel(anime.format)),
+                        if (airing) const _HeroChip('AIRING', highlight: true),
+                        if (year.isNotEmpty) _HeroChip(year),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        ElevatedButton.icon(
+                          onPressed: onWatchNow,
+                          icon: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 22,
+                            color: Colors.black,
+                          ),
+                          label: const Text(
+                            'Watch Now',
+                            style: TextStyle(
+                              color: Colors.black,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                            elevation: 0,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 26,
+                              vertical: 12,
+                            ),
                           ),
                         ),
-                        child: const Icon(
-                          Icons.add_rounded,
-                          color: Colors.white,
-                          size: 26,
+                        const SizedBox(width: 12),
+                        // The round "+" — add it to the list (animetsu).
+                        GestureDetector(
+                          onTap: onAdd,
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.black.withValues(alpha: 0.45),
+                              border: Border.all(
+                                color: accent.withValues(alpha: 0.85),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.add_rounded,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1484,7 +1570,9 @@ class _HeroDots extends StatelessWidget {
             decoration: BoxDecoration(
               color: i == index
                   ? (isDark ? Colors.white : Colors.black87)
-                  : (isDark ? const Color(0xFF45454F) : const Color(0xFFC9C9D2)),
+                  : (isDark
+                        ? const Color(0xFF45454F)
+                        : const Color(0xFFC9C9D2)),
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -1528,7 +1616,6 @@ class _ContinueWatchingCard extends StatelessWidget {
     if (m > 0) return '${m}m';
     return '${seconds}s';
   }
-
 
   @override
   Widget build(BuildContext context) {
@@ -1668,11 +1755,7 @@ class _PosterCard extends StatelessWidget {
           Expanded(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(AppTheme.radiusTile),
-              child: PosterArt(
-                anime: anime,
-                borderRadius: 0,
-                showTitle: false,
-              ),
+              child: PosterArt(anime: anime, borderRadius: 0, showTitle: false),
             ),
           ),
           const SizedBox(height: 8),

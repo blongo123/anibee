@@ -91,8 +91,9 @@ class SearchDiagnostic {
       final String why = error == null
           ? 'AniList empty'
           : 'AniList failed: $error';
-      final String dropped =
-          droppedCount > 0 ? ' · $droppedCount unmapped' : '';
+      final String dropped = droppedCount > 0
+          ? ' · $droppedCount unmapped'
+          : '';
       return 'ok · $mappedCount from Kitsu ($why)$dropped';
     }
     if (rawMediaCount == mappedCount) {
@@ -157,13 +158,13 @@ class AniListService {
   }) async {
     final ({List<Anime> results, bool lookupFailed}) r =
         await searchAnimeDetailed(
-      query,
-      page: page,
-      genre: genre,
-      year: year,
-      status: status,
-      format: format,
-    );
+          query,
+          page: page,
+          genre: genre,
+          year: year,
+          status: status,
+          format: format,
+        );
     return r.results;
   }
 
@@ -205,7 +206,7 @@ class AniListService {
     // failure (0.2.13: a single dropped request must not wipe the
     // whole search; attempts: 2 tells the phone a retry happened).
     ({List<Anime> results, bool failed, String? error, int raw, int mapped})
-        primary = await _searchOnce(
+    primary = await _searchOnce(
       query,
       page: page,
       genre: genre,
@@ -300,8 +301,14 @@ class AniListService {
         return n.contains(base) || base.contains(n);
       });
       if (!hasBase) {
-        final ({List<Anime> results, bool failed, String? error, int raw, int mapped})
-            extra = await _searchOnce(
+        final ({
+          List<Anime> results,
+          bool failed,
+          String? error,
+          int raw,
+          int mapped,
+        })
+        extra = await _searchOnce(
           stripped,
           page: page,
           genre: genre,
@@ -310,8 +317,7 @@ class AniListService {
           format: format,
         );
         if (!extra.failed) {
-          final Set<int?> seen =
-              results.map((Anime a) => a.anilistId).toSet();
+          final Set<int?> seen = results.map((Anime a) => a.anilistId).toSet();
           for (final Anime a in extra.results) {
             if (seen.add(a.anilistId)) results.add(a);
           }
@@ -392,8 +398,10 @@ class AniListService {
   /// Kitsu) and only [searchAnimeDetailed] knows which one won, so
   /// it writes the single final diagnostic. This method just
   /// reports its own outcome (error / raw / mapped counts).
-  Future<({List<Anime> results, bool failed, String? error, int raw, int mapped})>
-      _searchOnce(
+  Future<
+    ({List<Anime> results, bool failed, String? error, int raw, int mapped})
+  >
+  _searchOnce(
     String query, {
     int page = 1,
     String? genre,
@@ -419,22 +427,24 @@ class AniListService {
   /// simplified retry when the full filtered query returns 0: if
   /// some filter combination makes AniList return empty, this is
   /// the query that proves it.
-  Future<({List<Anime> results, bool failed, String? error, int raw, int mapped})>
-      _searchOnceMinimal(String query, {int page = 1}) async {
-    return _executeSearch(
-      _searchQueryMinimal,
-      <String, Object?>{'p': page, 'n': 20, 'q': query.trim()},
-    );
+  Future<
+    ({List<Anime> results, bool failed, String? error, int raw, int mapped})
+  >
+  _searchOnceMinimal(String query, {int page = 1}) async {
+    return _executeSearch(_searchQueryMinimal, <String, Object?>{
+      'p': page,
+      'n': 20,
+      'q': query.trim(),
+    });
   }
 
   /// Run one AniList search page and map it. Shared by [_searchOnce]
   /// and [_searchOnceMinimal] so the two queries cannot drift apart
   /// in failure handling.
-  Future<({List<Anime> results, bool failed, String? error, int raw, int mapped})>
-      _executeSearch(
-    String queryString,
-    Map<String, Object?> variables,
-  ) async {
+  Future<
+    ({List<Anime> results, bool failed, String? error, int raw, int mapped})
+  >
+  _executeSearch(String queryString, Map<String, Object?> variables) async {
     late final Map<String, dynamic>? data;
     try {
       data = await _post(queryString, variables);
@@ -448,8 +458,7 @@ class AniListService {
       );
     }
     final List<dynamic>? media =
-        (data?['Page'] as Map<String, dynamic>?)?['media']
-            as List<dynamic>?;
+        (data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>?;
     if (data == null || media == null) {
       // A 200 with no data / no Page is a broken lookup, not a
       // genuine no-match — report it as a failure so the screen
@@ -507,20 +516,14 @@ class AniListService {
       '',
     );
     // "Season 2" / "Season2".
-    q = q.replaceAll(
-      RegExp(r'\s*Season\s*\d{1,2}$', caseSensitive: false),
-      '',
-    );
+    q = q.replaceAll(RegExp(r'\s*Season\s*\d{1,2}$', caseSensitive: false), '');
     // "S2" / "S02" (word-boundary so "Class S2" keeps its meaning…
     // it doesn't: "S2" alone at the end is always a season marker
     // in a search box; "Naruto S2" means season 2 of Naruto).
     q = q.replaceAll(RegExp(r'\s+S\d{1,2}$', caseSensitive: false), '');
     // "Part 2" / "Part2" — e.g. "Attack on Titan Final Season Part 2"
     // is filed under the base title + part, not under "Part 2".
-    q = q.replaceAll(
-      RegExp(r'\s*Part\s*\d{1,2}$', caseSensitive: false),
-      '',
-    );
+    q = q.replaceAll(RegExp(r'\s*Part\s*\d{1,2}$', caseSensitive: false), '');
     return q.trim();
   }
 
@@ -585,9 +588,7 @@ class AniListService {
     return media
         .map((dynamic e) => animeFromMedia(e as Map<String, dynamic>))
         .whereType<Anime>()
-        .map(
-          (Anime a) => a.episodeCount <= 0 ? a.copyWith(episodeCount: 1) : a,
-        )
+        .map((Anime a) => a.episodeCount <= 0 ? a.copyWith(episodeCount: 1) : a)
         .toList();
   }
 
@@ -678,8 +679,8 @@ class AniListService {
       });
       final List<dynamic> media =
           (data?['Page'] as Map<String, dynamic>?)?['media']
-                  as List<dynamic>? ??
-              <dynamic>[];
+              as List<dynamic>? ??
+          <dynamic>[];
       final List<Anime> out = <Anime>[];
       for (final dynamic entry in media) {
         if (entry is! Map<String, dynamic>) continue;
@@ -713,8 +714,8 @@ class AniListService {
     });
     final List<dynamic> eps =
         (data?['Media'] as Map<String, dynamic>?)?['streamingEpisodes']
-                as List<dynamic>? ??
-            <dynamic>[];
+            as List<dynamic>? ??
+        <dynamic>[];
     return matchEpisodeThumbnails(
       eps.map((dynamic e) => e as Map<String, dynamic>).toList(),
       episodeCount: episodeCount,
@@ -945,14 +946,16 @@ class AniListService {
   /// failed batch is asked again in halves. That costs a few requests
   /// only in the rare broken-edge case.
   Future<({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})>
-      _familyHops(List<int> ids) async {
+  _familyHops(List<int> ids) async {
     if (ids.isEmpty) {
       return (nodes: <int, SeasonInfo>{}, edges: <int, List<FamilyEdge>>{});
     }
     final StringBuffer q = StringBuffer('{');
     for (int i = 0; i < ids.length; i++) {
-      q.write('m$i:Media(id:${ids[i]},type:ANIME){$_familyNodeFields '
-          '$_familyDeepFields}');
+      q.write(
+        'm$i:Media(id:${ids[i]},type:ANIME){$_familyNodeFields '
+        '$_familyDeepFields}',
+      );
     }
     q.write('}');
     final Map<String, dynamic>? data = await _postSafe(
@@ -965,9 +968,9 @@ class AniListService {
       }
       final int half = ids.length ~/ 2;
       final ({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})
-          first = await _familyHops(ids.sublist(0, half));
+      first = await _familyHops(ids.sublist(0, half));
       final ({Map<int, SeasonInfo> nodes, Map<int, List<FamilyEdge>> edges})
-          second = await _familyHops(ids.sublist(half));
+      second = await _familyHops(ids.sublist(half));
       return (
         nodes: <int, SeasonInfo>{...first.nodes, ...second.nodes},
         edges: <int, List<FamilyEdge>>{...first.edges, ...second.edges},
@@ -1010,8 +1013,7 @@ class AniListService {
       final Map<String, dynamic> edge = raw as Map<String, dynamic>;
       final String relation = (edge['relationType'] as String?) ?? '';
       if (!_familyRelations.contains(relation)) continue;
-      final Map<String, dynamic>? node =
-          edge['node'] as Map<String, dynamic>?;
+      final Map<String, dynamic>? node = edge['node'] as Map<String, dynamic>?;
       if (node == null) continue;
       final String? type = node['type'] as String?;
       if (type != null && type != 'ANIME') continue;
@@ -1037,9 +1039,7 @@ class AniListService {
       coverUrl:
           (node['coverImage'] as Map<String, dynamic>?)?['large'] as String?,
       sortKey: year > 0
-          ? year * 10000 +
-                (month > 0 ? month : 12) * 100 +
-                (day > 0 ? day : 28)
+          ? year * 10000 + (month > 0 ? month : 12) * 100 + (day > 0 ? day : 28)
           : 0,
       startLabel: _dateLabel(year, month, day),
     );
@@ -1153,8 +1153,7 @@ class AniListService {
         ' studios(isMain:true){nodes{name}} genres averageScore}}';
     final Map<String, dynamic>? data = await _postSafe(
       q,
-      const <String, Object?>{
-      },
+      const <String, Object?>{},
     );
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
     return media == null ? null : MediaDetails.fromMedia(media);
@@ -1245,8 +1244,7 @@ class AniListService {
         ' statusDistribution{status amount}}}}';
     final Map<String, dynamic>? data = await _postSafe(
       q,
-      const <String, Object?>{
-      },
+      const <String, Object?>{},
     );
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
     return media == null ? null : AnimeStats.fromMedia(media);
@@ -1269,17 +1267,12 @@ class AniListService {
         ' nextAiringEpisode{episode airingAt}}}}}}';
     final Map<String, dynamic>? data = await _postSafe(
       q,
-      const <String, Object?>{
-      },
+      const <String, Object?>{},
     );
     final Map<String, dynamic>? media = data?['Media'] as Map<String, dynamic>?;
     return media == null
         ? <Anime>[]
-        : recommendationsFromMedia(
-            media,
-            excludeId: anilistId,
-            limit: limit,
-          );
+        : recommendationsFromMedia(media, excludeId: anilistId, limit: limit);
   }
 
   /// The `recommendations` connection of one media node, mapped to
@@ -1293,8 +1286,8 @@ class AniListService {
   }) {
     final List<dynamic> nodes =
         ((media['recommendations'] as Map<String, dynamic>?)?['nodes']
-                as List<dynamic>?) ??
-            <dynamic>[];
+            as List<dynamic>?) ??
+        <dynamic>[];
     final Set<int> seen = <int>{excludeId};
     final List<Anime> out = <Anime>[];
     for (final dynamic raw in nodes) {
@@ -1336,7 +1329,8 @@ class AniListService {
       'perPage': limit + 1,
     });
     final List<dynamic> media =
-        ((data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>?) ??
+        ((data?['Page'] as Map<String, dynamic>?)?['media']
+            as List<dynamic>?) ??
         <dynamic>[];
     final List<Anime> out = <Anime>[];
     for (final dynamic raw in media) {
@@ -1551,9 +1545,7 @@ class AniListService {
   /// when the GraphQL call threw; `id` is null in both failure
   /// cases. Uses [_post] (throwing) instead of [searchAnime]'s
   /// swallowing [_postSafe], so a dead network is visible.
-  Future<({int? id, bool lookupFailed})> resolveIdDetailed(
-    String title,
-  ) async {
+  Future<({int? id, bool lookupFailed})> resolveIdDetailed(String title) async {
     late final Map<String, dynamic>? data;
     try {
       data = await _post(_searchQuery, searchVariables(title));
@@ -1602,7 +1594,8 @@ class AniListService {
       if (viewer == null) return null;
       return (
         name: viewer['name'] as String? ?? 'AniList user',
-        avatar: (viewer['avatar'] as Map<String, dynamic>?)?['large'] as String?,
+        avatar:
+            (viewer['avatar'] as Map<String, dynamic>?)?['large'] as String?,
         banner: viewer['bannerImage'] as String?,
       );
     } catch (_) {
@@ -1680,13 +1673,11 @@ class AniListService {
         if (anime == null) continue;
         final String status = entry['status'] as String? ?? '';
         if (status.isEmpty) continue;
-        out.add(
-          (
-            anime: anime,
-            status: status,
-            progress: (entry['progress'] as num?)?.toInt() ?? 0,
-          ),
-        );
+        out.add((
+          anime: anime,
+          status: status,
+          progress: (entry['progress'] as num?)?.toInt() ?? 0,
+        ));
       }
     }
     return out;
@@ -1705,11 +1696,9 @@ class AniListService {
           r'status progress media{id idMal title{romaji english native}'
           r'coverImage{large extraLarge}format episodes seasonYear'
           r'averageScore genres description status countryOfOrigin}}}}';
-      final Map<String, dynamic>? data = await _post(
-        q,
-        <String, Object?>{'u': me.id},
-        token: token,
-      );
+      final Map<String, dynamic>? data = await _post(q, <String, Object?>{
+        'u': me.id,
+      }, token: token);
       if (data == null) return <AnilistListEntry>[];
       return parseUserListEntries(data);
     } catch (_) {
@@ -1743,7 +1732,8 @@ class AniListService {
           <String, Object?>{'ids': chunk},
         );
         final List<dynamic> media =
-            (data?['Page'] as Map<String, dynamic>?)?['media'] as List<dynamic>? ??
+            (data?['Page'] as Map<String, dynamic>?)?['media']
+                as List<dynamic>? ??
             <dynamic>[];
         for (final dynamic raw in media) {
           if (raw is! Map<String, dynamic>) continue;
@@ -1790,8 +1780,7 @@ class AniListService {
       // copy of this exact query — an old characters block beats an
       // empty one — and only then retry once through the queue.
       if (!e.message.contains('Rate limited')) return null;
-      final Map<String, dynamic>? old =
-          _stale[_cacheKey(query, variables)];
+      final Map<String, dynamic>? old = _stale[_cacheKey(query, variables)];
       if (old != null) return old;
       try {
         return await _post(query, variables);
@@ -1812,8 +1801,7 @@ class AniListService {
   /// stats just silently vanished. A cache in front of the socket makes
   /// re-opening a title instant and leaves rate-limit room for the next
   /// one. Keyed by query + variables; user-token calls are never cached.
-  final Map<String, _AniListCacheEntry> _cache =
-      <String, _AniListCacheEntry>{};
+  final Map<String, _AniListCacheEntry> _cache = <String, _AniListCacheEntry>{};
   static const Duration _cacheTtl = Duration(minutes: 30);
   static const int _cacheMaxEntries = 120;
 
@@ -1856,10 +1844,8 @@ class AniListService {
   ///    retries.
   /// Identical queries already in flight are shared ([_inFlight]), so
   /// opening a title twice costs one request, not two.
-  /// 0.2.25: 20 ms, not 90. The burst guard still exists (a page never
-  /// fires fifty calls at once), but 90 ms of dead time after EVERY
-  /// answer was paid by every screen: a page that asks six things sat
-  /// ~0.5 s longer than it had to, on top of the network time.
+  /// 0.2.72: a small pause after each answer, so a page never fires
+  /// fifty calls at the same moment.
   static const Duration _minGap = Duration(milliseconds: 20);
 
   /// 0.2.50: more than one request may be in flight. One lane made a
@@ -1873,7 +1859,19 @@ class AniListService {
   /// behind the first two (the grey blocks that filled in one by one).
   /// A 429 still sets the shared cooldown below, so the extra lanes
   /// cannot turn into a rate-limit storm.
-  static const int _maxConcurrent = 8;
+  static const int _maxConcurrent = 6;
+
+  /// 0.2.72: THE limit. AniList allows 30 requests a minute (fewer while
+  /// it is busy). The app used to spend that allowance on guesses — a
+  /// dozen detail pages pre-loading at launch, ten "For You" queries in
+  /// a row — so the request the user was actually waiting for came back
+  /// 429, waited out the shared cooldown, and the blocks on screen
+  /// arrived a minute late. That is why leaving the page and coming
+  /// back showed them: by then the answer was cached. Requests are now
+  /// paced to 24 a minute, under the limit, so a 429 should not happen
+  /// at all; the prefetch that ate the allowance is gone (HomeScreen).
+  static const int _perMinute = 24;
+  final List<int> _sentAt = <int>[];
   int _active = 0;
   DateTime? _cooldownUntil;
   final Map<String, Future<Map<String, dynamic>?>> _inFlight =
@@ -1887,22 +1885,50 @@ class AniListService {
   String _cacheKey(String query, Map<String, Object?> variables) =>
       '$query|${jsonEncode(variables)}';
 
-  /// Run [task] once a slot is free, obeying the shared cooldown.
+  /// Run [task] once a slot is free, the shared cooldown has passed and
+  /// the minute's allowance has room. The slot is released BEFORE the
+  /// small gap, so the next request starts while this one settles — the
+  /// old code held the lane through the pause (0.2.72).
   Future<T> _enqueue<T>(Future<T> Function() task) async {
     while (_active >= _maxConcurrent) {
       await Future<void>.delayed(const Duration(milliseconds: 25));
     }
     _active++;
     try {
-      final DateTime? until = _cooldownUntil;
-      if (until != null) {
-        final Duration wait = until.difference(DateTime.now());
-        if (wait > Duration.zero) await Future<void>.delayed(wait);
-      }
+      await _waitForCooldown();
+      await _waitForRoom();
       return await task();
     } finally {
       _active--;
-      await Future<void>.delayed(_minGap);
+      unawaited(Future<void>.delayed(_minGap));
+    }
+  }
+
+  /// Wait out a rate-limit cooldown set by any request.
+  Future<void> _waitForCooldown() async {
+    final DateTime? until = _cooldownUntil;
+    if (until == null) return;
+    final Duration wait = until.difference(DateTime.now());
+    if (wait <= Duration.zero) {
+      _cooldownUntil = null;
+      return;
+    }
+    await Future<void>.delayed(wait);
+    _cooldownUntil = null;
+  }
+
+  /// Never more than [_perMinute] requests in a rolling minute: a 429
+  /// costs far more time than the wait here.
+  Future<void> _waitForRoom() async {
+    while (true) {
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      _sentAt.removeWhere((int at) => now - at >= 60000);
+      if (_sentAt.length < _perMinute) {
+        _sentAt.add(now);
+        return;
+      }
+      final int wait = 60000 - (now - _sentAt.first) + 30;
+      await Future<void>.delayed(Duration(milliseconds: wait.clamp(30, 2000)));
     }
   }
 
@@ -1924,8 +1950,7 @@ class AniListService {
     }
     final String key = _cacheKey(query, variables);
     final _AniListCacheEntry? hit = _cache[key];
-    if (hit != null &&
-        DateTime.now().difference(hit.at) < _cacheTtl) {
+    if (hit != null && DateTime.now().difference(hit.at) < _cacheTtl) {
       return Future<Map<String, dynamic>?>.value(hit.data);
     }
     final Future<Map<String, dynamic>?>? pending = _inFlight[key];
@@ -1978,13 +2003,10 @@ class AniListService {
     Map<String, Object?> variables, {
     String? token,
   }) async {
-    final String cacheKey = token == null
-        ? _cacheKey(query, variables)
-        : '';
+    final String cacheKey = token == null ? _cacheKey(query, variables) : '';
     if (cacheKey.isNotEmpty) {
       final _AniListCacheEntry? hit = _cache[cacheKey];
-      if (hit != null &&
-          DateTime.now().difference(hit.at) < _cacheTtl) {
+      if (hit != null && DateTime.now().difference(hit.at) < _cacheTtl) {
         return hit.data;
       }
       if (hit != null) {
@@ -2012,18 +2034,27 @@ class AniListService {
         )
         .timeout(const Duration(seconds: 15));
 
-    final http.Response resp = await send();
-    // 0.2.49: a 429 sets the SHARED cooldown and fails fast — every
-    // queued request (this screen's other blocks included) waits it out
-    // together, instead of each sleeping through its own retries and
-    // some giving up empty. Retry-After is honoured when AniList sends
-    // it; the cooldown is capped so the app never freezes for a minute.
+    http.Response resp = await send();
+    // 0.2.49: a 429 sets the SHARED cooldown — every queued request (this
+    // screen's other blocks included) waits it out together, instead of
+    // each sleeping through its own retries and some giving up empty.
+    // Retry-After is honoured when AniList sends it; the cooldown is
+    // capped so the app never freezes for a minute.
+    // 0.2.72: and the request retries ONCE here, after that cooldown.
+    // The old code threw straight away, so one 429 left a block empty
+    // until the page was opened again ("go back and it loads").
     if (resp.statusCode == 429) {
       final int? after = int.tryParse(resp.headers['retry-after'] ?? '');
       final Duration wait = after != null && after > 0
           ? Duration(seconds: after.clamp(1, 10))
-          : const Duration(seconds: 3);
+          : const Duration(seconds: 2);
       _cooldownUntil = DateTime.now().add(wait);
+      await Future<void>.delayed(wait);
+      _cooldownUntil = null;
+      resp = await send();
+    }
+    if (resp.statusCode == 429) {
+      _cooldownUntil = DateTime.now().add(const Duration(seconds: 3));
       throw const AniListException('Rate limited — try again in a minute');
     }
     if (resp.statusCode != 200) {
@@ -2039,8 +2070,7 @@ class AniListService {
           : 'AniList error';
       throw AniListException(message);
     }
-    final Map<String, dynamic>? data =
-        decoded['data'] as Map<String, dynamic>?;
+    final Map<String, dynamic>? data = decoded['data'] as Map<String, dynamic>?;
     if (cacheKey.isNotEmpty && data != null) {
       if (_cache.length >= _cacheMaxEntries) {
         _cache.remove(_cache.keys.first);
@@ -2274,7 +2304,8 @@ class MediaDetails {
       ],
       nativeTitle: (title?['native'] as String?)?.trim() ?? '',
       synonyms: <String>[
-        for (final dynamic s in (m['synonyms'] as List<dynamic>?) ?? <dynamic>[])
+        for (final dynamic s
+            in (m['synonyms'] as List<dynamic>?) ?? <dynamic>[])
           if (s is String && s.trim().isNotEmpty) s.trim(),
       ],
       startDate: formatPartialDate(m['startDate'] as Map<String, dynamic>?),
@@ -2283,10 +2314,9 @@ class MediaDetails {
       seasonYear: (m['seasonYear'] as num?)?.toInt() ?? 0,
       country: m['countryOfOrigin'] as String? ?? '',
       hashtag: (m['hashtag'] as String?)?.trim() ?? '',
-      trailerVideoId:
-          rawTrailerId == null || rawTrailerId.trim().isEmpty
-              ? null
-              : rawTrailerId.trim(),
+      trailerVideoId: rawTrailerId == null || rawTrailerId.trim().isEmpty
+          ? null
+          : rawTrailerId.trim(),
       trailerSite: trailer?['site'] as String?,
     );
   }
@@ -2313,8 +2343,20 @@ String formatPartialDate(Map<String, dynamic>? d) {
   final int month = (d['month'] as num?)?.toInt() ?? 0;
   final int day = (d['day'] as num?)?.toInt() ?? 0;
   if (year <= 0) return '';
-  const List<String> months = <String>['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const List<String> months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
   if (month < 1 || month > 12) return '$year';
   if (day < 1 || day > 31) return '${months[month - 1]} $year';
   return '${months[month - 1]} $day, $year';
@@ -2403,8 +2445,8 @@ class MediaPeople {
 
     final List<dynamic> charEdges =
         ((m['characters'] as Map<String, dynamic>?)?['edges']
-                as List<dynamic>?) ??
-            <dynamic>[];
+            as List<dynamic>?) ??
+        <dynamic>[];
     final List<CharacterEntry> characters = <CharacterEntry>[];
     for (final dynamic raw in charEdges) {
       if (raw is! Map<String, dynamic>) continue;
@@ -2416,15 +2458,15 @@ class MediaPeople {
       final Map<String, dynamic>? va = vas.isEmpty
           ? null
           : (vas.first is Map<String, dynamic>
-              ? vas.first as Map<String, dynamic>
-              : null);
+                ? vas.first as Map<String, dynamic>
+                : null);
       final List<dynamic> vasEn =
           (raw['voiceActorsEnglish'] as List<dynamic>?) ?? <dynamic>[];
       final Map<String, dynamic>? vaEn = vasEn.isEmpty
           ? null
           : (vasEn.first is Map<String, dynamic>
-              ? vasEn.first as Map<String, dynamic>
-              : null);
+                ? vasEn.first as Map<String, dynamic>
+                : null);
       characters.add(
         CharacterEntry(
           name: name,
@@ -2434,8 +2476,8 @@ class MediaPeople {
           voiceActorImageUrl: imageOf(va),
           voiceActorLanguage:
               (va?['languageV2'] as String?)?.trim().isNotEmpty == true
-                  ? (va!['languageV2'] as String).trim()
-                  : 'JAPANESE',
+              ? (va!['languageV2'] as String).trim()
+              : 'JAPANESE',
           voiceActorEnglish: nameOf(vaEn),
           voiceActorEnglishImageUrl: imageOf(vaEn),
         ),
@@ -2444,7 +2486,7 @@ class MediaPeople {
 
     final List<dynamic> staffEdges =
         ((m['staff'] as Map<String, dynamic>?)?['edges'] as List<dynamic>?) ??
-            <dynamic>[];
+        <dynamic>[];
     final List<StaffEntry> staff = <StaffEntry>[];
     for (final dynamic raw in staffEdges) {
       if (raw is! Map<String, dynamic>) continue;
@@ -2529,8 +2571,7 @@ class AnimeStats {
   /// Build from one AniList media node (`statsFor`'s query). Tolerates
   /// missing fields and unknown distribution keys. Pure.
   static AnimeStats fromMedia(Map<String, dynamic> m) {
-    final Map<String, dynamic>? stats =
-        m['stats'] as Map<String, dynamic>?;
+    final Map<String, dynamic>? stats = m['stats'] as Map<String, dynamic>?;
     int likes = 0;
     int dislikes = 0;
     int votes = 0;
@@ -2667,11 +2708,8 @@ int? seasonNumberInTitle(String text) {
     r'(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season|part\s+(\d+)|cour\s+(\d+)|(\d+)\s*$)',
   ).firstMatch(t);
   if (m == null) return null;
-  final String? num = m.group(1) ??
-      m.group(2) ??
-      m.group(3) ??
-      m.group(4) ??
-      m.group(5);
+  final String? num =
+      m.group(1) ?? m.group(2) ?? m.group(3) ?? m.group(4) ?? m.group(5);
   return int.tryParse(num ?? '');
 }
 

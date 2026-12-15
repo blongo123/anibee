@@ -43,6 +43,16 @@ class AppChrome extends ChangeNotifier {
   bool _pageOnTop = true;
   bool _suspended = true;
 
+  /// 0.2.72 — YouTube-style chrome. The Home page sets this while the
+  /// user scrolls: down means the wordmark bar AND the navigation bar
+  /// leave the screen, up (or back at the very top) means both return.
+  ///
+  /// It is its own [ValueNotifier], NOT a [notifyListeners] flag: a
+  /// scroll that flips it must repaint the two bars only, not the whole
+  /// tab shell and every Home row (that would be a stutter per scroll
+  /// direction change).
+  final ValueNotifier<bool> scrollHidden = ValueNotifier<bool>(false);
+
   /// 0.2.68: WHY A SET AND NOT A COUNTER. The bar used to be hidden by a
   /// number that each screen raised in `initState` and lowered in
   /// `dispose`. If any `dispose` skipped its one `showNav` (an exception
@@ -63,6 +73,8 @@ class AppChrome extends ChangeNotifier {
   bool get navVisible => !_suspended && _pageOnTop && _hides.isEmpty;
 
   void setTab(int index) {
+    // A new destination always starts with its chrome on screen.
+    scrollHidden.value = false;
     if (_tab == index) return;
     _tab = index;
     notifyListeners();
@@ -84,7 +96,10 @@ class AppChrome extends ChangeNotifier {
 
   /// Back at the tab shell: nothing can own a hide there, so clear them
   /// all. A safety net for a screen that never reached its `showNav`.
+  /// The scroll-hidden bars come back too (0.2.72): a page opened from a
+  /// scrolled-down Home must not leave the next page without a bar.
   void resetHides() {
+    scrollHidden.value = false;
     if (_hides.isEmpty) return;
     _hides.clear();
     notifyListeners();
@@ -114,6 +129,7 @@ class AppChrome extends ChangeNotifier {
   /// open on top of the shell — YouTube's behaviour when you pick a
   /// destination from a video page.
   void selectTab(int index) {
+    scrollHidden.value = false;
     setTab(index);
     final NavigatorState? nav = navigatorKey.currentState;
     if (nav != null && nav.canPop()) {
@@ -130,6 +146,9 @@ class ChromeRouteObserver extends NavigatorObserver {
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPush(route, previousRoute);
     AppChrome.instance.routeChanged(pageOnTop: _isPage(route));
+    // 0.2.72: a page opened from a scrolled-down Home gets its bars
+    // back — the scroll-hidden state belongs to Home's list only.
+    AppChrome.instance.scrollHidden.value = false;
   }
 
   @override
@@ -159,7 +178,8 @@ class ChromeRouteObserver extends NavigatorObserver {
   }
 
   /// A null route means "nothing above the shell" — a page.
-  bool _isPage(Route<dynamic>? route) => route == null || route is PageRoute<dynamic>;
+  bool _isPage(Route<dynamic>? route) =>
+      route == null || route is PageRoute<dynamic>;
 }
 
 /// The floating navigation pill, drawn above every route (0.2.56).
@@ -174,7 +194,14 @@ class GlobalNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[AppChrome.instance, store]),
+      // 0.2.72: the scroll flag is a ValueNotifier, so it joins the same
+      // listenable — the bar leaves and returns with the scroll without
+      // rebuilding the page behind it.
+      listenable: Listenable.merge(<Listenable>[
+        AppChrome.instance,
+        AppChrome.instance.scrollHidden,
+        store,
+      ]),
       builder: (BuildContext context, Widget? _) {
         final AppChrome chrome = AppChrome.instance;
         // The keyboard owns the bottom of the screen: the bar would
@@ -186,9 +213,12 @@ class GlobalNavBar extends StatelessWidget {
         // pill still steps off the Settings page (0.2.61), because it
         // floated over the last rows of the list.
         final bool flat = store.navStyle == kFlatNavStyle;
+        // 0.2.72: scrolling down on Home takes the bar away; a small
+        // scroll up brings it back, exactly like YouTube's bottom bar.
         final bool show =
             chrome.navVisible &&
             !keyboard &&
+            !chrome.scrollHidden.value &&
             (flat || chrome.tab != kSettingsTab);
         final bool wide = isWideScreen(context);
         final bool isDark = Theme.of(context).brightness == Brightness.dark;

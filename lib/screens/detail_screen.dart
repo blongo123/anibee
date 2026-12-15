@@ -90,6 +90,7 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     return _trailer;
   }
+
   late List<Episode> _episodes;
 
   /// The anime shown on this screen. Starts as the opened anime;
@@ -162,10 +163,14 @@ class _DetailScreenState extends State<DetailScreen> {
     // to show the navigation pill floating over the loading card.
     if (widget.resumeDirectly) AppChrome.instance.hideNav(this);
     unawaited(_viewer.load());
-    unawaited(_loadDetails());
     _seasonsFuture = _loadSeasons();
     // 0.2.20: one request paints the banner, trailer, cast, stats and
     // "more like this" together — the page is whole when it lands.
+    // 0.2.72: and it REPLACES _loadDetails(). Both asked AniList for the
+    // same entry at the same moment, so every page opened spent two of
+    // the 30 requests a minute on one answer. The bundle fills the
+    // synopsis / episode count / next airing itself (see below); the
+    // separate call is kept only as the fallback when the bundle fails.
     unawaited(_loadBundle());
     unawaited(_loadEpisodeThumbnails());
     unawaited(_loadEpisodeMetadata());
@@ -250,8 +255,9 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     // 0.2.33: the whole FAMILY, not just the TV chain — movies, OVAs,
     // specials and ONAs are part of the story and belong in the row.
-    final ({List<SeasonInfo> entries, bool failed}) family =
-        await _services.anilist.fetchFamily(anilistId);
+    final ({List<SeasonInfo> entries, bool failed}) family = await _services
+        .anilist
+        .fetchFamily(anilistId);
     List<SeasonInfo> seasons = family.entries;
     bool failed = family.failed;
     if (!mounted) return;
@@ -309,8 +315,8 @@ class _DetailScreenState extends State<DetailScreen> {
     // per episode (the pictures the site shows), plus that episode's
     // title, description and air date. AniList's `streamingEpisodes`
     // (a handful of "Episode 1" stills) stays as the fallback.
-    final Map<int, AnimetsuEpisode> stills =
-        await _services.animetsu.episodeMap(anilistId);
+    final Map<int, AnimetsuEpisode> stills = await _services.animetsu
+        .episodeMap(anilistId);
     if (!mounted) return;
     if (_anime.anilistId != null && _anime.anilistId != anilistId) return;
     if (stills.isNotEmpty) {
@@ -354,15 +360,12 @@ class _DetailScreenState extends State<DetailScreen> {
     // description, air date, still) this second request is one more
     // wait for nothing — and its late answer used to overwrite the
     // real screencap. Animetsu is cached by then, so the check is free.
-    final Map<int, AnimetsuEpisode> animetsu =
-        await _services.animetsu.episodeMap(anilistId);
+    final Map<int, AnimetsuEpisode> animetsu = await _services.animetsu
+        .episodeMap(anilistId);
     if (!mounted) return;
     if (animetsu.isNotEmpty) return;
-    final List<KitsuEpisodeMeta> metas =
-        await _services.kitsuEpisodes.fetchForAnilistId(
-      anilistId,
-      episodeCount: _anime.episodeCount,
-    );
+    final List<KitsuEpisodeMeta> metas = await _services.kitsuEpisodes
+        .fetchForAnilistId(anilistId, episodeCount: _anime.episodeCount);
     if (!mounted || metas.isEmpty) return;
     if (_anime.anilistId != null && _anime.anilistId != anilistId) return;
     final Map<int, KitsuEpisodeMeta> byNumber = <int, KitsuEpisodeMeta>{
@@ -387,12 +390,22 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   /// The AniList id for this title, resolving once per visit (0.2.40).
-  Future<int?> _anilistId() async {
+  ///
+  /// 0.2.72: one lookup for the whole page. The bundle, the family, the
+  /// stills and the episode metadata all ask for the id at the same
+  /// moment; a title with no stored id used to start four identical
+  /// search requests, and each one waited for a slot.
+  Future<int?>? _idLookup;
+
+  Future<int?> _anilistId() {
     final int? known = _anime.anilistId ?? _resolvedAnilistId;
-    if (known != null) return known;
-    final int? resolved = await _services.anilist.resolveId(_anime.title);
-    if (resolved != null) _resolvedAnilistId = resolved;
-    return resolved;
+    if (known != null) return Future<int?>.value(known);
+    return _idLookup ??= _services.anilist.resolveId(_anime.title).then((
+      int? id,
+    ) {
+      if (id != null) _resolvedAnilistId = id;
+      return id;
+    });
   }
 
   /// 0.2.20: THE WHOLE PAGE FROM ONE REQUEST.
@@ -418,6 +431,7 @@ class _DetailScreenState extends State<DetailScreen> {
     final MediaBundle? bundle = await _services.anilist.detailBundle(anilistId);
     if (!mounted || !_sameEntry(anilistId)) return;
     if (bundle == null) {
+      unawaited(_loadDetails());
       unawaited(_loadPeople(anilistId));
       unawaited(_loadExtras());
       return;
@@ -572,6 +586,8 @@ class _DetailScreenState extends State<DetailScreen> {
       // OVA / special has no position, so it stays standalone.
       _anime = animeFromSeasonInfo(season);
       _resolvedAnilistId = season.id;
+      // The new entry carries its own id, so the old lookup is done.
+      _idLookup = null;
       _episodes = mockEpisodes(_anime);
       // 0.2.35: a new entry has its own AniList stats, overview and
       // recommendations — drop the old ones instead of showing the
@@ -593,14 +609,11 @@ class _DetailScreenState extends State<DetailScreen> {
     setState(() {
       if (full == null || _anime.anilistId != season.id) return;
       _anime = full.copyWith(
-        seasonNumber: season.tvIndex > 0
-            ? season.tvIndex
-            : full.seasonNumber,
+        seasonNumber: season.tvIndex > 0 ? season.tvIndex : full.seasonNumber,
       );
       // A movie / OVA reports 0 episodes on AniList; the family row had
       // the real count, so only rebuild when the full entry disagrees.
-      if (_anime.episodeCount > 0 &&
-          _anime.episodeCount != _episodes.length) {
+      if (_anime.episodeCount > 0 && _anime.episodeCount != _episodes.length) {
         _episodes = mockEpisodes(_anime);
       }
     });
@@ -905,28 +918,28 @@ class _DetailScreenState extends State<DetailScreen> {
     await MiniPlayerController.instance.closeIfOther(_ensureTrailer());
     if (!mounted) return;
     final Route<void> route = SmoothPageRoute<void>(
-        builder: (BuildContext context) => WatchScreen(
-          ownsPlayer: widget.resumeDirectly,
-          store: _store,
-          services: _services,
-          anime: _anime,
-          episodes: _episodes,
-          initialEpisode: initial,
-          trailer: _ensureTrailer(),
-          stream: stream,
-          subDub: _subDub,
-          popularity: _stats?.popularity ?? 0,
-          related: _relatedAnime(),
-          similar: _similar,
-          episodeComments: _viewer.options.comments,
-          onEpisodeChanged: _onPlayerEpisodeChanged,
-          onServerChanged: _onPlayerServerChanged,
-          onOpenAnime: _openAnimePage,
-          // 0.2.55: opened from this page, so it sits directly above
-          // it — tapping the title just closes the watch page.
-          animePageBelow: !widget.resumeDirectly,
-        ),
-      );
+      builder: (BuildContext context) => WatchScreen(
+        ownsPlayer: widget.resumeDirectly,
+        store: _store,
+        services: _services,
+        anime: _anime,
+        episodes: _episodes,
+        initialEpisode: initial,
+        trailer: _ensureTrailer(),
+        stream: stream,
+        subDub: _subDub,
+        popularity: _stats?.popularity ?? 0,
+        related: _relatedAnime(),
+        similar: _similar,
+        episodeComments: _viewer.options.comments,
+        onEpisodeChanged: _onPlayerEpisodeChanged,
+        onServerChanged: _onPlayerServerChanged,
+        onOpenAnime: _openAnimePage,
+        // 0.2.55: opened from this page, so it sits directly above
+        // it — tapping the title just closes the watch page.
+        animePageBelow: !widget.resumeDirectly,
+      ),
+    );
     // 0.2.49: the resume path REPLACES this page — the user lands on
     // the episode, and Back from it never re-shows the anime page.
     if (widget.resumeDirectly) {
@@ -947,11 +960,11 @@ class _DetailScreenState extends State<DetailScreen> {
     // window instead of dying, so the user can keep browsing and come
     // back. Only a paused/ended player is stopped.
     final bool playing =
-        _trailer.loaded && _trailer.player.state.playing &&
+        _trailer.loaded &&
+        _trailer.player.state.playing &&
         _trailer.player.state.position > Duration.zero;
     if (playing) {
-      final int episode =
-          _store.progressEpisodeFor(_anime) ?? initial.number;
+      final int episode = _store.progressEpisodeFor(_anime) ?? initial.number;
       MiniPlayerController.instance.attach(
         _trailer,
         title: _anime.title,
@@ -1000,11 +1013,8 @@ class _DetailScreenState extends State<DetailScreen> {
   void _openAnimePage(Anime anime) {
     Navigator.of(context).push(
       SmoothPageRoute<void>(
-        builder: (BuildContext context) => DetailScreen(
-          anime: anime,
-          store: _store,
-          services: _services,
-        ),
+        builder: (BuildContext context) =>
+            DetailScreen(anime: anime, store: _store, services: _services),
       ),
     );
   }
@@ -1255,10 +1265,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Future<void> _openUrl(String url) async {
     try {
-      await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      );
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     } catch (_) {
       if (mounted) {
         TopNotification.show(context, 'Link open nahi hua — dobara try karo.');
@@ -1268,8 +1275,9 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Future<void> _shareAnime() async {
     final int? id = _anime.anilistId;
-    final String link =
-        id == null ? _anime.title : 'https://anilist.co/anime/$id';
+    final String link = id == null
+        ? _anime.title
+        : 'https://anilist.co/anime/$id';
     await Clipboard.setData(ClipboardData(text: link));
     if (mounted) TopNotification.show(context, 'Link copied.');
   }
@@ -1462,7 +1470,11 @@ class _DetailScreenState extends State<DetailScreen> {
                       ),
                     ),
                   ),
-                  row('banner', 'Banner art', 'The wide image above the poster'),
+                  row(
+                    'banner',
+                    'Banner art',
+                    'The wide image above the poster',
+                  ),
                   row('people', 'Characters & staff', 'Voice actors and crew'),
                   row('trailer', 'Trailer', 'The YouTube card in Overview'),
                   row(
@@ -1554,21 +1566,19 @@ class _DetailScreenState extends State<DetailScreen> {
                     duration: const Duration(milliseconds: 220),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (
-                      Widget child,
-                      Animation<double> animation,
-                    ) {
-                      return FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: const Offset(0, 0.015),
-                            end: Offset.zero,
-                          ).animate(animation),
-                          child: child,
-                        ),
-                      );
-                    },
+                    transitionBuilder:
+                        (Widget child, Animation<double> animation) {
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.015),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
+                            ),
+                          );
+                        },
                     child: KeyedSubtree(
                       key: ValueKey<int>(_tab),
                       child: _buildTabBody(context, accent),
@@ -1591,7 +1601,8 @@ class _DetailScreenState extends State<DetailScreen> {
     await showSearchOverlay(
       context,
       animetsu: widget.services.animetsu,
-      anilistSearch: (String query) => widget.services.anilist.searchAnime(query),
+      anilistSearch: (String query) =>
+          widget.services.anilist.searchAnime(query),
       onOpenAnime: (Anime anime) {
         if (!mounted) return;
         Navigator.of(context).push(
@@ -1627,11 +1638,7 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   /// Banner + poster + title + chips + synopsis + actions + My List.
-  Widget _buildHead(
-    BuildContext context,
-    Color accent, {
-    required bool saved,
-  }) {
+  Widget _buildHead(BuildContext context, Color accent, {required bool saved}) {
     final UiColors c = UiColors.of(context);
     final Color surface = c.isDark ? _kSurface : _kSurfaceLight;
     final List<String> chips = <String>[
@@ -1919,10 +1926,7 @@ class _DetailScreenState extends State<DetailScreen> {
             onTap: _pickListStatus,
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: surface,
                 borderRadius: BorderRadius.circular(12),
@@ -1984,10 +1988,7 @@ class _DetailScreenState extends State<DetailScreen> {
         label: 'Start',
         value: d?.startDate.isNotEmpty == true ? d!.startDate : '',
       ),
-      (
-        label: 'End',
-        value: d?.endDate.isNotEmpty == true ? d!.endDate : '',
-      ),
+      (label: 'End', value: d?.endDate.isNotEmpty == true ? d!.endDate : ''),
       (label: 'Season', value: _seasonText()),
       (label: 'Status', value: statusLabel(d?.status)),
       (
@@ -2010,9 +2011,7 @@ class _DetailScreenState extends State<DetailScreen> {
       ),
       (label: 'Synonyms', value: synonyms),
     ];
-    return rows
-        .where((MetaCell row) => row.value.trim().isNotEmpty)
-        .toList();
+    return rows.where((MetaCell row) => row.value.trim().isNotEmpty).toList();
   }
 
   Widget _buildOverviewTab(BuildContext context, Color accent) {
@@ -2020,9 +2019,9 @@ class _DetailScreenState extends State<DetailScreen> {
     final MediaDetails? d = _details;
     final MediaPeople? people = _people;
     final String synonyms = (d?.synonyms ?? const <String>[])
-            .take(3)
-            .join(', ')
-            .trim();
+        .take(3)
+        .join(', ')
+        .trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2057,11 +2056,7 @@ class _DetailScreenState extends State<DetailScreen> {
         // 0.2.36: likes / dislikes / views from AniList — AniBee's own
         // block, kept because it is the one thing the reference sites
         // show that a plain fact sheet cannot.
-        StatsCard(
-          stats: _stats,
-          accent: accent,
-          loading: _statsLoading,
-        ),
+        StatsCard(stats: _stats, accent: accent, loading: _statsLoading),
         if ((d?.studios ?? const <String>[]).isNotEmpty) ...<Widget>[
           const SectionHeading(
             title: 'Studios',
@@ -2073,8 +2068,7 @@ class _DetailScreenState extends State<DetailScreen> {
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                for (final String studio in d!.studios)
-                  InfoChip(label: studio),
+                for (final String studio in d!.studios) InfoChip(label: studio),
               ],
             ),
           ),
@@ -2098,9 +2092,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 ? (_showAllCharacters ? 'show less' : 'show more')
                 : null,
             onSeeAll: people.characters.length > 6
-                ? () => setState(
-                      () => _showAllCharacters = !_showAllCharacters,
-                    )
+                ? () => setState(() => _showAllCharacters = !_showAllCharacters)
                 : null,
             padding: const EdgeInsets.fromLTRB(16, 26, 16, 10),
           ),
@@ -2292,9 +2284,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       InkWell(
                         onTap: () {
                           setState(() => _subDub = v);
-                          unawaited(
-                            _store.setAudioPreference(v.toLowerCase()),
-                          );
+                          unawaited(_store.setAudioPreference(v.toLowerCase()));
                         },
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
@@ -2399,7 +2389,8 @@ class _DetailScreenState extends State<DetailScreen> {
       }
       if (_seasonsFailed) {
         return _TabNotice(
-          text: 'Couldn’t load the other seasons and movies. Check your '
+          text:
+              'Couldn’t load the other seasons and movies. Check your '
               'connection and try again.',
           onRetry: _retrySeasons,
         );
@@ -2651,7 +2642,6 @@ class _SynopsisBlockState extends State<_SynopsisBlock> {
     );
   }
 }
-
 
 /// 0.2.42: one consistent notice for a tab body — a spinner while a
 /// request is in flight, or a line of text with Retry when it came back

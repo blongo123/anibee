@@ -42,11 +42,18 @@ class RecentReleasesSection extends StatefulWidget {
     required this.onOpenAnime,
     this.resolver,
     this.services,
+    this.prefetched,
   });
 
   final SettingsStore store;
   final AniListService anilist;
   final void Function(Anime anime) onOpenAnime;
+
+  /// 0.2.72: Home starts the first random batch on its first frame and
+  /// hands the answer over here. The cards used to wait for this
+  /// section to be BUILT — which happens only when the user has
+  /// scrolled all the way down — so they were always late.
+  final Future<List<Anime>>? prefetched;
 
   /// Injected in tests.
   final MiruroResolver? resolver;
@@ -122,7 +129,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
         _noMore = false;
       });
     }
-    final List<_PreviewItem> first = await _fetchBatch();
+    final List<_PreviewItem> first = await _fetchBatch(first: true);
     if (!mounted) return;
     setState(() {
       _items = first;
@@ -134,12 +141,24 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
     });
   }
 
+  /// The anime for one batch: the one Home already asked for on the
+  /// first frame, or a fresh random one.
+  Future<List<Anime>> _animeFor({required bool first}) async {
+    final Future<List<Anime>>? ready = first ? widget.prefetched : null;
+    if (ready != null) {
+      try {
+        final List<Anime> got = await ready;
+        if (got.isNotEmpty) return got;
+      } catch (_) {
+        // Fall through to a fresh request.
+      }
+    }
+    return widget.anilist.fetchRandomBatch(limit: _batch, exclude: _seen);
+  }
+
   /// One random batch: any format, any popularity depth, shuffled.
-  Future<List<_PreviewItem>> _fetchBatch() async {
-    final List<Anime> anime = await widget.anilist.fetchRandomBatch(
-      limit: _batch,
-      exclude: _seen,
-    );
+  Future<List<_PreviewItem>> _fetchBatch({bool first = false}) async {
+    final List<Anime> anime = await _animeFor(first: first);
     final List<_PreviewItem> out = <_PreviewItem>[];
     for (final Anime a in anime) {
       final int? id = a.anilistId;
@@ -185,15 +204,13 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
   // ------------------------------------------------------- visibility
 
   double _visibleFraction(GlobalKey key) {
-    final RenderBox? box =
-        key.currentContext?.findRenderObject() as RenderBox?;
+    final RenderBox? box = key.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached || box.size.height <= 0) return 0;
     final Offset origin = box.localToGlobal(Offset.zero);
     final double screenHeight = MediaQuery.of(context).size.height;
     final double top = origin.dy;
     final double bottom = origin.dy + box.size.height;
-    final double visible =
-        math.min(bottom, screenHeight) - math.max(top, 0.0);
+    final double visible = math.min(bottom, screenHeight) - math.max(top, 0.0);
     return (visible / box.size.height).clamp(0.0, 1.0);
   }
 
@@ -316,11 +333,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
     }
     final TrailerPlayer player = TrailerPlayer();
     _player = player;
-    await player.loadStream(
-      stream,
-      muted: true,
-      subtitleLanguage: 'English',
-    );
+    await player.loadStream(stream, muted: true, subtitleLanguage: 'English');
     if (!mounted || _active != index) {
       await player.stop();
       player.dispose();
@@ -418,10 +431,12 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color primary =
-        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
-    final Color secondary =
-        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color primary = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondary = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -462,10 +477,7 @@ class _RecentReleasesSectionState extends State<RecentReleasesSection> {
         if (_loading)
           const _LoadingCards()
         else if (_items.isEmpty)
-          _EmptyFeed(
-            failed: _failed,
-            onRetry: () => unawaited(_load()),
-          )
+          _EmptyFeed(failed: _failed, onRetry: () => unawaited(_load()))
         else
           for (int i = 0; i < _shown && i < _items.length; i++)
             _ReleaseCard(
@@ -553,7 +565,8 @@ class _LoadingCards extends StatelessWidget {
                               height: 22,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: Theme.of(context).brightness ==
+                                color:
+                                    Theme.of(context).brightness ==
                                         Brightness.dark
                                     ? Colors.white
                                     : Colors.black,
@@ -600,10 +613,12 @@ class _EmptyFeed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color primary =
-        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
-    final Color secondary =
-        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color primary = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondary = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Container(
@@ -615,9 +630,7 @@ class _EmptyFeed extends StatelessWidget {
         child: Row(
           children: <Widget>[
             Icon(
-              failed
-                  ? Icons.cloud_off_rounded
-                  : Icons.event_available_rounded,
+              failed ? Icons.cloud_off_rounded : Icons.event_available_rounded,
               color: secondary,
               size: 20,
             ),
@@ -630,10 +643,7 @@ class _EmptyFeed extends StatelessWidget {
                 style: TextStyle(color: primary, fontSize: 13),
               ),
             ),
-            TextButton(
-              onPressed: onRetry,
-              child: const Text('Retry'),
-            ),
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
           ],
         ),
       ),
@@ -672,10 +682,12 @@ class _ReleaseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color primary =
-        isDark ? AppTheme.textPrimaryDark : AppTheme.textPrimaryLight;
-    final Color secondary =
-        isDark ? AppTheme.textSecondaryDark : AppTheme.textSecondaryLight;
+    final Color primary = isDark
+        ? AppTheme.textPrimaryDark
+        : AppTheme.textPrimaryLight;
+    final Color secondary = isDark
+        ? AppTheme.textSecondaryDark
+        : AppTheme.textSecondaryLight;
     final TrailerPlayer? playing = player;
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
