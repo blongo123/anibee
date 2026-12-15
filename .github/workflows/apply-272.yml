@@ -1,0 +1,36 @@
+name: apply-272
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/p272-*.b64'
+      - '.github/workflows/apply-272.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the 0.2.72 patch
+        run: |
+          set -euo pipefail
+          cat tools/p272-*.b64 | tr -d ' \n' | base64 -d | gunzip > /tmp/p.patch
+          sha256sum /tmp/p.patch | grep -q '^496be7d7310431371cc5ef3ae1a247e7b8d0e66e2dcafa2a89caa96e526c85de'
+          git config user.name 'anibee bot'
+          git config user.email 'bot@anibee.local'
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p.patch
+          grep -q '^version: 0.2.72+107$' pubspec.yaml
+          grep -q '_setChromeHidden' lib/screens/home_screen.dart
+          grep -q '_perMinute = 24' lib/services/anilist_service.dart
+          grep -q 'What 0.2.72 changed' README.md
+          rm -f tools/p272-*.b64 .github/workflows/apply-272.yml
+          git add -A
+          git commit -m '0.2.72: paced AniList, whole-cover hero, YouTube-style bars'
+          git push origin HEAD:main
