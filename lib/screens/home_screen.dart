@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:reicon_flutter/reicon_flutter.dart';
@@ -854,22 +853,15 @@ class _HomeScreenState extends State<HomeScreen> {
         : AppTheme.textSecondaryLight;
 
     final List<Anime> hero = _heroItems;
-    // 0.2.73: as tall as the whole cover needs, so the poster is BIG.
-    //
-    // 0.2.72 kept the cover whole but squeezed it into a short hero, so
-    // the art ended up small in the middle of a black band. The height
-    // is now worked out from the width the poster should take (about
-    // 80% of the screen), plus the bar and the title block. On a short
-    // phone it stops at 86% of the screen so the next row still peeks
-    // out at the bottom.
+    // 0.2.74: the poster fills the whole width, edge to edge, and the
+    // hero is exactly as tall as it needs: bar space, the full-width
+    // poster (its own 0.70 shape), and the title block below it.
     final Size screen = MediaQuery.sizeOf(context);
-    final double barInset = MediaQuery.paddingOf(context).top + 58;
+    final double barInset = MediaQuery.paddingOf(context).top + 62;
     const double posterAspect = _HeroPage.posterAspect;
-    const double titleBlockHeight = 172;
-    final double wantPosterHeight =
-        (screen.width * 0.80).clamp(240.0, 520.0) / posterAspect;
-    final double heroHeight = (barInset + wantPosterHeight + titleBlockHeight)
-        .clamp(420.0, (screen.height * 0.86).clamp(420.0, 1200.0));
+    const double titleBlockHeight = 204;
+    final double wantPosterHeight = screen.width / posterAspect;
+    final double heroHeight = barInset + wantPosterHeight + titleBlockHeight;
 
     // 0.2.69: animetsu's page — a full-bleed hero carousel under the
     // wordmark, then rows of artwork. The tab bar and the poster grid
@@ -879,6 +871,9 @@ class _HomeScreenState extends State<HomeScreen> {
       children: <Widget>[
         ListView(
           controller: _scroll,
+          // 0.2.74: no bounce past the top edge of the hero — scrolling
+          // up stops at the top instead of pulling open empty space.
+          physics: const ClampingScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 120),
           children: <Widget>[
             // Hero carousel — edge to edge, below the locked wordmark.
@@ -1328,7 +1323,7 @@ class _HeroPage extends StatelessWidget {
 
   /// Height of the wordmark bar (SafeArea + its row), so the artwork can
   /// start UNDER it instead of behind it.
-  static const double _barHeight = 58;
+  static const double _barHeight = 62;
 
   /// Width ÷ height of the artwork box. AniList covers are 460 × 650
   /// (0.708), so a box at this ratio makes the whole poster as large as
@@ -1338,82 +1333,41 @@ class _HeroPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color bg = Theme.of(context).scaffoldBackgroundColor;
-    // 0.2.72: the cover is shown WHOLE.
+    // 0.2.74: the cover is shown WHOLE and FILLS THE WIDTH.
     //
-    // It used to be cropped to the hero box (BoxFit.cover), which cut
-    // the top and the bottom off the key visual — and the top is where
-    // a poster keeps its title logo, right behind the black wordmark
-    // bar. A blurred copy of the same art now fills the box and the
-    // cover itself sits inside it, never cropped, below the bar.
+    // 0.2.73 padded the poster by 16 pt on each side and put a blurred
+    // copy of the art behind it, so blurry bands showed next to the
+    // poster. There is no blur now: the cover takes the full width,
+    // keeps its own shape (0.70), starts below the wordmark bar, and
+    // ends on its own edge. Nothing is cropped and nothing is behind it.
     final String art = (anime.posterUrl ?? '').isNotEmpty
         ? anime.posterUrl!
         : (anime.bannerUrl ?? '');
     final bool airing = anime.status == 'RELEASING';
     final String year = anime.year > 0 ? '${anime.year}' : '';
     final double topInset = MediaQuery.paddingOf(context).top + _barHeight;
+    final double posterHeight =
+        MediaQuery.sizeOf(context).width / posterAspect;
     return GestureDetector(
       onTap: onDetails,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          ColoredBox(color: bg),
-          if (art.isNotEmpty)
-            ClipRect(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                child: FastImage(
-                  art,
-                  fit: BoxFit.cover,
-                  cacheWidth: 500,
-                  placeholder: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          // Readability: the wash is dimmed at the top (under the
-          // wordmark) and melts into the page colour at the bottom, so
-          // the artwork ends on a soft edge over the first row.
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[
-                  Colors.black.withValues(alpha: 0.55),
-                  Colors.black.withValues(alpha: 0.20),
-                  Colors.black.withValues(alpha: 0.45),
-                  bg.withValues(alpha: 0.94),
-                  bg,
-                ],
-                stops: const <double>[0.0, 0.25, 0.62, 0.88, 1.0],
-              ),
-            ),
-          ),
-          Column(
-            children: <Widget>[
-              SizedBox(height: topInset),
-              // The whole cover, no crop, as big as the hero allows.
-              //
-              // The box keeps the poster's own shape, so a phone and an
-              // iPad both show all of it and fill the width instead of
-              // floating small in the middle.
-              Flexible(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: posterAspect,
-                      child: art.isEmpty
-                          ? const SizedBox.shrink()
-                          : FastImage(
-                              art,
-                              fit: BoxFit.contain,
-                              cacheWidth: 1400,
-                              placeholder: const SizedBox.shrink(),
-                            ),
+      child: ColoredBox(
+        color: bg,
+        child: Column(
+          children: <Widget>[
+            SizedBox(height: topInset),
+            // Edge to edge, the cover's own shape, whole cover visible.
+            SizedBox(
+              width: double.infinity,
+              height: posterHeight,
+              child: art.isEmpty
+                  ? const SizedBox.shrink()
+                  : FastImage(
+                      art,
+                      fit: BoxFit.contain,
+                      cacheWidth: 1400,
+                      placeholder: const SizedBox.shrink(),
                     ),
-                  ),
-                ),
-              ),
+            ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
                 child: Column(
@@ -1503,9 +1457,8 @@ class _HeroPage extends StatelessWidget {
                   ],
                 ),
               ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

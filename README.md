@@ -11,6 +11,29 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.74 changed
+
+The hero poster fills the whole width, has no blur behind it, and the
+page no longer bounces past the top of it.
+
+0.2.73 made the poster big but kept it at about 80% of the screen
+width, padded 16 pt on each side, with a blurred copy of the same art
+filling the rest of the box. Blurry bands showed beside the poster.
+
+The poster now runs edge to edge: full screen width, its own shape
+(width ÷ height 0.70), starting below the AniBee bar so the bar never
+covers it, and shown whole with no crop. The blurred copy and the
+gradient wash over it are gone; the space around it is the plain page
+colour. The hero is exactly as tall as the bar space, the full-width
+poster and the title block below it.
+
+Scrolling up now stops at the top. The home list clamps instead of
+bouncing, so you cannot pull the page down past the top of the hero
+and open empty space above it.
+
+Untested on a phone here — no iPhone or iPad is available in this
+environment.
+
 ## What 0.2.73 changed
 
 Big hero posters again, still never cropped, and the bar still never
