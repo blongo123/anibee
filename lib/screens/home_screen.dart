@@ -854,12 +854,22 @@ class _HomeScreenState extends State<HomeScreen> {
         : AppTheme.textSecondaryLight;
 
     final List<Anime> hero = _heroItems;
-    // 0.2.72: taller, because the whole cover now fits inside it —
-    // never cropped — between the wordmark bar and the title block.
-    final double heroHeight = (MediaQuery.sizeOf(context).height * 0.62).clamp(
-      360.0,
-      620.0,
-    );
+    // 0.2.73: as tall as the whole cover needs, so the poster is BIG.
+    //
+    // 0.2.72 kept the cover whole but squeezed it into a short hero, so
+    // the art ended up small in the middle of a black band. The height
+    // is now worked out from the width the poster should take (about
+    // 80% of the screen), plus the bar and the title block. On a short
+    // phone it stops at 86% of the screen so the next row still peeks
+    // out at the bottom.
+    final Size screen = MediaQuery.sizeOf(context);
+    final double barInset = MediaQuery.paddingOf(context).top + 58;
+    const double posterAspect = _HeroPage.posterAspect;
+    const double titleBlockHeight = 172;
+    final double wantPosterHeight =
+        (screen.width * 0.80).clamp(240.0, 520.0) / posterAspect;
+    final double heroHeight = (barInset + wantPosterHeight + titleBlockHeight)
+        .clamp(420.0, (screen.height * 0.86).clamp(420.0, 1200.0));
 
     // 0.2.69: animetsu's page — a full-bleed hero carousel under the
     // wordmark, then rows of artwork. The tab bar and the poster grid
@@ -1320,6 +1330,11 @@ class _HeroPage extends StatelessWidget {
   /// start UNDER it instead of behind it.
   static const double _barHeight = 58;
 
+  /// Width ÷ height of the artwork box. AniList covers are 460 × 650
+  /// (0.708), so a box at this ratio makes the whole poster as large as
+  /// the space allows, with no black band above or below it.
+  static const double posterAspect = 0.70;
+
   @override
   Widget build(BuildContext context) {
     final Color bg = Theme.of(context).scaffoldBackgroundColor;
@@ -1376,19 +1391,27 @@ class _HeroPage extends StatelessWidget {
           Column(
             children: <Widget>[
               SizedBox(height: topInset),
-              // The whole cover, no crop: the box decides the size, so a
-              // phone and an iPad both show all of it.
-              Expanded(
+              // The whole cover, no crop, as big as the hero allows.
+              //
+              // The box keeps the poster's own shape, so a phone and an
+              // iPad both show all of it and fill the width instead of
+              // floating small in the middle.
+              Flexible(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: art.isEmpty
-                      ? const SizedBox.shrink()
-                      : FastImage(
-                          art,
-                          fit: BoxFit.contain,
-                          cacheWidth: 1100,
-                          placeholder: const SizedBox.shrink(),
-                        ),
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: posterAspect,
+                      child: art.isEmpty
+                          ? const SizedBox.shrink()
+                          : FastImage(
+                              art,
+                              fit: BoxFit.contain,
+                              cacheWidth: 1400,
+                              placeholder: const SizedBox.shrink(),
+                            ),
+                    ),
+                  ),
                 ),
               ),
               Padding(

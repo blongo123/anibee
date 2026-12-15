@@ -11,6 +11,26 @@ replaces the old one.
 Version numbers go up one step at a time, by request: 0.2.5, 0.2.6 …
 0.2.9, then 0.3.0 … 0.9.9, then 1.0.0, and so on.
 
+## What 0.2.73 changed
+
+Big hero posters again, still never cropped, and the bar still never
+covers them.
+
+0.2.72 showed the whole cover, but it shrank the art to fit a short
+hero: the poster sat small in the middle of a black band, with empty
+space above and below it. That is not what "show the whole poster"
+should look like.
+
+The hero is now as tall as the poster needs. Its height is worked out
+from the poster itself: the art takes about 80% of the screen width,
+the hero adds the wordmark bar above it and the title, labels and
+buttons below it, and stops at 86% of the screen on a short phone so
+the next row still peeks out. The poster box keeps the shape of the
+artwork (width ÷ height 0.70, the shape of an AniList cover), so the
+cover fills that box whole: no crop at the top, no crop at the sides,
+no black band above or below it. A phone and an iPad both get the
+biggest poster that fits under the bar.
+
 ## What 0.2.72 changed
 
 Everything that comes from AniList loads quickly now, the hero shows the
