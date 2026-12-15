@@ -1,0 +1,31 @@
+name: apply-274
+# Temporary workflow: applies the 0.2.74 patch to main (full-width poster, no blur, no top bounce).
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat tools/p274-00.b64 | tr -d ' \n' | base64 -d | gunzip > /tmp/p274.patch
+          echo "f39aeeb82dfdb31e82be50b3645665c93f7fa3f013455cdd5a077f20fdee2700  /tmp/p274.patch" | sha256sum -c
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p274.patch
+          grep -q "0.2.74+109" pubspec.yaml
+          grep -q "ClampingScrollPhysics" lib/screens/home_screen.dart
+          grep -q "no bounce past the top edge" lib/screens/home_screen.dart
+          grep -q "What 0.2.74 changed" README.md
+          ! grep -q "ImageFilter.blur" lib/screens/home_screen.dart
+          rm -f tools/p274-00.b64 .github/workflows/apply-274.yml
+          git config user.email "bot@users.noreply.github.com"
+          git config user.name "anibee bot"
+          git add -A
+          git commit -m "0.2.74: full-width hero poster, no blur, no bounce past the top"
+          git push origin HEAD:main
