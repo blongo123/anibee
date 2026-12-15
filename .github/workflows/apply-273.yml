@@ -1,0 +1,29 @@
+name: apply-273
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decode the patch
+        run: |
+          cat tools/p273-*.b64 | tr -d ' \n' | base64 -d | gunzip > /tmp/p273.patch
+          wc -c /tmp/p273.patch
+          echo "fa474d561eca41a2d0739d7b8a107020a0582896f3e2d9e0269b152376d51964  /tmp/p273.patch" | sha256sum -c -
+      - name: Apply and push
+        run: |
+          git checkout -B main origin/main
+          git apply -p1 /tmp/p273.patch
+          grep -q '0.2.73+108' pubspec.yaml
+          grep -q 'posterAspect' lib/screens/home_screen.dart
+          grep -q 'What 0.2.73 changed' README.md
+          rm -f .github/workflows/apply-273.yml tools/p273-*.b64
+          git config user.name 'anibee bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git add -A
+          git commit -m '0.2.73: big whole-poster hero, no black band'
+          git push origin HEAD:main
